@@ -8,7 +8,7 @@ fi
 
 port_root="$(cd "$(dirname "$0")/.." && pwd -P)"
 source_dir="$(cd "$2" && pwd -P)"
-if [[ "$source_dir" != "$port_root/.build/"* || ! -d "$source_dir/.repo" || ! -f "$source_dir/build.sh" ]]; then
+if [[ "$source_dir" != "$port_root/.build/"* || -L "$source_dir/.repo" || ! -d "$source_dir/.repo" || ! -f "$source_dir/build.sh" ]]; then
   printf 'Use an isolated OpenHarmony tree under %s/.build\n' "$port_root" >&2
   exit 2
 fi

@@ -45,3 +45,12 @@ test ! -e openharmony-7.0/device
 echo extra >> port/patches/test.patch
 if port/build.sh --gn-only --build-id changed >log 2>&1; then exit 1; fi
 grep -F 'Patch series changed' log
+sed -i '$d' port/patches/test.patch
+echo original > port/.build/openharmony/project/file
+if port/build.sh --gn-only --build-id restored >log 2>&1; then exit 1; fi
+grep -F 'Patched sources changed' log
+mv openharmony-7.0/.repo metadata
+ln -s "$tmp/metadata" openharmony-7.0/.repo
+if port/build.sh --gn-only --build-id linked >log 2>&1; then exit 1; fi
+grep -F 'Invalid OpenHarmony' log
+test ! -e metadata/ohos7-origin

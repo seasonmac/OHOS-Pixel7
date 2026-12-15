@@ -24,3 +24,7 @@ if stage; then
   exit 1
 fi
 grep -Fx 'external edit' "$source_tree/$config"
+mv "$source_tree/.repo" "$case_root/external"
+ln -s "$case_root/external" "$source_tree/.repo"
+if stage > "$case_root/log" 2>&1; then exit 1; fi
+grep -F 'Use an isolated' "$case_root/log"

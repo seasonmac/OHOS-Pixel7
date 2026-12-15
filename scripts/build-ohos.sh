@@ -28,7 +28,7 @@ if [[ ! -d "$source_dir" ]]; then
   exit 2
 fi
 source_dir="$(cd "$source_dir" && pwd -P)"
-if [[ "$source_dir" != "$port_root/.build/"* || ! -d "$source_dir/.repo" ]]; then
+if [[ "$source_dir" != "$port_root/.build/"* || -L "$source_dir/.repo" || ! -d "$source_dir/.repo" ]]; then
   printf 'Use an isolated OpenHarmony source tree under %s/.build\n' "$port_root" >&2
   exit 2
 fi
@@ -50,21 +50,40 @@ fi
 patch_root="$port_root/patches"
 stamp="$source_dir/.repo/ohos7-patches.sha256"
 series_hash=$(cd "$patch_root" && sha256sum series *.patch | sha256sum)
+patched_files="$source_dir/.repo/ohos7-patched-files.sha256"
 if [[ -e "$stamp" ]]; then
   [[ $(cat "$stamp") == "$series_hash" ]] || {
     echo 'Patch series changed. Use a fresh isolated copy.' >&2
     exit 1
   }
+  sha256sum --quiet -c "$patched_files" || {
+    echo 'Patched sources changed. Use a fresh isolated copy.' >&2
+    exit 1
+  }
 else
-while read -r project filename; do
-  patch="$patch_root/$filename"
-  if git -C "$project" apply --reverse --check "$patch" 2>/dev/null; then
-    continue
-  fi
-  git -C "$project" apply --check "$patch"
-  git -C "$project" apply "$patch"
-done < "$patch_root/series"
-printf '%s\n' "$series_hash" > "$stamp"
+  while read -r project filename; do
+    [[ $(realpath "$project") == "$source_dir/$project" ]] || {
+      echo "Project path escapes isolated tree: $project" >&2
+      exit 1
+    }
+    patch="$patch_root/$filename"
+    if git -C "$project" apply --reverse --check "$patch" 2>/dev/null; then
+      continue
+    fi
+    git -C "$project" apply --check "$patch"
+    git -C "$project" apply "$patch"
+  done < "$patch_root/series"
+  # Several patches touch init_firststage.c. Verify the final combined result.
+  while read -r project filename; do
+    awk -v prefix="$project/" '$1 == "+++" && $2 ~ /^b\// {
+      sub(/\r$/, "", $2)
+      print prefix substr($2, 3)
+    }' "$patch_root/$filename"
+  done < "$patch_root/series" | sort -u | while IFS= read -r path; do
+    sha256sum -- "$path"
+  done > "$patched_files"
+  test -s "$patched_files"
+  printf '%s\n' "$series_hash" > "$stamp"
 fi
 
 "$port_root/scripts/stage-ohos.sh" --source "$source_dir"

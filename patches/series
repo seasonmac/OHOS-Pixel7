@@ -34,3 +34,9 @@ foundation/graphic/graphic_surface 0031-surface-local-metadata.patch
 drivers/peripheral 0032-managed-battery.patch
 foundation/distributeddatamgr/pasteboard 0033-pasteboard-switch-capability.patch
 foundation/distributedhardware/device_manager 0034-dm-optional-proc-reclaim.patch
+foundation/multimedia/audio_framework 0035-retry-audio-power-lock.patch
+base/update/updateservice 0036-stop-updater-poll.patch
+base/update/updater 0037-updater-para-status.patch
+base/hiviewdfx/hitrace 0038-optional-trace-events.patch
+base/security/huks 0039-panther-optional-huks-extension.patch
+foundation/communication/dsoftbus 0040-unprovisioned-security-level.patch

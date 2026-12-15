@@ -42,6 +42,8 @@ if (( all )); then
     die "Set PANTHER_BOOT_INPUT to the panther factory ZIP or vendor_kernel_boot.img, or supply PANTHER_MODULES"
   fi
   scripts/fetch-deps.sh
+  export UV_FIND_LINKS="$root/.build/wheels"
+  export UV_NO_INDEX=1
   if [[ -z "$kid" ]]; then
     kid=$id
     scripts/build-kernel.sh --source .build/pantah-stock --mode stock --build-id "$kid" 8>&-

@@ -17,6 +17,7 @@ if [[ ! -s ${LIBTINFO5:-.build/inputs/libtinfo.so.5} ]]; then
   cp "$tmp/host/lib/x86_64-linux-gnu/libtinfo.so.5.9" .build/inputs/libtinfo.so.5
 fi
 [[ ${1:-} != --host-only ]] || exit 0
+python3 scripts/fetch-taihe.py
 dest=.build/pantah-stock
 if [[ ! -e $dest ]]; then
   mkdir "$tmp/kernel"

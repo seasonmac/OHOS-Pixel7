@@ -1,0 +1,18 @@
+--- a/services/engine/src/update_service.cpp
++++ b/services/engine/src/update_service.cpp
+@@ -35,6 +35,7 @@
+ #include "parameters.h"
+ #include "securec.h"
+ #include "startup_manager.h"
++#include "startup_schedule.h"
+ #include "tokenid_kit.h"
+ #include "update_log.h"
+ #include "update_service_cache.h"
+@@ -561,6 +562,7 @@
+     if (userUnlockObserver_ != nullptr) {
+         userUnlockObserver_->Stop();
+     }
++    DelayedSingleton<StartupSchedule>::GetInstance()->UnregisterLooper();
+     ModuleManager::GetInstance().HandleOnStartOnStopFunc("OnStop", stopReason);
+     ENGINE_LOGI("UpdaterService OnStop end");
+ }

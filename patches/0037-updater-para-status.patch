@@ -1,0 +1,15 @@
+--- a/utils/write_updater.cpp
++++ b/utils/write_updater.cpp
+@@ -232,6 +232,12 @@
+         cout << "HandleCommand failed!" << endl;
+         return -1;
+     }
++    // WriteUpdaterPara has already persisted the parameters. Do not
++    // overwrite the bootloader message with an empty update request.
++    if (strcmp(argv[1], "updater_para") == 0) {
++        HandleMiscInfo(argc, argv);
++        return 0;
++    }
+     if (strcmp(argv[1], "notify_update") != 0) {
+         bool ret = WriteUpdaterMessage(miscFile, boot);
+         if (!ret) {

@@ -1,0 +1,126 @@
+--- a/frameworks/native/hdiadapter_new/include/util/audio_running_lock.h
++++ b/frameworks/native/hdiadapter_new/include/util/audio_running_lock.h
+@@ -20,6 +20,7 @@
+ #include <iostream>
+ #include <unordered_set>
+ #include <mutex>
++#include <chrono>
+ #include "running_lock.h"
+ #include "power_mgr_client.h"
+ #include "audio_utils.h"
+@@ -46,6 +47,11 @@
+ private:
+     static constexpr uint32_t LOCK_TIMEOUT_SECONDS = 8;
+ 
++    int32_t AcquireLocked();
++    const std::string lockName_;
++    int32_t timeoutMs_ = 0;
++    bool requested_ = false;
++    std::chrono::steady_clock::time_point retryAt_ {};
+     std::shared_ptr<PowerMgr::RunningLock> runningLock_ = nullptr;
+     std::mutex mutex_;
+     std::unordered_set<int32_t> currentAppsUid_;
+--- a/frameworks/native/hdiadapter_new/util/audio_running_lock.cpp
++++ b/frameworks/native/hdiadapter_new/util/audio_running_lock.cpp
+@@ -23,40 +23,56 @@
+ 
+ namespace OHOS {
+ namespace AudioStandard {
+-AudioRunningLock::AudioRunningLock(const std::string &lockName)
++AudioRunningLock::AudioRunningLock(const std::string &lockName) : lockName_(lockName)
+ {
+-    runningLock_ = PowerMgr::PowerMgrClient::GetInstance().CreateRunningLock(lockName,
+-        PowerMgr::RunningLockType::RUNNINGLOCK_BACKGROUND_AUDIO);
+-    CHECK_AND_RETURN_LOG(runningLock_ != nullptr, "create lock fail");
+ }
+ 
+-int32_t AudioRunningLock::Lock(const int32_t timeoutMs)
++int32_t AudioRunningLock::AcquireLocked()
+ {
+-    CHECK_AND_RETURN_RET_LOG(runningLock_ != nullptr, -1, "lock is nullptr");
+-    Trace lockTrace("AudioRunningLock::Lock");
+-    std::lock_guard<std::mutex> lock(mutex_);
+-    lastAppsUid_ = {};
+-
++    // PowerMgr may register after the first render. Never sleep on the audio thread.
++    retryAt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
++    if (!runningLock_) {
++        runningLock_ = PowerMgr::PowerMgrClient::GetInstance().CreateRunningLock(lockName_,
++            PowerMgr::RunningLockType::RUNNINGLOCK_BACKGROUND_AUDIO);
++        if (!runningLock_) {
++            return -1;
++        }
++    }
+     Trace innerLockTrace("AudioRunningLock::runningLock_->Lock");
+     AudioXCollie audioXCollie("PowerMgr::RunningLock::Lock", LOCK_TIMEOUT_SECONDS,
+         [](void *) {
+             AUDIO_ERR_LOG("PowerMgr lock timeout");
+         }, nullptr, AUDIO_XCOLLIE_FLAG_LOG);
+     WatchTimeout guard("PowerMgr Lock timeout");
+-    int32_t ret = runningLock_->Lock(timeoutMs);
+-    isLocked_ = true;
++    int32_t ret = runningLock_->Lock(timeoutMs_);
++    isLocked_ = ret == SUCCESS;
++    if (!isLocked_) {
++        runningLock_.reset();
++    }
+     AUDIO_INFO_LOG("lock end, ret: %{public}d", ret);
+     return ret;
+ }
+ 
++int32_t AudioRunningLock::Lock(const int32_t timeoutMs)
++{
++    std::lock_guard<std::mutex> lock(mutex_);
++    requested_ = true;
++    timeoutMs_ = timeoutMs;
++    lastAppsUid_.clear();
++    return AcquireLocked();
++}
++
+ int32_t AudioRunningLock::UnLock(void)
+ {
+-    CHECK_AND_RETURN_RET_LOG(runningLock_ != nullptr, -1, "lock is nullptr");
+     Trace unlockTrace("AudioRunningLock::UnLock");
+     std::lock_guard<std::mutex> lock(mutex_);
++    requested_ = false;
++    currentAppsUid_.clear();
++    lastAppsUid_.clear();
++    if (!isLocked_) {
++        return SUCCESS;
++    }
+     isLocked_ = false;
+-    currentAppsUid_ = {};
+-    lastAppsUid_ = {};
+ 
+     Trace innerUpdateWorkSourceTrace("AudioRunningLock::runningLock_->UpdateWorkSource");
+     int32_t ret = runningLock_->UpdateWorkSource({});
+@@ -69,13 +85,16 @@
+ 
+ int32_t AudioRunningLock::UpdateAppsUidToPowerMgr(void)
+ {
+-    CHECK_AND_RETURN_RET_LOG(runningLock_ != nullptr, -1, "lock is nullptr");
+     Trace trace("AudioRunningLock::UpdateAppsUidToPowerMgr");
+     std::lock_guard<std::mutex> lock(mutex_);
+-    if ((!isLocked_) || currentAppsUid_ == lastAppsUid_) {
++    if (!isLocked_ && requested_) {
++        if (std::chrono::steady_clock::now() < retryAt_ || AcquireLocked() != SUCCESS) {
++            return -1;
++        }
++    }
++    if (!isLocked_ || currentAppsUid_ == lastAppsUid_) {
+         return SUCCESS;
+     }
+-    lastAppsUid_ = currentAppsUid_;
+     std::vector<int32_t> appsUid;
+     appsUid.insert(appsUid.end(), currentAppsUid_.begin(), currentAppsUid_.end());
+ 
+@@ -86,6 +105,9 @@
+ 
+     Trace innerUpdateWorkSourceTrace("AudioRunningLock::runningLock_->UpdateWorkSource");
+     int32_t ret = runningLock_->UpdateWorkSource(appsUid);
++    if (ret == SUCCESS) {
++        lastAppsUid_ = currentAppsUid_;
++    }
+     AUDIO_INFO_LOG("uidInfo: %{public}s, size: %{public}zu, ret: %{public}d", appsUidInfo.c_str(),
+         appsUid.size(), ret);
+     return ret;

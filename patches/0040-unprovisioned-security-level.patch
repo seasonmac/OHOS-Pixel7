@@ -1,0 +1,39 @@
+--- a/core/bus_center/monitor/include/lnn_init_monitor.h
++++ b/core/bus_center/monitor/include/lnn_init_monitor.h
+@@ -66,6 +66,7 @@
+     DEPS_STATUS_INIT_PROGRESS,
+     DEPS_STATUS_SUCCESS,
+     DEPS_STATUS_FAILED,
++    DEPS_STATUS_UNAVAILABLE,
+ } InitDepsStatus;
+ 
+ typedef int32_t (*ModuleInitCallBack)(void);
+--- a/core/adapter/bus_center/src/bus_center_adapter.c
++++ b/core/adapter/bus_center/src/bus_center_adapter.c
+@@ -330,6 +330,12 @@
+         LNN_LOGE(LNN_STATE, "param error");
+         return SOFTBUS_INVALID_PARAM;
+     }
++    char value[32] = { 0 };
++    if (GetParameter(OHOS_DEVICE_SECURITY_LEVEL, "", value, sizeof(value)) == 0) {
++        // No OEM rating. Keep zero (unknown) and never claim a trusted level.
++        *level = 0;
++        return SOFTBUS_NOT_IMPLEMENT;
++    }
+     *level = GetIntParameter(OHOS_DEVICE_SECURITY_LEVEL, 0);
+     LNN_LOGI(LNN_STATE, "level=%{public}d", *level);
+     if (*level <= 0) {
+--- a/core/bus_center/lnn/net_ledger/local_ledger/src/lnn_local_net_ledger.c
++++ b/core/bus_center/lnn/net_ledger/local_ledger/src/lnn_local_net_ledger.c
+@@ -2925,7 +2925,10 @@
+         return ret;
+     }
+     ret = GetDeviceSecurityLevel(&nodeInfo->deviceSecurityLevel);
+-    if (ret != SOFTBUS_OK) {
++    if (ret == SOFTBUS_NOT_IMPLEMENT) {
++        LNN_LOGW(LNN_LEDGER, "No provisioned device security level; retaining unknown");
++        LnnInitDeviceInfoStatusSet(LEDGER_INFO_DEVICE_SECURITY_LEVEL, DEPS_STATUS_UNAVAILABLE);
++    } else if (ret != SOFTBUS_OK) {
+         LNN_LOGE(LNN_LEDGER, "init local deviceSecurityLevel fail, deviceSecurityLevel=%{public}d",
+             nodeInfo->deviceSecurityLevel);
+         LnnInitDeviceInfoStatusSet(LEDGER_INFO_DEVICE_SECURITY_LEVEL, DEPS_STATUS_FAILED);

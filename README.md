@@ -31,7 +31,7 @@ cd OHOS-Pixel7
 ./scripts/sync-ohos.sh
 ```
 
-已有源码需与 [固定清单](baselines/openharmony.xml) 相符并完成 LFS 和预编译工具下载。请使用干净源码。脚本不会自动回退已有项目。更新上游版本后移走旧的 .build/openharmony 再构建。
+同步脚本会下载大量源码和预编译工具。已有源码需与 [固定清单](baselines/openharmony.xml) 相符并完成 LFS 和预编译工具下载。请使用干净源码。脚本不会自动回退已有项目。更新上游版本后移走旧的 .build/openharmony 再构建。
 
 ## 构建开发镜像
 
@@ -43,7 +43,7 @@ export PANTHER_BOOT_INPUT=/absolute/path/to/vendor_kernel_boot.img
 # 无参数 ./build.sh 也会运行完整流程并生成构建号
 ```
 
-1. scripts/fetch-deps.sh 根据 [内核清单](baselines/pantah-kernel.xml) 同步独立 Kleaf 工程，校验编译所需的 Ubuntu 软件包并在本地解包。已有 x86_64 libtinfo.so.5 可设置 LIBTINFO5 指向文件。
+1. scripts/fetch-deps.sh 根据 [内核清单](baselines/pantah-kernel.xml) 同步独立 Kleaf 工程，校验编译所需的 Ubuntu 软件包并在本地解包。另下载校验 Taihe 的三个 Python 包，供 uv 在编译时离线使用。已有 x86_64 libtinfo.so.5 可设置 LIBTINFO5 指向文件。
 2. 编译 GS201 6.1.124 内核和驱动。由原厂输入和此次 dist 合并提取 [24 个启动模块](baselines/modules.sha256)。也可设置 PANTHER_MODULES 指向包含已校验模块的目录。
 3. 首次将同级源码复制到 .build/openharmony，跳过顶层 out。补丁、产品和设备配置只写入隔离副本。后续复用该副本，不会自动同步外部修改。
 4. 构建 OHOS images，重新计算系统和内核产物哈希。用 lpmake 生成 super.img，读取实际分区位置写入 boot 启动参数。

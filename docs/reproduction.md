@@ -32,3 +32,14 @@ scripts/package-phone-boot.sh .build/gki.XXXXXXXX/artifacts \
 - 开发包的 bundle.json 记录封装代码提交、版本、源镜像哈希和各分区映射。SHA256SUMS 同时覆盖 super.img。系统分区镜像的时间戳和 UUID 会变化，验收以内容检查为准。
 - 原始 Android 设备树、图形 HAL 和厂商资源中未直接参与开发构建的部分没有复制进仓库。额外性能补丁与实验仍在 performance 下单独维护。
 - 验证时只读取现有源码和设备信息。不在此流程中擦除、刷写、重启或自动执行恢复。
+
+## 2026-12-15 构建记录
+
+构建代码提交为 `63e01f1dd3587c5b3d6d84297d26665d31415d83`，构建号为 repro03，Kleaf 构建号为 stock-repro04。后续的采集锁和文档改动未改变镜像生成逻辑。
+
+- 新目录从同级 OHOS 源码复制，排除顶层 out。在副本内把 vendor/ohemu 还原到清单版本，恢复 build 和 ALSA 的本地改动，再应用仓库补丁。使用已有预编译工具和内核源码缓存。两份固定清单分别核对了 520 和 82 个项目。全新联网同步尚未端到端实测。
+- 首次编译因 Taihe 下载超时中断。校验并缓存三个 wheel 后续编通过，repro02 完成首次封装。随后在隔离副本撤销此前应用的补丁并按顺序重放 42 个补丁，复用编译输出，以 `./build.sh --all --kernel-id stock-repro04 --build-id repro03` 完成增量验证。
+- 最后一次使用校验过的原厂 vendor_kernel_boot.img 和本轮 Kleaf dist 重新提取 21 + 3 个模块，与之前的 24 个文件逐字节一致。使用新下载解包的 libtinfo.so.5。
+- OHOS 退出码 0，构建日志没有 FAILED，依赖检查通过。启动规则检查仍有 8 条已知的非致命 NOT ALLOWED 提示。6 个原始镜像和 11 个封装镜像均通过清单复核。检查了 AVB 哈希页脚、ramdisk 模块、板级文件、root hdcd 配置以及 super 的四个分区内容。
+- 真机基线通过 HDC 只读核对，系统为 OpenHarmony 7.0.0.39，boot_a 和 rfkill.ko 哈希与此前设备记录相符。重新构建的 6.1.162 导出表与设备对应版本的 8,737 条记录完全一致。另用本轮 super 布局生成并校验 boot.img 和 rfkill.ko，未写入设备。
+- 结果清单见 [开发包](validation/repro03/images/SHA256SUMS)、[OHOS 原始产物](validation/repro03/openharmony/images.sha256)、[分区布局](validation/repro03/images/super-geometry.json) 和 [独立内核配对](validation/repro03/phone-kernel/SHA256SUMS)。这些哈希用于检查该轮文件，后续重编应使用新生成的清单。

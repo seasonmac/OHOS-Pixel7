@@ -1,0 +1,50 @@
+{
+  "metadata_version": "10.0",
+  "geometry": {
+    "system_a": {
+      "offset_sectors": 792,
+      "length_sectors": 4194304,
+      "extents": [
+        {
+          "offset": 792,
+          "length": 4194304
+        }
+      ],
+      "cmdline_value": "792,4194304"
+    },
+    "vendor_a": {
+      "offset_sectors": 4195096,
+      "length_sectors": 524280,
+      "extents": [
+        {
+          "offset": 4195096,
+          "length": 524280
+        }
+      ],
+      "cmdline_value": "4195096,524280"
+    },
+    "system_dlkm_a": {
+      "offset_sectors": 4719376,
+      "length_sectors": 23680,
+      "extents": [
+        {
+          "offset": 4719376,
+          "length": 23680
+        }
+      ],
+      "cmdline_value": "4719376,23680"
+    },
+    "vendor_dlkm_a": {
+      "offset_sectors": 4743056,
+      "length_sectors": 92728,
+      "extents": [
+        {
+          "offset": 4743056,
+          "length": 92728
+        }
+      ],
+      "cmdline_value": "4743056,92728"
+    }
+  },
+  "cmdline_fragment": "ohos.super.system_a=792,4194304 ohos.super.vendor_a=4195096,524280 ohos.super.system_dlkm_a=4719376,23680 ohos.super.vendor_dlkm_a=4743056,92728"
+}

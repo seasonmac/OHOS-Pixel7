@@ -1,0 +1,164 @@
+{
+  "product_name": "panther",
+  "device_company": "google",
+  "device_build_path": "device/board/google/panther",
+  "target_cpu": "arm64",
+  "type": "standard",
+  "version": "3.0",
+  "board": "panther",
+  "enable_ramdisk": true,
+  "build_selinux": true,
+  "build_seccomp": true,
+  "inherit": [
+    "productdefine/common/inherit/rich.json",
+    "productdefine/common/inherit/chipset_common.json"
+  ],
+  "subsystems": [
+    {
+      "subsystem": "arkui",
+      "components": [
+        {
+          "component": "ace_engine",
+          "features": [
+            "ace_engine_feature_enable_accessibility = true",
+            "ace_engine_feature_enable_web = true"
+          ]
+        }
+      ]
+    },
+    {
+      "subsystem": "startup",
+      "components": [
+        {
+          "component": "init",
+          "features": []
+        }
+      ]
+    },
+    {
+      "subsystem": "sdk",
+      "components": [
+        {
+          "component": "sdk",
+          "features": []
+        }
+      ]
+    },
+    {
+      "subsystem": "developtools",
+      "components": [
+        {
+          "component": "ace_ets2bundle",
+          "features": []
+        }
+      ]
+    },
+    {
+      "subsystem": "security",
+      "components": [
+        {
+          "component": "selinux_adapter",
+          "features": [
+            "selinux_adapter_build_path = base/security/selinux_adapter/sepolicy/ohos_product:vendor/google/panther/sepolicy"
+          ]
+        }
+      ]
+    },
+    {
+      "subsystem": "graphic",
+      "components": [
+        {
+          "component": "graphic_utils_lite",
+          "features": []
+        },
+        {
+          "component": "graphics_effect",
+          "features": []
+        },
+        {
+          "component": "vulkan-loader",
+          "features": []
+        },
+        {
+          "component": "vulkan-headers",
+          "features": []
+        },
+        {
+          "component": "graphic_2d",
+          "features": [
+            "graphic_2d_feature_rs_enable_eglimage = true"
+          ]
+        }
+      ]
+    },
+    {
+      "subsystem": "thirdparty",
+      "components": [
+        {
+          "component": "libusb",
+          "features": []
+        },
+        {
+          "component": "rust_libc",
+          "features": []
+        },
+        {
+          "component": "typescript",
+          "features": []
+        },
+        {
+          "component": "expat",
+          "features": []
+        },
+        {
+          "component": "alsa-lib",
+          "features": []
+        },
+        {
+          "component": "alsa-utils",
+          "features": []
+        },
+        {
+          "component": "pcre2",
+          "features": []
+        },
+        {
+          "component": "vma",
+          "features": []
+        },
+        {
+          "component": "wpa_supplicant",
+          "features": [
+            "wpa_supplicant_driver_nl80211 = true"
+          ]
+        }
+      ]
+    },
+    {
+      "subsystem": "hdf",
+      "components": [
+        {
+          "component": "drivers_tools",
+          "features": []
+        },
+        {
+          "component": "drivers_devhost",
+          "features": []
+        },
+        {
+          "component": "drivers_interface_bluetooth",
+          "features": []
+        }
+      ]
+    },
+    {
+      "subsystem": "tee",
+      "components": [
+        {
+          "component": "tee_client",
+          "features": []
+        }
+      ]
+    }
+  ]
+}

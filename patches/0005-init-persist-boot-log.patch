@@ -1,0 +1,737 @@
+diff --git a/services/init/include/init_persist_log.h b/services/init/include/init_persist_log.h
+new file mode 100644
+index 0000000..43449dd
+--- /dev/null
++++ b/services/init/include/init_persist_log.h
+@@ -0,0 +1,22 @@
++/*
++ * T4-boot-debug1 (panther port): persistent boot log channel to misc.
++ * See services/init/init_persist_log.c for the on-disk layout.
++ *
++ * Only the standard init/init_early targets define INIT_PERSIST_LOG_ENABLE
++ * and compile the implementation; lite/unit-test builds expand every call to
++ * a no-op so they need neither the source nor any misc access.
++ */
++#ifndef INIT_PERSIST_LOG_H
++#define INIT_PERSIST_LOG_H
++
++#if defined(INIT_PERSIST_LOG_ENABLE)
++void PersistLogMarker(const char *fmt, ...);
++void PersistLogFail(const char *stage, int ret, const char *reason);
++void PersistLogFailIfAbsent(const char *stage, int ret, const char *reason);
++#else
++#define PersistLogMarker(...) ((void)0)
++#define PersistLogFail(stage, ret, reason) ((void)0)
++#define PersistLogFailIfAbsent(stage, ret, reason) ((void)0)
++#endif
++
++#endif /* INIT_PERSIST_LOG_H */
+diff --git a/services/init/init_common_service.c b/services/init/init_common_service.c
+index 8140145..49a24ec 100644
+--- a/services/init/init_common_service.c
++++ b/services/init/init_common_service.c
+@@ -36,6 +36,7 @@
+ #include "init_cmds.h"
+ #include "init_cmdexecutor.h"
+ #include "init_log.h"
++#include "init_persist_log.h"
+ #include "init_cmdexecutor.h"
+ #include "init_jobs_internal.h"
+ #include "init_param.h"
+@@ -735,6 +736,9 @@ int ServiceStart(Service *service, ServiceArgs *pathArgs)
+     clock_gettime(CLOCK_REALTIME, &startedTime);
+ 
+     INIT_LOGI("ServiceStart started info %s(pid %d uid %d)", service->name, pid, service->servPerm.uID);
++    if (service->attribute & SERVICE_ATTR_CRITICAL) {
++        PersistLogMarker("svc-start %s pid=%d", service->name, pid);
++    }
+     INIT_LOGI("starttime:%ld-%ld, prefork:%ld-%ld, startedtime:%ld-%ld",
+         startingTime.tv_sec, startingTime.tv_nsec, preforkTime.tv_sec,
+         preforkTime.tv_nsec, startedTime.tv_sec, startedTime.tv_nsec);
+@@ -968,6 +972,7 @@ void ServiceReap(Service *service)
+     if (service->attribute & SERVICE_ATTR_CRITICAL) { // critical
+         if (!CalculateCrashTime(service, service->crashTime, service->crashCount)) {
+             INIT_LOGE("ServiceReap error critical service crashed %s %d", service->name, service->crashCount);
++            PersistLogFail("critical-service", service->crashCnt, service->name);
+             service->pid = tmp;
+             ServiceReapHookExecute(service);
+             service->pid = -1;
+diff --git a/services/init/init_persist_log.c b/services/init/init_persist_log.c
+new file mode 100644
+index 0000000..7826cff
+--- /dev/null
++++ b/services/init/init_persist_log.c
+@@ -0,0 +1,400 @@
++/*
++ * T4-boot-debug1 (panther port): persistent boot log channel to misc.
++ *
++ * The stock bootloader BCB lives at misc offset 0 (2048 B) and OHOS itself
++ * only ever writes that BCB (services/modules/reboot/reboot_misc.c). This
++ * channel uses the region >= 16 KiB and never touches offset 0 or anything
++ * below 16384:
++ *
++ *   offset 16384 (0x4000)  header      4096 B  ASCII, magic "OHOS7LOG"
++ *   offset 20480 (0x5000)  marker ring 12288 B ASCII lines "[sec.usec] text"
++ *   offset 32768 (0x8000)  fail record 16384 B ASCII "FAIL stage=... ret=..."
++ *   offset 49152 (0xC000)  kmsg tail   65536 B raw /dev/kmsg record tail
++ *
++ * Read back from stock Android (adb root), e.g.:
++ *   dd if=/dev/block/by-name/misc bs=4096 skip=4 count=28 of=misc-log.bin
++ *
++ * Best-effort by design: any failure only logs INIT_LOGE (once per process)
++ * and never alters boot/reboot behavior. Writes are bounded fixed-offset
++ * pwrite WITHOUT O_SYNC (panther UFS cache-flush hangs in D state; no fsync,
++ * no retries, no unbounded loops). O_RDWR is required for header RMW.
++ */
++#include <dirent.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <stdarg.h>
++#include <stdio.h>
++#include <string.h>
++#include <time.h>
++#include <unistd.h>
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
++#include "init_log.h"
++#include "init_persist_log.h"
++
++#define PLOG_BY_NAME_MISC   "/dev/block/by-name/misc"
++#define PLOG_SYSFS_BLOCK    "/sys/class/block"
++#define PLOG_DEV_BLOCK_DIR  "/dev/block"
++
++#define PLOG_HEADER_OFF     16384u
++#define PLOG_HEADER_SIZE    4096u
++#define PLOG_MARKER_OFF     20480u
++#define PLOG_MARKER_SIZE    12288u
++#define PLOG_FAIL_OFF       32768u
++#define PLOG_FAIL_SIZE      16384u
++#define PLOG_KMSG_OFF       49152u
++#define PLOG_KMSG_SIZE      65536u
++
++#define PLOG_MAGIC          "OHOS7LOG"
++#define PLOG_TEXT_MAX       192
++#define PLOG_LINE_MAX       256
++#define PLOG_KMSG_READ_MAX  4096u
++#define PLOG_KMSG_BYTES_MAX (2u * 1024u * 1024u)
++
++typedef struct {
++    unsigned int ver;
++    unsigned int boot;
++    unsigned int mwr;
++    unsigned int mcnt;
++    unsigned int mwrap;
++    unsigned int fail;
++    unsigned int flen;
++    unsigned int klen;
++} PLogHeader;
++
++#ifndef STARTUP_INIT_TEST
++static char g_failBuf[PLOG_FAIL_SIZE];
++static char g_kmsgBuf[PLOG_KMSG_SIZE];
++static int g_errLogged = 0;
++
++static void PLogErr(const char *what, int err)
++{
++    if (g_errLogged == 0) {
++        g_errLogged = 1;
++        INIT_LOGE("persist-log: %s failed errno=%d (best-effort, boot unchanged)", what, err);
++    }
++}
++
++/* Locate the misc block device: by-name symlink when present (second stage),
++ * otherwise exact PARTNAME=misc uevent scan (first stage, same approach as
++ * FindSuperBlockDevice). Creates the /dev/block node when missing. */
++static int PLogFindMisc(char *devPath, size_t devPathLen)
++{
++    if (access(PLOG_BY_NAME_MISC, F_OK) == 0) {
++        (void)snprintf(devPath, devPathLen, "%s", PLOG_BY_NAME_MISC);
++        return 0;
++    }
++    DIR *dir = opendir(PLOG_SYSFS_BLOCK);
++    if (dir == NULL) {
++        return -1;
++    }
++    struct dirent *ent = NULL;
++    int found = -1;
++    while ((ent = readdir(dir)) != NULL) {
++        if (ent->d_name[0] == '.') {
++            continue;
++        }
++        char ueventPath[256];
++        (void)snprintf(ueventPath, sizeof(ueventPath), "%s/%s/uevent", PLOG_SYSFS_BLOCK, ent->d_name);
++        FILE *f = fopen(ueventPath, "r");
++        if (f == NULL) {
++            continue;
++        }
++        char line[256];
++        int isMisc = 0;
++        while (fgets(line, sizeof(line), f) != NULL) {
++            if (strncmp(line, "PARTNAME=misc", 13) == 0 &&
++                (line[13] == '\n' || line[13] == '\r' || line[13] == '\0')) {
++                isMisc = 1;
++                break;
++            }
++        }
++        (void)fclose(f);
++        if (isMisc == 0) {
++            continue;
++        }
++        char devAttrPath[256];
++        (void)snprintf(devAttrPath, sizeof(devAttrPath), "%s/%s/dev", PLOG_SYSFS_BLOCK, ent->d_name);
++        FILE *df = fopen(devAttrPath, "r");
++        if (df == NULL) {
++            continue;
++        }
++        unsigned int majorNum = 0;
++        unsigned int minorNum = 0;
++        if (fscanf(df, "%u:%u", &majorNum, &minorNum) == 2) {
++            char nodePath[256];
++            (void)snprintf(nodePath, sizeof(nodePath), "%s/%s", PLOG_DEV_BLOCK_DIR, ent->d_name);
++            if (access(nodePath, F_OK) != 0) {
++                /* /dev/block may not exist yet at the very first marker */
++                if (access(PLOG_DEV_BLOCK_DIR, F_OK) != 0) {
++                    (void)mkdir(PLOG_DEV_BLOCK_DIR, 0755);
++                }
++                /* DEVMODE=0660 per ueventd_utils.h */
++                if (mknod(nodePath, S_IFBLK | 0660, makedev(majorNum, minorNum)) != 0 && errno != EEXIST) {
++                    (void)fclose(df);
++                    continue;
++                }
++            }
++            (void)snprintf(devPath, devPathLen, "%s", nodePath);
++            found = 0;
++        }
++        (void)fclose(df);
++        break;
++    }
++    (void)closedir(dir);
++    return found;
++}
++
++static int PLogOpen(char *devPath, size_t devPathLen)
++{
++    if (PLogFindMisc(devPath, devPathLen) != 0) {
++        return -1;
++    }
++    return open(devPath, O_RDWR | O_NONBLOCK); /* no O_SYNC: panther UFS flush hangs */
++}
++
++static int PLogReadHeader(int fd, PLogHeader *h)
++{
++    char buf[PLOG_HEADER_SIZE];
++    (void)memset(buf, 0, sizeof(buf));
++    if (pread(fd, buf, sizeof(buf) - 1, PLOG_HEADER_OFF) <= 0) {
++        return -1;
++    }
++    unsigned int ver = 0;
++    unsigned int boot = 0;
++    unsigned int mwr = 0;
++    unsigned int mcnt = 0;
++    unsigned int mwrap = 0;
++    unsigned int fail = 0;
++    unsigned int flen = 0;
++    unsigned int klen = 0;
++    if (sscanf(buf, PLOG_MAGIC "\nver=%u\nboot=%u\nmwr=%u\nmcnt=%u\nmwrap=%u\nfail=%u\nflen=%u\nklen=%u",
++        &ver, &boot, &mwr, &mcnt, &mwrap, &fail, &flen, &klen) != 8 || ver != 1) {
++        /* fresh or foreign region: initialize (never touches offset < 16384) */
++        (void)memset(h, 0, sizeof(*h));
++        h->ver = 1;
++        h->mwr = PLOG_MARKER_OFF;
++        return 0;
++    }
++    h->ver = ver;
++    h->boot = boot;
++    h->mwr = mwr;
++    h->mcnt = mcnt;
++    h->mwrap = mwrap;
++    h->fail = fail;
++    h->flen = flen;
++    h->klen = klen;
++    if (h->mwr < PLOG_MARKER_OFF || h->mwr > PLOG_MARKER_OFF + PLOG_MARKER_SIZE) {
++        h->mwr = PLOG_MARKER_OFF;
++    }
++    if (h->flen > PLOG_FAIL_SIZE) {
++        h->flen = 0;
++    }
++    if (h->klen > PLOG_KMSG_SIZE) {
++        h->klen = 0;
++    }
++    return 0;
++}
++
++static int PLogWriteHeader(int fd, const PLogHeader *h)
++{
++    char buf[PLOG_HEADER_SIZE];
++    (void)memset(buf, 0, sizeof(buf));
++    int n = snprintf(buf, sizeof(buf),
++        PLOG_MAGIC "\nver=%u\nboot=%u\nmwr=%u\nmcnt=%u\nmwrap=%u\nfail=%u\nflen=%u\nklen=%u\n",
++        h->ver, h->boot, h->mwr, h->mcnt, h->mwrap, h->fail, h->flen, h->klen);
++    if (n <= 0 || (size_t)n >= sizeof(buf)) {
++        return -1;
++    }
++    if (pwrite(fd, buf, sizeof(buf), PLOG_HEADER_OFF) != (ssize_t)sizeof(buf)) {
++        return -1;
++    }
++    return 0;
++}
++
++/* Copy the tail of /dev/kmsg (bounded records + total bytes) into the kmsg
++ * region; returns the number of valid bytes written. */
++static unsigned int PLogDumpKmsg(int fd)
++{
++    int kfd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK);
++    if (kfd < 0) {
++        return 0;
++    }
++    char rec[8192];
++    size_t used = 0;
++    unsigned int totalBytes = 0;
++    for (unsigned int i = 0; i < PLOG_KMSG_READ_MAX; i++) {
++        ssize_t r = read(kfd, rec, sizeof(rec));
++        if (r < 0) {
++            if (errno == EPIPE) {
++                continue; /* reader fell behind; next read resyncs */
++            }
++            break; /* EAGAIN: ring drained */
++        }
++        if (r == 0) {
++            break;
++        }
++        size_t len = (size_t)r;
++        totalBytes += (unsigned int)len;
++        if (len >= PLOG_KMSG_SIZE) {
++            (void)memcpy(g_kmsgBuf, rec + (len - PLOG_KMSG_SIZE), PLOG_KMSG_SIZE);
++            used = PLOG_KMSG_SIZE;
++        } else {
++            if (used + len > PLOG_KMSG_SIZE) {
++                size_t drop = used + len - PLOG_KMSG_SIZE;
++                (void)memmove(g_kmsgBuf, g_kmsgBuf + drop, used - drop);
++                used -= drop;
++            }
++            (void)memcpy(g_kmsgBuf + used, rec, len);
++            used += len;
++        }
++        if (totalBytes >= PLOG_KMSG_BYTES_MAX) {
++            break;
++        }
++    }
++    (void)close(kfd);
++    if (used > 0) {
++        (void)memset(g_kmsgBuf + used, 0, PLOG_KMSG_SIZE - used);
++        if (pwrite(fd, g_kmsgBuf, PLOG_KMSG_SIZE, PLOG_KMSG_OFF) != (ssize_t)PLOG_KMSG_SIZE) {
++            PLogErr("write kmsg tail", errno);
++            return 0;
++        }
++    }
++    return (unsigned int)used;
++}
++
++static void PLogWriteFailRecord(int fd, PLogHeader *h, const char *stage, int ret, const char *reason)
++{
++    struct timespec ts = {0, 0};
++    (void)clock_gettime(CLOCK_MONOTONIC, &ts);
++    (void)memset(g_failBuf, 0, sizeof(g_failBuf));
++    (void)snprintf(g_failBuf, sizeof(g_failBuf),
++        "FAIL stage=%s ret=%d uptime=%ld.%06ld\nreason=%s\n",
++        (stage != NULL) ? stage : "unknown", ret,
++        (long)ts.tv_sec, (long)(ts.tv_nsec / 1000),
++        (reason != NULL) ? reason : "unknown");
++    size_t len = strnlen(g_failBuf, sizeof(g_failBuf) - 1);
++    if (pwrite(fd, g_failBuf, sizeof(g_failBuf), PLOG_FAIL_OFF) != (ssize_t)sizeof(g_failBuf)) {
++        PLogErr("write fail record", errno);
++        return;
++    }
++    h->fail = 1;
++    h->flen = (unsigned int)len;
++}
++
++void PersistLogMarker(const char *fmt, ...)
++{
++    if (fmt == NULL) {
++        return;
++    }
++    char text[PLOG_TEXT_MAX];
++    va_list ap;
++    va_start(ap, fmt);
++    (void)vsnprintf(text, sizeof(text), fmt, ap);
++    va_end(ap);
++    struct timespec ts = {0, 0};
++    (void)clock_gettime(CLOCK_MONOTONIC, &ts);
++    char line[PLOG_LINE_MAX];
++    int n = snprintf(line, sizeof(line), "[%ld.%06ld] %s\n",
++        (long)ts.tv_sec, (long)(ts.tv_nsec / 1000), text);
++    if (n <= 0 || (size_t)n >= sizeof(line)) {
++        return;
++    }
++    char devPath[256];
++    int fd = PLogOpen(devPath, sizeof(devPath));
++    if (fd < 0) {
++        PLogErr("open misc", errno);
++        return;
++    }
++    PLogHeader h;
++    if (PLogReadHeader(fd, &h) != 0) {
++        PLogErr("read header", errno);
++        (void)close(fd);
++        return;
++    }
++    if (strcmp(text, "firststage-start") == 0) {
++        h.boot++;
++    }
++    unsigned int off = h.mwr;
++    if (off + (unsigned int)n > PLOG_MARKER_OFF + PLOG_MARKER_SIZE) {
++        off = PLOG_MARKER_OFF;
++        h.mwrap++;
++    }
++    if (pwrite(fd, line, (size_t)n, off) != (ssize_t)n) {
++        PLogErr("write marker", errno);
++        (void)close(fd);
++        return;
++    }
++    h.mwr = off + (unsigned int)n;
++    h.mcnt++;
++    if (PLogWriteHeader(fd, &h) != 0) {
++        PLogErr("write header", errno);
++    }
++    (void)close(fd);
++}
++
++void PersistLogFail(const char *stage, int ret, const char *reason)
++{
++    char devPath[256];
++    int fd = PLogOpen(devPath, sizeof(devPath));
++    if (fd < 0) {
++        PLogErr("open misc", errno);
++        return;
++    }
++    PLogHeader h;
++    if (PLogReadHeader(fd, &h) != 0) {
++        PLogErr("read header", errno);
++        (void)close(fd);
++        return;
++    }
++    PLogWriteFailRecord(fd, &h, stage, ret, reason);
++    h.klen = PLogDumpKmsg(fd);
++    if (PLogWriteHeader(fd, &h) != 0) {
++        PLogErr("write header", errno);
++    }
++    (void)close(fd);
++}
++
++/* Refresh the kmsg tail on every reboot path, but keep an existing specific
++ * fail record (e.g. critical-service) instead of overwriting it. */
++void PersistLogFailIfAbsent(const char *stage, int ret, const char *reason)
++{
++    char devPath[256];
++    int fd = PLogOpen(devPath, sizeof(devPath));
++    if (fd < 0) {
++        PLogErr("open misc", errno);
++        return;
++    }
++    PLogHeader h;
++    if (PLogReadHeader(fd, &h) != 0) {
++        PLogErr("read header", errno);
++        (void)close(fd);
++        return;
++    }
++    if (h.fail == 0) {
++        PLogWriteFailRecord(fd, &h, stage, ret, reason);
++    }
++    h.klen = PLogDumpKmsg(fd);
++    if (PLogWriteHeader(fd, &h) != 0) {
++        PLogErr("write header", errno);
++    }
++    (void)close(fd);
++}
++#else /* STARTUP_INIT_TEST: observable no-ops, no device access */
++void PersistLogMarker(const char *fmt, ...)
++{
++    (void)fmt;
++}
++void PersistLogFail(const char *stage, int ret, const char *reason)
++{
++    (void)stage;
++    (void)ret;
++    (void)reason;
++}
++void PersistLogFailIfAbsent(const char *stage, int ret, const char *reason)
++{
++    (void)stage;
++    (void)ret;
++    (void)reason;
++}
++#endif /* STARTUP_INIT_TEST */
+diff --git a/services/init/main.c b/services/init/main.c
+index 0c9c684..49581fa 100644
+--- a/services/init/main.c
++++ b/services/init/main.c
+@@ -15,6 +15,7 @@
+ #include <signal.h>
+ #include "init.h"
+ #include "init_log.h"
++#include "init_persist_log.h"
+ #include "init_utils.h"
+ #include "device.h"
+ #ifdef EROFS_OVERLAY
+@@ -53,6 +54,7 @@ int main(int argc, char * const argv[])
+         SystemPrepare(upTimeInMicroSecs);
+     } else {
+         LogInit();
++        PersistLogMarker("secondstage-start");
+ #ifdef EROFS_OVERLAY
+     if (IsOverlayEnable()) {
+         RemountOverlay();
+diff --git a/services/init/standard/BUILD.gn b/services/init/standard/BUILD.gn
+index 03449bf..d8b4cea 100644
+--- a/services/init/standard/BUILD.gn
++++ b/services/init/standard/BUILD.gn
+@@ -16,6 +16,7 @@ init_common_sources = [
+   "../init_capability.c",
+   "../init_cgroup.c",
+   "../init_common_cmds.c",
++  "../init_persist_log.c",
+   "../init_common_service.c",
+   "../init_config.c",
+   "../init_group_manager.c",
+@@ -38,6 +39,7 @@ ohos_executable("init_early") {
+     "init_firststage.c",
+     "init_mount.c",
+     "main_early.c",
++    "../init_persist_log.c",
+   ]
+   include_dirs = [
+     "//base/startup/init/interfaces/innerkits/include",
+@@ -58,6 +60,7 @@ ohos_executable("init_early") {
+     deps += [ init_extra_static_modules ]
+   }
+   defines = []
++  defines += [ "INIT_PERSIST_LOG_ENABLE" ]
+   if (is_asan) {
+     defines += [ "INIT_ASAN" ]
+   }
+@@ -155,6 +158,7 @@ ohos_executable("init") {
+     "storage_service:libfscryptutils_static",
+   ]
+   defines = []
++  defines += [ "INIT_PERSIST_LOG_ENABLE" ]
+   if (defined(global_parts_info) &&
+       defined(global_parts_info.security_access_token)) {
+     external_deps += [
+diff --git a/services/init/standard/init_firststage.c b/services/init/standard/init_firststage.c
+index d984b99..6619a7f 100755
+--- a/services/init/standard/init_firststage.c
++++ b/services/init/standard/init_firststage.c
+@@ -25,6 +25,7 @@
+ #include "device.h"
+ #include "init.h"
+ #include "init_log.h"
++#include "init_persist_log.h"
+ #include "init_utils.h"
+ #include "init_mount.h"
+ #include "fs_manager/fs_manager.h"
+@@ -279,19 +280,23 @@ static int SetupSuperDmLinear(void)
+     }
+     if (!anyGeometry) {
+         INIT_LOGI("No ohos.super.* geometry in cmdline, skip dm-linear setup");
++        PersistLogMarker("super-skip no-geometry");
+         return 0;
+     }
+     if (FindSuperBlockDevice(superDevPath, sizeof(superDevPath)) != 0) {
+         INIT_LOGE("[startup_failed]Cannot locate super block device");
++        PersistLogMarker("super-fail locate-super");
+         return -1;
+     }
+     INIT_LOGI("super block device: %s", superDevPath);
++    PersistLogMarker("super-found %s", superDevPath);
+     for (int i = 0; i < SUPER_PART_COUNT; i++) {
+         char paramName[64];
+         snprintf(paramName, sizeof(paramName), "%s%s", SUPER_GEOMETRY_PREFIX, g_superParts[i]);
+         char value[MAX_BUFFER_LEN] = {0};
+         if (GetParameterFromCmdLine(paramName, value, sizeof(value)) != 0) {
+             INIT_LOGE("[startup_failed]Missing geometry for %s", g_superParts[i]);
++            PersistLogMarker("super-fail geometry-missing %s", g_superParts[i]);
+             return -1;
+         }
+         DmLinearTarget targets[MAX_SUPER_EXTENTS];
+@@ -299,6 +304,7 @@ static int SetupSuperDmLinear(void)
+         int targetNum = ParseSuperGeometry(value, superDevPath, targets, MAX_SUPER_EXTENTS);
+         if (targetNum <= 0) {
+             INIT_LOGE("[startup_failed]Invalid geometry for %s: %s", g_superParts[i], value);
++            PersistLogMarker("super-fail geometry-invalid %s", g_superParts[i]);
+             return -1;
+         }
+         char dmDevPath[MAX_PATH_LEN] = {0};
+@@ -310,12 +316,14 @@ static int SetupSuperDmLinear(void)
+         if (rc != 0) {
+             INIT_LOGE("[startup_failed]FsDmCreateMultiTargetLinearDevice %s rc=%d",
+                 g_superParts[i], rc);
++            PersistLogMarker("super-fail dm-create %s rc=%d", g_superParts[i], rc);
+             return -1;
+         }
+         struct dm_ioctl io;
+         memset(&io, 0, sizeof(io));
+         if (!GetDmStatusInfo(g_superParts[i], &io)) {
+             INIT_LOGE("[startup_failed]GetDmStatusInfo failed for %s", g_superParts[i]);
++            PersistLogMarker("super-fail dm-status %s", g_superParts[i]);
+             return -1;
+         }
+         unsigned int dmMajor = (unsigned int)((io.dev & 0xfff00) >> 8);
+@@ -324,11 +332,13 @@ static int SetupSuperDmLinear(void)
+         if (mknod(dmDevPath, S_IFBLK | 0660, makedev(dmMajor, dmMinor)) != 0
+             && errno != EEXIST) {
+             INIT_LOGE("[startup_failed]mknod %s failed errno=%d", dmDevPath, errno);
++            PersistLogMarker("super-fail mknod %s errno=%d", dmDevPath, errno);
+             return -1;
+         }
+         /* DIRMODE=0755 per ueventd_utils.h */
+         if (MakeDirRecursive(BY_NAME_DIR, 0755) != 0) {
+             INIT_LOGE("[startup_failed]MakeDirRecursive %s failed errno=%d", BY_NAME_DIR, errno);
++            PersistLogMarker("super-fail mkdir errno=%d", errno);
+             return -1;
+         }
+         char linkPath[MAX_PATH_LEN];
+@@ -336,10 +346,12 @@ static int SetupSuperDmLinear(void)
+         unlink(linkPath);
+         if (symlink(dmDevPath, linkPath) != 0) {
+             INIT_LOGE("[startup_failed]symlink %s -> %s errno=%d", linkPath, dmDevPath, errno);
++            PersistLogMarker("super-fail symlink %s errno=%d", linkPath, errno);
+             return -1;
+         }
+         INIT_LOGI("dm-linear %s -> %s major=%u minor=%u", g_superParts[i], dmDevPath,
+             dmMajor, dmMinor);
++        PersistLogMarker("dm-created %s", g_superParts[i]);
+     }
+     return 0;
+ }
+@@ -349,9 +361,10 @@ static int SetupSuperDmLinear(void)
+  * reboot module engine is not reliably loaded in first stage); if the
+  * syscall fails/is unsupported, keep the legacy abort() so behavior is
+  * never worse than before. */
+-static void FirstStageFailToBootloader(void)
++static void FirstStageFailToBootloader(const char *stage, int ret)
+ {
+-    INIT_LOGE("[startup_failed]first-stage failure, reboot to bootloader");
++    INIT_LOGE("[startup_failed]first-stage failure (%s ret=%d), reboot to bootloader", stage, ret);
++    PersistLogFail("firststage", ret, stage);
+ #ifndef STARTUP_INIT_TEST
+     long rc = syscall(__NR_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
+         LINUX_REBOOT_CMD_RESTART2, "bootloader");
+@@ -382,10 +395,12 @@ static void DoMountRequired(Fstab *fstab)
+     int superRet = SetupSuperDmLinear();
+     if (superRet != 0) {
+         INIT_LOGE("[startup_failed]Super dm-linear setup failed %d", superRet);
+-        FirstStageFailToBootloader();
++        FirstStageFailToBootloader("super-dm-linear", superRet);
+         return;
+     }
++    PersistLogMarker("mount-required-start");
+     int ret = MountRequriedPartitions(fstab);
++    PersistLogMarker("mount-required-ret %d", ret);
+ #ifdef EROFS_OVERLAY
+     if (IsOverlayEnable()) {
+         MountDmMergeOverlayAll();
+@@ -394,7 +409,7 @@ static void DoMountRequired(Fstab *fstab)
+     if (ret < 0) {
+         INIT_LOGE("[startup_failed]Mount required partitions failed; please check fstab file %d",
+             FSTAB_MOUNT_FAILED);
+-        FirstStageFailToBootloader();
++        FirstStageFailToBootloader("mount-required", ret);
+     }
+ }
+ 
+@@ -402,16 +417,23 @@ static void MountRequiredPartitions(void)
+ {
+     int requiredNum = 0;
+     Fstab *fstab = LoadRequiredFstab();
++    if (fstab == NULL) {
++        PersistLogMarker("fstab-load-failed");
++    }
+     char **devices = (fstab != NULL) ? GetRequiredDevices(*fstab, &requiredNum) : NULL;
+     if (devices != NULL && requiredNum > 0) {
+         int ret = StartUeventd(devices, requiredNum);
+         if (ret == 0) {
+             DoMountRequired(fstab);
++        } else {
++            PersistLogMarker("ueventd-start-failed ret=%d", ret);
+         }
+         FreeStringVector(devices, requiredNum);
+         devices = NULL;
+         ReleaseFstab(fstab);
+         fstab = NULL;
++    } else {
++        PersistLogMarker("no-required-devices num=%d", requiredNum);
+     }
+     if (fstab != NULL) {
+         ReleaseFstab(fstab);
+@@ -478,8 +500,10 @@ INIT_STATIC void StartSecondStageInit(long long uptime)
+         ChekcAndRunAsanInit(args);
+     }
+ #endif
++    PersistLogMarker("secondstage-exec");
+     if (execv("/bin/init", args) != 0) {
+         INIT_LOGE("Failed to exec \"/bin/init\", err = %d", errno);
++        PersistLogFail("secondstage-exec", errno, "execv /bin/init failed");
+         exit(-1);
+     }
+ }
+@@ -502,11 +526,15 @@ void SystemPrepare(long long upTimeInMicroSecs)
+     INIT_LOGI("Start init first stage.");
+ 
+     CreateFsAndDeviceNode();
++    /* T4-boot-debug1: /sys + device nodes exist only after CreateFsAndDeviceNode,
++     * so the first persistent marker (and boot counter) goes here. */
++    PersistLogMarker("firststage-start");
+ 
+     HookMgrExecute(GetBootStageHookMgr(), INIT_FIRST_STAGE, NULL, NULL);
+ 
+     // Updater mode no need to mount and switch root
+     if (InUpdaterMode() != 0) {
++        PersistLogMarker("updater-mode");
+         return;
+     }
+ 
+diff --git a/services/init/standard/init_reboot.c b/services/init/standard/init_reboot.c
+index 4df39d7..de17f02 100644
+--- a/services/init/standard/init_reboot.c
++++ b/services/init/standard/init_reboot.c
+@@ -16,12 +16,16 @@
+ #include "reboot_adp.h"
+ #include "init_cmdexecutor.h"
+ #include "init_log.h"
++#include "init_persist_log.h"
+ #include "init_group_manager.h"
+ #include "init_modulemgr.h"
+ 
+ void ExecReboot(const char *value)
+ {
+     INIT_LOGI("ExecReboot %s", value);
++    /* T4-boot-debug1: persistent evidence before any reboot path (best-effort). */
++    PersistLogMarker("exec-reboot %s", (value != NULL) ? value : "null");
++    PersistLogFailIfAbsent("exec-reboot", 0, (value != NULL) ? value : "null");
+ #ifndef STARTUP_INIT_TEST
+     // install module
+     ModuleMgrScan("init/reboot");
+diff --git a/services/init/standard/init_signal_handler.c b/services/init/standard/init_signal_handler.c
+index 492aa1e..5f24090 100644
+--- a/services/init/standard/init_signal_handler.c
++++ b/services/init/standard/init_signal_handler.c
+@@ -19,6 +19,7 @@
+ #include "init.h"
+ #include "init_adapter.h"
+ #include "init_log.h"
++#include "init_persist_log.h"
+ #include "init_param.h"
+ #include "init_context.h"
+ #include "init_service_manager.h"
+@@ -84,6 +85,10 @@ static pid_t HandleSigChild(const struct signalfd_siginfo *siginfo)
+             ReportChildProcessExit(serviceName, sigPID, WEXITSTATUS(procStat), SERVICES_EXIT_INFO_IS_SASPAWN);
+         }
+     }
++    /* T4-boot-debug1: abnormal child exits leave a persistent breadcrumb */
++    if (WIFSIGNALED(procStat) || (WIFEXITED(procStat) && WEXITSTATUS(procStat) != 0)) {
++        PersistLogMarker("svc-exit %s pid=%d stat=0x%x", serviceName, sigPID, procStat);
++    }
+     CmdServiceProcessDelClient(sigPID);
+     StopSubInit(sigPID);
+     INIT_LOGW("Service warning %s, SIGCHLD received, pid:%d uid:%d status:%d.",

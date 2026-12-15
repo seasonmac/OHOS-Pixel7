@@ -1,0 +1,7 @@
+group gestures panel changed same one unknown panelRate confirmedRate p95ms maxms over60 max_edge_ms
+total_FEntryView 6 635 0 1 633 1 60.136 0.0 0 1776.969
+mean_ms FEntryView 475.603 189.829 121.396 1.717 285.481 2.594
+total_FEntryView_local 6 635 633 1 0 1 60.136 59.946 16.82 33.177 0 33.248
+total_Fsettings 6 644 641 0 1 2 59.77 59.491 16.781 66.289 1 33.125
+mean_ms Fsettings 394.195 197.721 171.007 1.731 362.154 2.234
+total_Fsettings_local 6 644 642 0 0 2 59.77 59.584 16.781 66.289 1 33.125

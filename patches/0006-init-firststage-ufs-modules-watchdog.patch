@@ -1,0 +1,529 @@
+diff --git a/services/init/standard/init_firststage.c b/services/init/standard/init_firststage.c
+index 6619a7f..c7f4b67 100755
+--- a/services/init/standard/init_firststage.c
++++ b/services/init/standard/init_firststage.c
+@@ -44,6 +44,7 @@
+ #include <string.h>
+ #include <unistd.h>
+ #include <sys/syscall.h>
++#include <sys/wait.h>
+ #include <linux/reboot.h>
+ #include "fs_dm_linear.h"
+ 
+@@ -202,6 +203,9 @@ static int ParseSuperGeometry(const char *value, const char *superDevPath,
+     return (int)count;
+ }
+ 
++/* R2-I1: return 0 = super node ready; -1 = no super partition visible in
++ * sysfs; -2 = super visible in sysfs but its /dev/block node could not be
++ * created (lets WaitForPantherUfsReady tell node failure from scan timeout). */
+ static int FindSuperBlockDevice(char *devPath, size_t devPathLen)
+ {
+     DIR *dir = opendir(SUPER_SYSFS_DIR);
+@@ -211,6 +215,7 @@ static int FindSuperBlockDevice(char *devPath, size_t devPathLen)
+     }
+     struct dirent *ent;
+     int found = -1;
++    int nodeFail = 0;
+     while ((ent = readdir(dir)) != NULL) {
+         if (ent->d_name[0] == '.') {
+             continue;
+@@ -239,6 +244,7 @@ static int FindSuperBlockDevice(char *devPath, size_t devPathLen)
+         snprintf(devAttrPath, sizeof(devAttrPath), "%s/%s/dev", SUPER_SYSFS_DIR, ent->d_name);
+         FILE *df = fopen(devAttrPath, "r");
+         if (df == NULL) {
++            nodeFail = 1;
+             continue;
+         }
+         unsigned int majorNum = 0;
+@@ -251,17 +257,23 @@ static int FindSuperBlockDevice(char *devPath, size_t devPathLen)
+                 if (mknod(nodePath, S_IFBLK | 0660, makedev(majorNum, minorNum)) != 0
+                     && errno != EEXIST) {
+                     INIT_LOGE("mknod %s failed errno=%d", nodePath, errno);
++                    nodeFail = 1;
+                     fclose(df);
+                     continue;
+                 }
+             }
+             snprintf(devPath, devPathLen, "%s", nodePath);
+             found = 0;
++        } else {
++            nodeFail = 1;
+         }
+         fclose(df);
+         break;
+     }
+     closedir(dir);
++    if (found != 0 && nodeFail != 0) {
++        return -2;
++    }
+     return found;
+ }
+ 
+@@ -381,7 +393,7 @@ static void FirstStageFailToBootloader(const char *stage, int ret)
+ #endif
+ }
+ 
+-static void DoMountRequired(Fstab *fstab)
++static int DoMountRequired(Fstab *fstab)
+ {
+     if (GetBootSlots() >= SUPPORT_AB_PARTITION_UPDATE) {
+         int snapshotRet = HookMgrExecute(GetBootStageHookMgr(), INIT_SNAPSHOT_ACTIVE,
+@@ -396,7 +408,7 @@ static void DoMountRequired(Fstab *fstab)
+     if (superRet != 0) {
+         INIT_LOGE("[startup_failed]Super dm-linear setup failed %d", superRet);
+         FirstStageFailToBootloader("super-dm-linear", superRet);
+-        return;
++        return superRet;
+     }
+     PersistLogMarker("mount-required-start");
+     int ret = MountRequriedPartitions(fstab);
+@@ -411,20 +423,26 @@ static void DoMountRequired(Fstab *fstab)
+             FSTAB_MOUNT_FAILED);
+         FirstStageFailToBootloader("mount-required", ret);
+     }
++    return ret;
+ }
+ 
+-static void MountRequiredPartitions(void)
++/* T4-0006 I3: return the mount status so SystemPrepare disarms the watchdog
++ * only after a confirmed success; soft failures (fstab load / ueventd start /
++ * no required devices) return -1 instead of silently continuing. */
++static int MountRequiredPartitions(void)
+ {
+     int requiredNum = 0;
++    int rc = -1;
+     Fstab *fstab = LoadRequiredFstab();
+     if (fstab == NULL) {
+         PersistLogMarker("fstab-load-failed");
++        return -1;
+     }
+-    char **devices = (fstab != NULL) ? GetRequiredDevices(*fstab, &requiredNum) : NULL;
++    char **devices = GetRequiredDevices(*fstab, &requiredNum);
+     if (devices != NULL && requiredNum > 0) {
+         int ret = StartUeventd(devices, requiredNum);
+         if (ret == 0) {
+-            DoMountRequired(fstab);
++            rc = DoMountRequired(fstab);
+         } else {
+             PersistLogMarker("ueventd-start-failed ret=%d", ret);
+         }
+@@ -439,6 +457,7 @@ static void MountRequiredPartitions(void)
+         ReleaseFstab(fstab);
+         fstab = NULL;
+     }
++    return rc;
+ }
+ 
+ #ifdef ASAN_DETECTOR
+@@ -517,6 +536,356 @@ static void EarlyLogInit(void)
+     }
+ }
+ 
++/* ===== T4-0006: panther first-stage UFS module chain + boot watchdog =====
++ * Root cause (sp9 real-device confirmed): the OHOS init_boot ramdisk ships no
++ * kernel modules, so the UFS controller driver (ufs-exynos-gs.ko) never probes,
++ * sda never appears, and MountRequiredPartitions fails back to fastboot. Load the
++ * 24-module topological closure here (after /sys + device nodes exist, before the
++ * required mounts) and arm a boot watchdog so any hang reboots to bootloader.
++ *
++ * Module provenance (I1): the boot kernel is 6.1.124-android14-11 (verified
++ * against dist vmlinux + boot.img). vh_sched/pixel_metrics/sched_tp come from
++ * that 6.1.124 dist build; the other 21 .ko are the factory set verified on sp9
++ * (full 24-module symbol/CRC closure re-checked offline vs 6.1.124 symvers). */
++
++#define PANTHER_UFS_MODULE_DIR "/lib/modules/"
++#define PANTHER_UFS_FIPS_MODULE "ufs-pixel-fips140"
++#define PANTHER_WATCHDOG_SECONDS 90
++#define PANTHER_UFS_POLL_MS 100
++#define PANTHER_UFS_RC_SLOTS 25
++#define PANTHER_UFS_RC_ENTRY 32
++
++/* M2: misc lives on UFS itself, so PersistLogMarker calls made before the module
++ * chain loads are lost (PLogFindMisc cannot see sda yet). Cache the per-module
++ * results in memory and flush them to the misc marker area once UFS is ready. */
++static char g_pantherUfsRc[PANTHER_UFS_RC_SLOTS][PANTHER_UFS_RC_ENTRY];
++static size_t g_pantherUfsRcCount = 0;
++static int g_pantherUfsRcFlushed = 0;
++
++static void PantherFlushModuleRc(void)
++{
++    if (g_pantherUfsRcFlushed != 0 || g_pantherUfsRcCount == 0) {
++        return;
++    }
++    g_pantherUfsRcFlushed = 1;
++    /* PersistLogMarker caps text at PLOG_TEXT_MAX (192B); emit <=160-char chunks
++     * so no summary line is silently dropped. */
++    char line[176];
++    size_t used = 0;
++    line[0] = '\0';
++    for (size_t i = 0; i < g_pantherUfsRcCount; i++) {
++        size_t elen = strlen(g_pantherUfsRc[i]);
++        if (used + elen + 1 >= sizeof(line)) {
++            PersistLogMarker("ufs-mod-rc %s", line);
++            used = 0;
++            line[0] = '\0';
++        }
++        if (used > 0) {
++            line[used++] = ' ';
++        }
++        (void)memcpy(line + used, g_pantherUfsRc[i], elen);
++        used += elen;
++        line[used] = '\0';
++    }
++    if (used > 0) {
++        PersistLogMarker("ufs-mod-rc %s", line);
++    }
++}
++
++/* I4: everything below (module table, FIPS arg parsing, module load, UFS
++ * readiness wait) is compiled out under STARTUP_INIT_TEST: unit tests must
++ * not load real modules, and fork/reboot are not safely stubbed there. */
++#ifndef STARTUP_INIT_TEST
++/* Topological load order: fips140 first, then the 23-module dependency closure of
++ * ufs-exynos-gs. Only ufs-pixel-fips140 takes the FIPS options (M4: selected by
++ * name, not by table index). */
++static const char *const g_pantherUfsModules[] = {
++    "fips140",
++    "ect_parser",
++    "exynos-pd_el3",
++    "gs-chipid",
++    "gs_perf_mon",
++    "kernel-top",
++    "pixel-suspend-diag",
++    "sched_tp",
++    "systrace",
++    "trusty-core",
++    "ufs-pixel-fips140",
++    "exynos-pmu-if",
++    "dss",
++    "sbb-mux",
++    "trusty-ipc",
++    "pinctrl-exynos-gs",
++    "gs_acpm",
++    "gsa",
++    "cmupmucal",
++    "exynos_pm_qos",
++    "vh_sched",
++    "pixel_metrics",
++    "exynos-cpupm",
++    "ufs-exynos-gs",
++};
++
++static void PantherCacheModuleRc(const char *name, int rc, int openErr)
++{
++    if (g_pantherUfsRcCount >= PANTHER_UFS_RC_SLOTS) {
++        return;
++    }
++    char *entry = g_pantherUfsRc[g_pantherUfsRcCount++];
++    if (openErr != 0) {
++        (void)snprintf(entry, PANTHER_UFS_RC_ENTRY, "%s:o%d", name, openErr);
++    } else {
++        (void)snprintf(entry, PANTHER_UFS_RC_ENTRY, "%s:%d", name, rc);
++    }
++}
++
++/* I5: optional /proc/bootconfig fallback carrier. bootconfig lines look like
++ * "ufs_pixel_fips140.fips_first_lba = \"12345\"" (quotes optional). Returns 0
++ * only when a non-empty, in-bounds, NUL-terminated value was produced. */
++static int PantherGetBootconfigValue(const char *key, char *value, size_t valueLen)
++{
++    FILE *f = fopen("/proc/bootconfig", "r");
++    if (f == NULL) {
++        return -1;
++    }
++    char line[256];
++    size_t keyLen = strlen(key);
++    int ret = -1;
++    while (fgets(line, sizeof(line), f) != NULL) {
++        char *p = line;
++        while (*p == ' ' || *p == '\t') {
++            p++;
++        }
++        if (strncmp(p, key, keyLen) != 0) {
++            continue;
++        }
++        char *q = p + keyLen;
++        while (*q == ' ' || *q == '\t') {
++            q++;
++        }
++        if (*q != '=') {
++            continue;
++        }
++        q++;
++        while (*q == ' ' || *q == '\t') {
++            q++;
++        }
++        size_t len = strlen(q);
++        while (len > 0 && (q[len - 1] == '\n' || q[len - 1] == '\r' ||
++            q[len - 1] == ' ' || q[len - 1] == '\t')) {
++            len--;
++        }
++        if (len >= 2 && q[0] == '"' && q[len - 1] == '"') {
++            q++;
++            len -= 2;
++        }
++        if (len == 0 || len >= valueLen) {
++            continue;
++        }
++        (void)memcpy(value, q, len);
++        value[len] = '\0';
++        ret = 0;
++        break;
++    }
++    (void)fclose(f);
++    return ret;
++}
++
++/* M1: GetProcCmdlineValue can return -1 with a full, non-NUL-terminated buffer
++ * (value length >= capacity). Never consume the buffer unless r == 0; clear it
++ * on failure before trying the bootconfig fallback. Missing args stay missing
++ * (fail-safe: empty options -> -EINVAL from ufs-pixel-fips140 -> UFS down ->
++ * mount failure -> bootloader). */
++static int PantherGetFipsParam(const char *name, char *value, size_t valueLen)
++{
++    int r = GetParameterFromCmdLine(name, value, valueLen);
++    if (r == 0) {
++        return 0;
++    }
++    (void)memset(value, 0, valueLen);
++    return PantherGetBootconfigValue(name, value, valueLen);
++}
++
++/* Device-specific FIPS args come from /proc/cmdline (bootloader runtime-appended
++ * bootargs, sp9-observed) with /proc/bootconfig as a fallback carrier. Never
++ * hardcode the LBA values. */
++static void PantherBuildFipsOptions(char *opts, size_t optsLen)
++{
++    char firstLba[64] = {0};
++    char lastLba[64] = {0};
++    char lu[64] = {0};
++    char hwKeys[64] = {0};
++    int r1 = PantherGetFipsParam("ufs_pixel_fips140.fips_first_lba", firstLba, sizeof(firstLba));
++    int r2 = PantherGetFipsParam("ufs_pixel_fips140.fips_last_lba", lastLba, sizeof(lastLba));
++    int r3 = PantherGetFipsParam("ufs_pixel_fips140.fips_lu", lu, sizeof(lu));
++    int r4 = PantherGetFipsParam("ufs_pixel_fips140.use_hw_keys", hwKeys, sizeof(hwKeys));
++    if (r1 != 0 || r2 != 0 || r3 != 0 || r4 != 0) {
++        INIT_LOGE("T4-0006: FIPS args missing (r=%d,%d,%d,%d)", r1, r2, r3, r4);
++        PersistLogMarker("ufs-fips-args-missing %d,%d,%d,%d", r1, r2, r3, r4);
++    }
++    if (g_pantherUfsRcCount < PANTHER_UFS_RC_SLOTS) {
++        (void)snprintf(g_pantherUfsRc[g_pantherUfsRcCount++], PANTHER_UFS_RC_ENTRY,
++            "fipsargs:%d,%d,%d,%d", r1, r2, r3, r4);
++    }
++    (void)snprintf_s(opts, optsLen, optsLen - 1,
++        "fips_first_lba=%s fips_last_lba=%s fips_lu=%s use_hw_keys=%s",
++        firstLba, lastLba, lu, hwKeys);
++}
++
++/* I5: the FIPS arg carrier is unverified on the OHOS boot chain. Dump the early
++ * /proc/cmdline to kmsg (readable via console-ramoops on a failed boot) and
++ * record whether the fips token / bootconfig carrier is present. */
++static void PantherLogEarlyCmdline(void)
++{
++    char buf[1024];
++    int fd = open("/proc/cmdline", O_RDONLY | O_CLOEXEC);
++    if (fd < 0) {
++        int openErr = errno;
++        INIT_LOGE("T4-0006: early cmdline open failed errno=%d", openErr);
++        return;
++    }
++    ssize_t n = read(fd, buf, sizeof(buf) - 1);
++    int readErr = errno;
++    (void)close(fd);
++    if (n < 0) {
++        INIT_LOGE("T4-0006: early cmdline read failed errno=%d", readErr);
++        return;
++    }
++    buf[n] = '\0';
++    INIT_LOGI("T4-0006: early cmdline [%s]", buf);
++    INIT_LOGI("T4-0006: fips-cmdline-token %s",
++        (strstr(buf, "ufs_pixel_fips140.") != NULL) ? "present" : "absent");
++    INIT_LOGI("T4-0006: bootconfig-carrier %s",
++        (access("/proc/bootconfig", F_OK) == 0) ? "present" : "absent");
++}
++
++static void LoadPantherUfsModules(void)
++{
++    char fipsOpts[512] = {0};
++    PantherBuildFipsOptions(fipsOpts, sizeof(fipsOpts));
++    INIT_LOGI("T4-0006: UFS FIPS opts=%s", fipsOpts);
++    PersistLogMarker("ufs-modules-start");
++    size_t count = sizeof(g_pantherUfsModules) / sizeof(g_pantherUfsModules[0]);
++    for (size_t i = 0; i < count; i++) {
++        const char *name = g_pantherUfsModules[i];
++        const char *options = (strcmp(name, PANTHER_UFS_FIPS_MODULE) == 0) ? fipsOpts : "";
++        char path[128];
++        (void)snprintf(path, sizeof(path), "%s%s.ko", PANTHER_UFS_MODULE_DIR, name);
++        int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
++        if (fd < 0) {
++            int openErr = errno; /* M3: save before logging can clobber errno */
++            INIT_LOGE("T4-0006: open %s failed errno=%d", path, openErr);
++            PantherCacheModuleRc(name, 0, openErr);
++            continue;
++        }
++        int rc = (int)syscall(__NR_finit_module, fd, options, 0);
++        int err = errno;
++        close(fd);
++        INIT_LOGI("T4-0006: finit_module %s rc=%d errno=%d", name, rc, err);
++        PantherCacheModuleRc(name, rc, 0);
++        /* Continue on failure: a failing module must not block the boot flow.
++         * I1 note: on the OHOS 6.1.124 boot kernel these drivers are =m and not
++         * loaded at first stage, so the realistic failure is -ENOENT (unknown
++         * symbol / missing dependency), NOT -EEXIST; -EEXIST only means the
++         * module is already loaded. If the UFS chain is intact sda still
++         * appears; otherwise the mount step fails safe to bootloader. */
++    }
++    PersistLogMarker("ufs-modules-done");
++}
++
++/* I2: finit_module(ufs-exynos-gs) returns after probe, but sda/GPT partitions
++ * are enumerated by ufshcd_async_scan (~80ms on sp8/sp9). FindSuperBlockDevice
++ * is a single sysfs pass, so poll (bounded by WAIT_MAX_SECOND = 5s, same budget
++ * as the sp9 sda3 poll) until sda AND the super partition are visible. On
++ * timeout keep going: the mount flow then fails safe to bootloader. */
++static void WaitForPantherUfsReady(void)
++{
++    char superDevPath[MAX_PATH_LEN] = {0};
++    int waitedMs = 0;
++    int sdaSeen = 0;
++    int nodeFail = 0;
++    /* R2-I1: nothing creates /dev/block before this point (the ramdisk dev is
++     * empty, CreateDeviceNode only makes null/random/urandom, ueventd starts
++     * later), so FindSuperBlockDevice's mknod("/dev/block/sdaN") would fail
++     * ENOENT for the whole budget and the ready branch would be unreachable
++     * (fixed +5s every boot). Create the parent dir explicitly; EEXIST is ok. */
++    if (mkdir("/dev/block", 0755) != 0 && errno != EEXIST) {
++        int mkdirErr = errno; /* M3: save before logging can clobber errno */
++        INIT_LOGE("T4-0006: mkdir /dev/block failed errno=%d", mkdirErr);
++    }
++    while (waitedMs < WAIT_MAX_SECOND * 1000) {
++        if (access("/sys/class/block/sda", F_OK) == 0) {
++            sdaSeen = 1;
++            int findRet = FindSuperBlockDevice(superDevPath, sizeof(superDevPath));
++            if (findRet == 0) {
++                INIT_LOGI("T4-0006: UFS ready after %dms super=%s", waitedMs, superDevPath);
++                PersistLogMarker("ufs-ready %d", waitedMs);
++                PantherFlushModuleRc();
++                return;
++            }
++            if (findRet == -2) {
++                /* super visible in sysfs but node creation failed */
++                nodeFail = 1;
++            }
++        }
++        usleep(PANTHER_UFS_POLL_MS * 1000);
++        waitedMs += PANTHER_UFS_POLL_MS;
++    }
++    /* R2-I1: nodefail=1 means sysfs saw super but /dev/block node creation
++     * failed; nodefail=0 with sda=1 is a real scan timeout (super never
++     * appeared); sda=0 means UFS never enumerated. */
++    INIT_LOGE("T4-0006: UFS wait timeout %dms sda=%d nodefail=%d", waitedMs, sdaSeen, nodeFail);
++    PersistLogMarker("ufs-wait-timeout %d %d %d", waitedMs, sdaSeen, nodeFail);
++}
++
++#endif /* STARTUP_INIT_TEST */
++
++/* Boot watchdog: fork a child that reboots to bootloader after 90s unless the
++ * parent disarms it once boot progresses past the required mounts. Fork failure
++ * is non-fatal (boot continues without a watchdog).
++ * I4: compiled out under STARTUP_INIT_TEST - fork is not reliably stubbed there
++ * and an orphan child would reboot the test host after 90s. */
++static pid_t StartPantherBootWatchdog(void)
++{
++#ifndef STARTUP_INIT_TEST
++    pid_t pid = fork();
++    if (pid < 0) {
++        INIT_LOGE("T4-0006: watchdog fork failed errno=%d (continuing)", errno);
++        return -1;
++    }
++    if (pid == 0) {
++        /* child: survive signal-interrupted sleeps until the deadline */
++        unsigned int left = PANTHER_WATCHDOG_SECONDS;
++        while (left > 0) {
++            left = sleep(left);
++        }
++        for (;;) {
++            long rc = syscall(__NR_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
++                LINUX_REBOOT_CMD_RESTART2, "bootloader");
++            if (rc < 0) {
++                sleep(1);
++                continue;
++            }
++            for (;;) {
++                /* kernel restart is asynchronous; never return */
++            }
++        }
++    }
++    INIT_LOGI("T4-0006: boot watchdog armed pid=%d (%ds)", pid, PANTHER_WATCHDOG_SECONDS);
++    return pid;
++#else
++    return -1;
++#endif
++}
++
++static void StopPantherBootWatchdog(pid_t pid)
++{
++    if (pid > 0) {
++        (void)kill(pid, SIGKILL);
++        (void)waitpid(pid, NULL, 0);
++    }
++}
++
+ void SystemPrepare(long long upTimeInMicroSecs)
+ {
+     (void)signal(SIGPIPE, SIG_IGN);
+@@ -525,20 +894,52 @@ void SystemPrepare(long long upTimeInMicroSecs)
+     EarlyLogInit();
+     INIT_LOGI("Start init first stage.");
+ 
++    /* T4-0006: arm the boot watchdog early so a hang anywhere in first
++     * stage (module load / mount) reboots to bootloader after 90s. */
++    pid_t pantherWatchdogPid = StartPantherBootWatchdog();
++
+     CreateFsAndDeviceNode();
+     /* T4-boot-debug1: /sys + device nodes exist only after CreateFsAndDeviceNode,
+      * so the first persistent marker (and boot counter) goes here. */
+     PersistLogMarker("firststage-start");
++#ifndef STARTUP_INIT_TEST
++    /* I5: /proc is up now; record the cmdline carrier state to kmsg early. */
++    PantherLogEarlyCmdline();
++#endif
+ 
+     HookMgrExecute(GetBootStageHookMgr(), INIT_FIRST_STAGE, NULL, NULL);
+ 
+     // Updater mode no need to mount and switch root
+     if (InUpdaterMode() != 0) {
+         PersistLogMarker("updater-mode");
++        StopPantherBootWatchdog(pantherWatchdogPid);
++        return;
++    }
++
++#ifndef STARTUP_INIT_TEST
++    /* T4-0006: load the panther UFS module chain (topological order), then wait
++     * (bounded, <= WAIT_MAX_SECOND) for the async UFS scan to expose sda/super
++     * before the single-pass FindSuperBlockDevice runs (I2). */
++    LoadPantherUfsModules();
++    WaitForPantherUfsReady();
++#endif
++
++    int mountRet = MountRequiredPartitions();
++    if (mountRet < 0) {
++        /* I3: soft failures (fstab load / ueventd start / no required devices)
++         * used to return normally; disarming the watchdog there let execv fail
++         * with /usr unmounted -> PID1 exit -> panic reboot loop. Fail to
++         * bootloader instead (FirstStageFailToBootloader never returns on real
++         * hardware; the return below only runs under STARTUP_INIT_TEST). */
++        PersistLogMarker("mount-soft-fail %d", mountRet);
++        FirstStageFailToBootloader("mount-soft-fail", mountRet);
+         return;
+     }
+ 
+-    MountRequiredPartitions();
++    /* Required mounts confirmed successful - flush the cached module results
++     * (M2 insurance if the UFS-ready flush was skipped) and disarm. */
++    PantherFlushModuleRc();
++    StopPantherBootWatchdog(pantherWatchdogPid);
+ 
+     StartSecondStageInit(upTimeInMicroSecs);
+ }

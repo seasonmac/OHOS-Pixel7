@@ -1,0 +1,65 @@
+diff --git a/services/log/init_log.c b/services/log/init_log.c
+--- a/services/log/init_log.c
++++ b/services/log/init_log.c
+@@ -19,6 +19,7 @@
+ #include <fcntl.h>
+ #include <stdarg.h>
+ #include <sys/stat.h>
++#include <sys/sysmacros.h>
+ #include <time.h>
+ #include <sys/time.h>
+ 
+@@ -64,6 +65,18 @@
+ INIT_LOCAL_API void OpenLogDevice(void)
+ {
+     int fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
++    if (fd < 0) {
++        /* T4-0007: self-heal the kmsg node. The first stage creates
++         * /dev/kmsg on the ramdisk, then MountBasicFs mounts tmpfs over
++         * /dev (hiding that node) and CreateDeviceNode does NOT recreate
++         * kmsg. After SwitchRoot the second stage can therefore find no
++         * /dev/kmsg, every LogToDmesg write silently fails and the boot
++         * log freezes at SwitchRoot. Create the char node (mem 1:11,
++         * same as LogInit/EarlyLogInit) and retry the open once. */
++        if (mknod("/dev/kmsg", S_IFCHR | S_IRUSR | S_IWUSR, makedev(1, 11)) == 0 || errno == EEXIST) {
++            fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
++        }
++    }
+     if (fd >= 0) {
+         g_fd = fd;
+     }
+@@ -102,13 +115,18 @@
+ 
+ static void PrintLog(InitLogLevel logLevel, unsigned int domain, const char *tag, const char *logInfo)
+ {
++#ifdef INIT_DMESG
++    /* T4-0007: write /dev/kmsg FIRST. In the standard OHOS build neither
++     * __LITEOS_A__ nor __LINUX__ is defined, so the HiLogPrint block below
++     * is compiled out and LogToDmesg is the only PrintLog sink; placing it
++     * ahead of the hilog block also guarantees the kmsg write can never be
++     * skipped by a stalling HiLogPrint in variants where both are active. */
++    LogToDmesg(logLevel, tag, logInfo);
++#endif
+ #if defined(__LITEOS_A__) || defined(__LINUX__)
+     static const LogLevel LOG_LEVEL[] = { LOG_DEBUG, LOG_INFO, LOG_WARN, LOG_ERROR, LOG_FATAL };
+     (void)HiLogPrint(INIT_LOG_INIT, LOG_LEVEL[logLevel], domain, tag, "%s", logInfo);
+ #endif
+-#ifdef INIT_DMESG
+-    LogToDmesg(logLevel, tag, logInfo);
+-#endif
+ #ifdef INIT_AGENT
+     static const LogLevel LOG_LEVEL[] = { LOG_DEBUG, LOG_INFO, LOG_WARN, LOG_ERROR, LOG_FATAL };
+     HiLogBasePrint(LOG_CORE, LOG_LEVEL[logLevel], domain, tag, "%{public}s", logInfo);
+@@ -148,6 +166,12 @@
+ {
+     g_logLevel = level;
+     SetInitCommLog(InitLog);
++#ifdef INIT_DMESG
++    /* T4-0007: earliest kmsg breadcrumb of each init stage (pid=1 lines
++     * before/after SwitchRoot tell the stages apart): proves main() entry
++     * and that the kmsg channel is alive even if later logging stalls. */
++    LogToDmesg(INIT_INFO, "Init", "T4-0007 EnableInitLog kmsg channel up");
++#endif
+ }
+ 
+ INIT_PUBLIC_API InitLogLevel GetInitLogLevel()

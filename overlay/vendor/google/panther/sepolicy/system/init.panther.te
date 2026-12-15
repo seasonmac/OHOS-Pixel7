@@ -1,0 +1,33 @@
+# Pixel 7 (panther) USB gadget minimal write rules (T3-boot-fix Critical#3;
+# fix round 1: + dir setattr per review Important#1, comments corrected per
+# review Minor#1).
+# The boot/param jobs in init.panther.usb.cfg run in the init domain and do
+# mkdir/rmdir/write/symlink/rm on /config/usb_gadget/*, which genfscon labels
+# config_usb_gadget (base/public/file.te:96, fs_attr; base/system/
+# virtfs_contexts:115). Forensics correction: stock policy has NO init rules
+# for this type at all (whole-sepolicy grep; only hdcd_to_reduce.te:66
+# "allow hdcd config_usb_gadget:dir { getattr }"); the configfs mount itself
+# is covered by init's configfs-label rules (developer/system.cil
+# L26876-26879). Under enforcing, init gadget configuration / UDC bind is
+# therefore denied without the rules below.
+# dir setattr is panther-specific: the installed vendor/etc/init.panther.usb.cfg
+# uses mkdir-with-mode/owner ("mkdir /config/usb_gadget/g1 0770 shell shell",
+# "mkdir .../configs/b.1 0770 shell shell", "mkdir .../strings/0x409 0770").
+# DoMkDir (base/startup/init/services/init/init_common_cmds.c:342-399) always
+# follows that form with chmod (L382) + SetOwner/chown (L318-335). The init
+# domain is enforcing (developer policy typepermissive only console/su), so
+# without setattr the chmod/chown is denied and g1 stays DEFAULT_DIR_MODE
+# 0755 root:root instead of the intended 0770 shell:shell. Stock
+# init.usb.configfs.cfg mkdir calls carry no mode (argc=1 early return, no
+# chmod), hence stock has no such need.
+# Known upstream-common gap, NOT fixed here (review Minor#1): stock
+# init.usb.configfs.cfg "write /dev/hdc_usb_debug_mode device" needs
+# dev_file:file { create write open } (DoWrite opens with O_CREAT,
+# init_common_cmds.c:516/520), but init.te:284-285 (ohos_policy/startup/init/
+# system/init.te) only grant dev_file:dir {... write} (284) and
+# dev_file:lnk_file { create } (285) -- there is no dev_file:file rule, so
+# the write is denied under enforcing. No in-tree reader of that node exists;
+# impact negligible. Add the rule only if USB hdc debug mode is needed later.
+allow init config_usb_gadget:dir { search open read getattr write add_name remove_name rmdir setattr };
+allow init config_usb_gadget:file { open read write getattr };
+allow init config_usb_gadget:lnk_file { create read getattr unlink };

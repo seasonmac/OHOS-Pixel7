@@ -1,0 +1,89 @@
+--- a/rs_screen_render_node_drawable.cpp
++++ b/rs_screen_render_node_drawable.cpp
+@@ -917,6 +917,30 @@
+ #ifdef SUBTREE_PARALLEL_ENABLE
+             RSParallelManager::Singleton().Reset(curCanvas_, uniParam, params, vsyncRefreshRate);
+ #endif
++            // A partial, mirrored, HDR or special layer frame keeps the existing path.
++            bool eligible120=!isHdrOn && !params->HasMirrorScreen() && !params->GetZoomed() &&
++                !uniParam->IsRegionDebugEnabled() && !RSUniRenderThread::Instance().IsHighContrastTextModeOn() &&
++                screenInfo.width==1080 && screenInfo.height==2400 &&
++                damageRegionrects.size()==1 && damageRegionrects[0]==RectI(0,0,1080,2400);
++            bool settings120=false;
++            if(eligible120){
++                for(const auto& a:params->GetAllMainAndLeashSurfaceDrawables()){
++                    if(!a || a->GetNodeType()!=RSRenderNodeType::SURFACE_NODE){eligible120=false;break;}
++                    auto node=std::static_pointer_cast<DrawableV2::RSSurfaceRenderNodeDrawable>(a);
++                    auto sp=static_cast<RSSurfaceRenderParams*>(node->GetRenderParams().get());
++                    if(!sp){eligible120=false;break;}
++                    if(sp->GetVisibleRegion().IsEmpty())continue;
++                    if(sp->IsSnapshotSkipLayer() || sp->GetSpecialLayerMgr().Find(0xffffffffU)){
++                        eligible120=false;break;
++                    }
++                    if(sp->GetName()=="settings0")settings120=true;
++                    else if(sp->GetName()=="ohbili0" || sp->GetName()=="ScreenLockWindow"){
++                        eligible120=false;break;
++                    }
++                }
++            }
++            const bool whole120=eligible120 && settings120;
++            if(!whole120){
+             if (LIKELY(uniParam->NeedClipForPartialRender() && !uniParam->IsRegionDebugEnabled())) {
+                 if (needSetDamageForPartialRender && uniParam->IsDirtyAlignEnabled() &&
+                     RSUniDirtyComputeUtil::IsDamageRegionGpuTileValid() &&
+@@ -929,6 +953,7 @@
+             } else {
+                 curCanvas_->Clear(Drawing::Color::COLOR_TRANSPARENT);
+             }
++            }
+ #ifdef USE_PRIMITIVE
+             bool isRegionClipped = uniParam->IsOpDropped() && !uniParam->IsDirtyAlignEnabled();
+             primListAdapter->ClipDirtyProcess(isRegionClipped, lastIsRegionClipped_, damageRegionrects,
+@@ -947,7 +972,17 @@
+             // cpu boost feature start
+             ffrt_cpu_boost_start(CPUBOOST_START_POINT + 1);
+             pantherScreen=renderFrame->GetFrame().get();
+-            RSRenderNodeDrawable::OnDraw(*curCanvas_);
++            bool played120=false;
++            if(whole120){
++                played120=PantherWindow(*curCanvas_,7,[this](Drawing::Canvas& target){
++                    target.Clear(Drawing::Color::COLOR_TRANSPARENT);
++                    RSRenderNodeDrawable::OnDraw(target);
++                });
++            }
++            if(!played120){
++                if(whole120)curCanvas_->Clear(Drawing::Color::COLOR_TRANSPARENT);
++                RSRenderNodeDrawable::OnDraw(*curCanvas_);
++            }
+             pantherScreen=nullptr;
+             // cpu boost feature end
+             ffrt_cpu_boost_end(CPUBOOST_START_POINT + 1);
+--- a/panther_client.h
++++ b/panther_client.h
+@@ -119,7 +119,7 @@
+  // A recording canvas temporarily replaces the underlying SkCanvas.
+  // Never share that canvas with the ordinary raster path or another thread.
+  static thread_local std::shared_ptr<Drawing::Surface> recordingSurface;
+- const bool record = kind==4 || kind==5 || kind==6;
++ const bool record = kind==4 || kind==5 || kind==6 || kind==7;
+  auto surface = record ? recordingSurface : nullptr;
+  if (!surface) {
+     Drawing::Bitmap bitmap;
+@@ -130,7 +130,7 @@
+     surface->Bind(bitmap);
+     if (record && surface->GetCanvas()) recordingSurface=surface;
+  }
+- if(kind==4 || kind==5 || kind==6){
++ if(kind==4 || kind==5 || kind==6 || kind==7){
+     auto target=surface->GetCanvas();
+     auto impl=target?target->GetImpl<Drawing::SkiaCanvas>():nullptr;
+     if(!impl || !out->GetVirAddr())return false;
+@@ -162,7 +162,7 @@
+     if(!picture)return false;
+     static PantherResources res;
+     if(res.worker!=gpu.pid){res.sent.clear();res.finish(false);res.worker=gpu.pid;}
+-    res.begin(kind==6);res.pending.clear();res.invalid=false;res.bytes=0;
++    res.begin(kind==6 || kind==7);res.pending.clear();res.invalid=false;res.bytes=0;
+     SkSerialProcs procs;
+     procs.fImageProc=PantherResources::Image;procs.fImageCtx=&res;
+     procs.fTypefaceProc=PantherResources::Font;procs.fTypefaceCtx=&res;

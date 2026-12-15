@@ -1,0 +1,7 @@
+foundation/multimedia/av_session 0001-scope-avsession-cast-test-deps.patch
+foundation/arkui/ace_engine 0002-guard-web-only-accessibility-helpers.patch
+third_party/wpa_supplicant 0003-guard-ap-band-helpers.patch
+base/startup/init 0004-firststage-super-dm-linear.patch
+base/startup/init 0005-init-persist-boot-log.patch
+base/startup/init 0006-init-firststage-ufs-modules-watchdog.patch
+base/startup/init 0007-init-log-to-kmsg.patch

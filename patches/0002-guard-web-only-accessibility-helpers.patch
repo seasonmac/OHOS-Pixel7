@@ -1,0 +1,42 @@
+diff --git a/adapter/ohos/osal/js_accessibility_manager.cpp b/adapter/ohos/osal/js_accessibility_manager.cpp
+index 5e2b4e47dae..b60180e24d7 100644
+--- a/adapter/ohos/osal/js_accessibility_manager.cpp
++++ b/adapter/ohos/osal/js_accessibility_manager.cpp
+@@ -81,10 +81,13 @@ constexpr int32_t MIN_NUM = 2;
+ constexpr int32_t MAX_CANDIDATE_ID_NUMBER = 3;
+ constexpr int64_t INVALID_NODE_ID = -1;
+ constexpr int32_t ACCESSIBILITY_FOCUS_WITHOUT_EVENT = -2100001;
++#ifdef WEB_SUPPORTED
+ constexpr uint64_t WEB_MAX_ELEMENT_ID = 0xFFFFFFFFFF;
+ constexpr int32_t WEB_TREE_MODE = 8;
+ constexpr size_t MAX_DUMP_INFO_SIZE = 5000;
++#endif // WEB_SUPPORTED
+ constexpr char DETACH_FOCUS_LOG_PREFIX[] = "[DetachFocusFallback]";
++#ifdef WEB_SUPPORTED
+ constexpr char WEB_ACC_ID_PARAM[] = "-webAccId";
+ constexpr char WEB_ACC_FUN_PARAM[] = "-webAccFun";
+ constexpr char WEB_ACC_FUN_GET_ACC[] = "getAcc";
+@@ -97,6 +100,7 @@ constexpr char WEB_ACC_FUN_NEXT[] = "next";
+ constexpr char WEB_ACC_FUN_EXE_ACTION[] = "exeAction";
+ constexpr char WEB_ACC_FUN_SEND_EVENT[] = "sendEvent";
+ constexpr char WEB_ACC_FUN_HOVER[] = "hover";
++#endif // WEB_SUPPORTED
+ const std::string CANDIDATE_IDS = "candidateIds";
+ const std::string ACTION_ARGU_SCROLL_STUB = "scrolltype"; // wait for change
+ const std::string ACTION_DEFAULT_PARAM = "ACCESSIBILITY_ACTION_INVALID";
+@@ -108,6 +112,7 @@ const std::set<std::string> TAGS_EMBED_COMPONENT = {
+     "embeddedObject",
+ };
+ 
++#ifdef WEB_SUPPORTED
+ std::map<std::string, WebAccFun> webAccFunMap = { { WEB_ACC_FUN_GET_ACC, WEB_GET_ACC },
+     { WEB_ACC_FUN_ON_ACC, WEB_ON_ACC }, { WEB_ACC_FUN_OFF_ACC, WEB_OFF_ACC }, { WEB_ACC_FUN_TREE, WEB_TREE },
+     { WEB_ACC_FUN_NODE, WEB_NODE }, { WEB_ACC_FUN_PRE, WEB_PRE }, { WEB_ACC_FUN_NEXT, WEB_NEXT },
+@@ -244,6 +249,7 @@ bool ParseWebActionDumpParam(std::vector<std::string>::const_iterator& arg,
+     argument.pointY = StringUtils::StringToInt(*arg);
+     return true;
+ }
++#endif // WEB_SUPPORTED
+ 
+ const std::map<Accessibility::ActionType, std::function<bool(const AccessibilityActionParam& param)>> ACTIONS = {
+     { ActionType::ACCESSIBILITY_ACTION_SCROLL_FORWARD,

@@ -1,0 +1,16 @@
+0 render 129 comp 129 calls 258 irq 129 vblank 224 dmaWait 0 wakes 72 max 15794
+1 render 134 comp 132 calls 264 irq 132 vblank 237 dmaWait 0 wakes 85 max 12678
+2 render 129 comp 129 calls 258 irq 129 vblank 221 dmaWait 0 wakes 45 max 9536
+3 render 130 comp 129 calls 258 irq 129 vblank 229 dmaWait 0 wakes 124 max 22076
+4 render 127 comp 127 calls 254 irq 127 vblank 217 dmaWait 0 wakes 74 max 21041
+5 render 131 comp 130 calls 260 irq 130 vblank 238 dmaWait 0 wakes 64 max 12286
+6 render 128 comp 128 calls 256 irq 128 vblank 225 dmaWait 0 wakes 131 max 20117
+7 render 126 comp 125 calls 250 irq 125 vblank 234 dmaWait 0 wakes 20 max 1881
+8 render 127 comp 127 calls 254 irq 127 vblank 219 dmaWait 0 wakes 60 max 30241
+9 render 130 comp 129 calls 258 irq 129 vblank 225 dmaWait 0 wakes 136 max 16155
+10 render 127 comp 127 calls 254 irq 127 vblank 218 dmaWait 0 wakes 85 max 16136
+11 render 126 comp 125 calls 250 irq 125 vblank 238 dmaWait 0 wakes 98 max 21723
+('default', False) 578 over5ms 99 25 139 totals 9598068 1706413 976891 1393622
+('default', True) 24 over5ms 15 8 14 totals 829444 205420 125433 242903
+('split', False) 579 over5ms 106 7 133 totals 9614529 1771411 849912 1395898
+('split', True) 26 over5ms 21 5 16 totals 863403 257138 92705 278279

@@ -1,0 +1,8 @@
+#version 450
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=0,std430) writeonly buffer Output {uint rgba[];};
+layout(push_constant) uniform Params {uint frame;};
+void main() {
+    uvec2 p=gl_GlobalInvocationID.xy;
+    rgba[p.y*1080u+p.x]=0xff000000u|((p.x+frame)&255u)|(((p.y+frame)&255u)<<8)|(((p.x^p.y^frame)&255u)<<16);
+}

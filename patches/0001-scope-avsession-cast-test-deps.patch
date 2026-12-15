@@ -1,0 +1,32 @@
+--- a/services/session/server/test/BUILD.gn
++++ b/services/session/server/test/BUILD.gn
+@@ -67,14 +67,6 @@
+ }
+ 
+ common_deps = [
+-  "../../../../frameworks/common:avsession_common",
+-  "../../../../frameworks/native/session:avsession_client_static",
+-  "../../../../utils:avsession_utils",
+-  "../../../session:avsession_item_static",
+-  "../../../session:avsession_service_static",
+-]
+-
+-common_deps_without_third_party = [
+   "../../../../frameworks/common:avsession_common",
+   "../../../../frameworks/native/session:avsession_client_static",
+   "../../../../utils:avsession_utils",
+@@ -3028,6 +3020,14 @@
+ }
+ 
+ if (castplus_cast_engine_enable) {
++  common_deps_without_third_party = [
++    "../../../../frameworks/common:avsession_common",
++    "../../../../frameworks/native/session:avsession_client_static",
++    "../../../../utils:avsession_utils",
++    "../../../session:avsession_item_static",
++    "../../../session:avsession_service_static",
++  ]
++
+   ohos_unittest("AVCastControllerStubTest") {
+     module_out_path = module_output_path
+ 

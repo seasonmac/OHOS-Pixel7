@@ -1,0 +1,27 @@
+matched pair 0 4443c04987bfb31463d9c3e18f3f14bee8249a3afdd48b7a243360b426cffeea 2
+matched pair 1 19781c2472900194b531e6a5529a55e16228770341e1a98036704966907f4581 4
+matched pair 2 19781c2472900194b531e6a5529a55e16228770341e1a98036704966907f4581 6
+0 1 99 99 0 0 0 57.33 57.33 33.106 33.51 0 16.391
+1 1 106 106 0 0 0 58.562 58.562 16.84 33.143 0 16.593
+2 1 100 100 0 0 0 57.918 57.918 17.065 33.972 0 16.086
+3 1 102 102 0 0 0 57.947 57.947 17.006 33.376 0 33.337
+4 1 97 97 0 0 0 56.712 56.712 33.077 33.288 0 33.113
+5 1 105 103 0 0 2 59.095 57.97 16.845 49.939 0 16.64
+6 1 98 97 1 0 0 56.761 56.182 33.191 33.293 0 33.0
+7 1 101 101 0 0 0 57.379 57.379 16.885 33.292 0 16.597
+8 1 98 97 1 0 0 57.864 57.274 17.045 49.846 0 16.679
+9 1 100 100 0 0 0 58.472 58.472 16.848 49.976 0 16.844
+10 1 102 101 1 0 0 59.057 58.478 16.962 33.273 0 33.182
+11 1 99 99 0 0 0 55.719 55.719 33.006 34.111 0 33.362
+default 6 602 600 2 0 0 57.732 57.54 16.957 49.976 0 33.0
+default gestures 6 change/s upper/s 57.54 57.54 unknown 0 peakUs 49976 readyUs 1102324 maxReady 16618 targetBigUs 156169 sameRenderUs 110262 sameWorkerUs 55367 bytes 44844105 large 9 maxBytes 1890139 slow 0 maxRender 42122
+defaultFirst 3 295 293 2 0 0 57.315 56.926 32.748 49.846 0 33.0
+defaultFirst gestures 3 change/s upper/s 56.926 56.926 unknown 0 peakUs 49846 readyUs 485526 maxReady 16618 targetBigUs 93327 sameRenderUs 63275 sameWorkerUs 27655 bytes 23797463 large 6 maxBytes 1890139 slow 0 maxRender 42122
+defaultBack 3 307 307 0 0 0 58.138 58.138 16.858 49.976 0 16.844
+defaultBack gestures 3 change/s upper/s 58.138 58.138 unknown 0 peakUs 49976 readyUs 616798 maxReady 12494 targetBigUs 62842 sameRenderUs 46987 sameWorkerUs 27712 bytes 21046642 large 3 maxBytes 1841747 slow 0 maxRender 30688
+split 6 605 602 1 0 2 57.74 57.454 17.006 49.939 0 33.362
+split gestures 6 change/s upper/s 57.454 57.645 unknown 2 peakUs 34111 readyUs 942617 maxReady 6415 targetBigUs 0 sameRenderUs 43310 sameWorkerUs 0 bytes 44979928 large 9 maxBytes 1890239 slow 0 maxRender 42185
+splitFirst 3 299 298 1 0 0 57.899 57.706 16.982 33.972 0 33.182
+splitFirst gestures 3 change/s upper/s 57.706 57.706 unknown 0 peakUs 33972 readyUs 496293 maxReady 6415 targetBigUs 0 sameRenderUs 23471 sameWorkerUs 0 bytes 23974238 large 6 maxBytes 1890239 slow 0 maxRender 34089
+splitBack 3 306 304 0 0 2 57.586 57.209 17.138 49.939 0 33.362
+splitBack gestures 3 change/s upper/s 57.209 57.586 unknown 2 peakUs 34111 readyUs 446324 maxReady 5585 targetBigUs 0 sameRenderUs 19839 sameWorkerUs 0 bytes 21005690 large 3 maxBytes 1841847 slow 0 maxRender 42185

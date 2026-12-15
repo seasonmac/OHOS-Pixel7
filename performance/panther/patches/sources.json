@@ -1,0 +1,134 @@
+{
+  "settings120": {
+    "root": "out/panther/codex-r119",
+    "files": {
+      "rs_screen_render_node_drawable.cpp": [
+        "96b08cc162ccb3ffc5c51e714347811a0b69104226f0f6c89bd181116f26e94a",
+        "d53877614e34b5c182643575e1f8c6317228778fafd39304dc1a20da24e29a8c"
+      ],
+      "panther_client.h": [
+        "db9e89d3ceecce683d1cfb39fa91922b7f17ec1185fb69f369232b4ad645067c",
+        "739aa2a9477e45538620fcaf76c174ac334fe5ffabce43a836680c825330d0ec"
+      ]
+    },
+    "sha256": "e09e15fa05219cb098ed64951f32d547c7b782c8a1539194c751179cbc550583"
+  },
+  "rs271": {
+    "root": "out/panther/codex-r143",
+    "files": {
+      "rs_screen_render_node_drawable.cpp": [
+        "0a5fe4689370279521e3ce84f6585887a86a7c3ad73278163ade90f8c6da599d",
+        "01f5ae37093d29e1e95274e2b80d25633c902d6cab82449e883b7123dc4242f3"
+      ],
+      "skp87.h": [
+        "9ed1e581aed8f5ac4e98b54ad4f33194540e606ae51bb7e8114215a056894f02",
+        "c550fd0381bf7ffb257f783af088572fd2564a72bd31b16ee75b71d2d5216017"
+      ],
+      "panther_client.h": [
+        "739aa2a9477e45538620fcaf76c174ac334fe5ffabce43a836680c825330d0ec",
+        "e29e4722a561891efc90680c1d1be27c14c9a64118fbac60578d7c101bddf74c"
+      ]
+    },
+    "sha256": "3d040434f030eb23ff509086c0e1ff19025287f05bd7af19950e2f83f762e70b"
+  },
+  "rs276": {
+    "root": "out/panther/codex-r143",
+    "files": {
+      "skp87.h": [
+        "9ed1e581aed8f5ac4e98b54ad4f33194540e606ae51bb7e8114215a056894f02",
+        "62caeef7c3d33d9aafed21e8a8dcc9050d7cd749a9522692695025d45c9de427"
+      ],
+      "panther_client.h": [
+        "739aa2a9477e45538620fcaf76c174ac334fe5ffabce43a836680c825330d0ec",
+        "cd61d8f8df9a580577e25756a76aa56c77ce114b5b6f0b02a28884775f6555e7"
+      ]
+    },
+    "sha256": "e0a9b0cbb831c7d6c3d13fdbb57656e47edd0d7439021378cae8ae21831b6a9d"
+  },
+  "rotation220": {
+    "root": ".",
+    "files": {
+      "foundation/graphic/graphic_2d/rosen/modules/render_service_base/include/animation/rs_value_estimator.h": [
+        "e7c41d6ad5024294f929987ef1c33cd514fe22645de4e975d3d8f3acbcec3fd9",
+        "1054b6eaebfee2cea8337006124379d50828d12b2a8715a4a318c784426d85a7"
+      ]
+    },
+    "sha256": "5975f018dc31bc923205056cd1e7f94c3057927a66fb3a774185466cbcd10951"
+  },
+  "app243": {
+    "root": "out/panther/codex-r84/ijk162app",
+    "files": {
+      "entry/src/main/ets/pages/Splash.ets": [
+        "1824497529d7e64623861600bbb0a4ab30ccc1552263441267749f8ed4da4d54",
+        "c7d57a2b6607bb7f9c05ee249904bb558c89b2f8c11aa8a36533d9a885846760"
+      ],
+      "entry/src/main/ets/view/home/RecommendItem.ets": [
+        "8c59cd80e640b0d123e092d9bbe9cfa653d389b102aa1251c72e27e30764bb37",
+        "e04ffad7cc82c109d25a0de12a0d1ef9c08c07e17bef7073c373beb3a98be4ea"
+      ],
+      "entry/src/main/ets/view/home/PopularItem.ets": [
+        "27397d78ea4a6f29f7aeb86041f44b801052ad8ea69200f459864f3f24c8dce0",
+        "e99ef487bda30becdc81bf2c8fa6a83bdd7990827020c4f8903d41a099d4cc84"
+      ],
+      "entry/src/main/ets/view/video/Player.ets": [
+        "6d3c7ec3a04db1ca68cd2b2d16c414d1778e7543fe7f08aaf5757f50aadb962c",
+        "787def902dda77fac5e0772d93a0ed8575a48f316de906c3628d7ff78a72a46a"
+      ],
+      "oh_modules/.ohpm/@ohos+danmakuflamemaster@ykf71zemdjsik3r+ujom0n0gjmyd8dxb2oorbo5ulo4=/oh_modules/@ohos/danmakuflamemaster/src/main/ets/components/common/master/flame/danmaku/Bands191.ets": [
+        null,
+        "f0f8c67cf6bb9bc9dd20f2a6f12f4f2c52c75cdace47478fed4ae9b54efaa6bc"
+      ],
+      "oh_modules/.ohpm/@ohos+danmakuflamemaster@ykf71zemdjsik3r+ujom0n0gjmyd8dxb2oorbo5ulo4=/oh_modules/@ohos/danmakuflamemaster/src/main/ets/components/common/master/flame/danmaku/danmaku/model/ohos/OhosDisplayer.ets": [
+        "f553b0d46e5533576480c0c84dffd589a1e0b090b4791acb46da87d78bec2b5d",
+        "69a0f185f29ae5fdfe350a76815e75c457f746c1171b76e066d8e73a673beefe"
+      ],
+      "oh_modules/.ohpm/@ohos+danmakuflamemaster@ykf71zemdjsik3r+ujom0n0gjmyd8dxb2oorbo5ulo4=/oh_modules/@ohos/danmakuflamemaster/src/main/ets/components/common/master/flame/danmaku/ui/widget/DanmakuView.ets": [
+        "ea1b60981231024ac42f79212f032bb4c50cba2ae7d0b84953748d13b96a605d",
+        "91ff83b3b949ea6537e8577355f48d480bb35e515e5d6060865a58056a8a89c6"
+      ]
+    },
+    "sha256": "68ce791e5c2361e062e4a0052d43720974d623ca1944e15ad0d66adecd1f3323"
+  },
+  "ijk243": {
+    "root": "out/panther/codex-r84/native162/cpp",
+    "files": {
+      "ijkplayer/ff_ffplay.c": [
+        "6e1bfd6ce2f2e30c94f3e3f4e7ab6d25c81d3576715028c8cf8c7f2f62d2bb09",
+        "3504f5e915d82b417690684433d89b070973fc286bc872f721059ae42dc7c2af"
+      ],
+      "ijkplayer/ohos/ffpipenode_ohos_mediacodec_vdec.cpp": [
+        "d6d1b53838076b3eceb2d51650fac7470220c35c79e4e6365fc184521e674a81",
+        "0c012c8ef813111744dc073b666a569a9299e0b484896975aee38826b88f2060"
+      ]
+    },
+    "sha256": "8ef8b64399c9780d770a1ab870fc14901123634c2b2bdbb761a7a09530d00d40"
+  },
+  "worker251": {
+    "root": "out/panther/codex-r84",
+    "files": {
+      "worker90.c": [
+        "059eaea4ede73e15ac363f82671ada9b9a94324e7b3f3dbcc02581ca92f618ff",
+        "2be05d6b26e50066facabbf36b3edd4d168451844cea61fab98885b58a55cdc2"
+      ],
+      "ganesh119.cpp": [
+        "7a2bac72c62786bbd9cc665e5458f3ae1134d40bf3da395ed5f5a16bca1190a3",
+        "b2c0acfab156d04026fc13eb3310c9f84656f5c7782b74d85bb6c7e0399db95f"
+      ]
+    },
+    "sha256": "cf5597fb1c04a307376ee68ec67005e84d5580df52000b6e3c8b2e6471375104"
+  },
+  "worker276": {
+    "root": "out/panther/codex-r84",
+    "files": {
+      "worker90.c": [
+        "059eaea4ede73e15ac363f82671ada9b9a94324e7b3f3dbcc02581ca92f618ff",
+        "6244cdccce4e29c0873d5a3d3469aa439ec3ff37d7453a1b7375379fed345049"
+      ],
+      "ganesh119.cpp": [
+        "7a2bac72c62786bbd9cc665e5458f3ae1134d40bf3da395ed5f5a16bca1190a3",
+        "7449a572e3390fc0735f105abf21bef8f05fce53c8d3a21401f3a66c6287ca1a"
+      ]
+    },
+    "sha256": "2b87a744fa3be29d2db35ade7d7aae0c73c3f06612b08fb00a0879b03ed4284e"
+  }
+}

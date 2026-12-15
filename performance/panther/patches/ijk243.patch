@@ -1,0 +1,144 @@
+--- a/ijkplayer/ff_ffplay.c
++++ b/ijkplayer/ff_ffplay.c
+@@ -1271,7 +1271,31 @@
+         stream_toggle_pause_l(ffp, 0);
+ }
+ 
+-static double compute_target_delay(FFPlayer *ffp, double delay, VideoState *is)
++
++/* Diagnostic only. Rate 0 is IJK's unset playback rate. */
++static inline double lead201(int surface, int audio_master, int continuous, double rate, double duration)
++{
++    return surface && audio_master && continuous && (rate == 0.0 || rate == 1.0) &&
++           duration >= .032 && duration <= .035 ? .050 : 0.0;
++}
++
++
++/* Limit phase corrections for continuous 30 fps surface playback. A large
++ * mismatch (seek, starvation) goes back to IJK's original recovery logic. */
++static inline int smooth202(double lead, double error, double period, double *target)
++{
++    if (!(lead > 0.0 && period >= .032 && period <= .035 &&
++          error >= -.120 && error <= .120))
++        return 0;
++    double magnitude = error < 0.0 ? -error : error;
++    double step = magnitude <= .008 ? 0.0 : (magnitude - .008) * .125;
++    if (step > .004)
++        step = .004;
++    *target = period + (error < 0.0 ? -step : step);
++    return 1;
++}
++
++static double compute_target_delay(FFPlayer *ffp, double delay, VideoState *is, double lead)
+ {
+     double sync_threshold, diff = 0;
+ 
+@@ -1287,7 +1311,11 @@
+         sync_threshold = FFMAX(AV_SYNC_THRESHOLD_MIN, FFMIN(AV_SYNC_THRESHOLD_MAX, delay));
+         /* -- by bbcallen: replace is->max_frame_duration with AV_NOSYNC_THRESHOLD */
+         if (!isnan(diff) && fabs(diff) < AV_NOSYNC_THRESHOLD) {
+-            if (diff <= -sync_threshold)
++            diff -= lead;
++            double adjusted202;
++            if (smooth202(lead, diff, delay, &adjusted202))
++                delay = adjusted202;
++            else if (diff <= -sync_threshold)
+                 delay = FFMAX(0, delay + diff);
+             else if (diff >= sync_threshold && delay > AV_SYNC_FRAMEDUP_THRESHOLD)
+                 delay = delay + diff;
+@@ -1372,7 +1400,11 @@
+ 
+             /* compute nominal last_duration */
+             last_duration = vp_duration(is, lastvp, vp);
+-            delay = compute_target_delay(ffp, last_duration, is);
++            double lead = lead201(vp->frame->format == AV_PIX_FMT_NONE && vp->frame->buf[0],
++                get_master_sync_type(is) == AV_SYNC_AUDIO_MASTER,
++                lastvp->serial == vp->serial && !is->step,
++                ffp->pf_playback_rate, last_duration);
++            delay = compute_target_delay(ffp, last_duration, is, lead);
+ 
+             time= av_gettime_relative()/1000000.0;
+             if (isnan(is->frame_timer) || time < is->frame_timer)
+@@ -2692,6 +2724,7 @@
+     }
+ 
+     ffp->audio_callback_time = av_gettime_relative();
++    const int requested216 = len;
+ 
+     if (ffp->pf_playback_rate_changed) {
+         ffp->pf_playback_rate_changed = 0;
+@@ -2743,7 +2776,34 @@
+     is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
+     /* Let's assume the audio driver that is used by SDL has two periods. */
+     if (!isnan(is->audio_clock)) {
+-        set_clock_at(&is->audclk, is->audio_clock - (double)(is->audio_write_buf_size) / is->audio_tgt.bytes_per_sec - SDL_AoutGetLatencySeconds(ffp->aout), is->audio_clock_serial, ffp->audio_callback_time / 1000000.0);
++        const double latency216 = SDL_AoutGetLatencySeconds(ffp->aout);
++        double anchor216 = is->audio_clock - (double)(is->audio_write_buf_size) / is->audio_tgt.bytes_per_sec - latency216;
++        // Limit the provisional clock to PCM that could have played since
++        // the first buffer became ready. Leave measured latency untouched.
++        static _Thread_local uintptr_t owner217;
++        static _Thread_local int serial217;
++        static _Thread_local int64_t ready217;
++        static _Thread_local double pts217;
++        const double period217 = (double)requested216 / is->audio_tgt.bytes_per_sec;
++        if (!ffp->first_audio_frame_rendered) {
++            owner217 = (uintptr_t)is;
++            serial217 = is->audio_clock_serial;
++            ready217 = av_gettime_relative();
++            pts217 = anchor216 - period217;
++        }
++        if (owner217 == (uintptr_t)is) {
++            const int64_t elapsed217 = ffp->audio_callback_time - ready217;
++            const double limit217 = pts217 + fmax(0.0, elapsed217 / 1000000.0);
++            if (latency216 != 0.0 || serial217 != is->audio_clock_serial ||
++                ffp->pf_playback_rate != 1.0f || is->paused || is->seek_req ||
++                elapsed217 > 1500000 || period217 <= 0 || period217 > 0.2 ||
++                !isfinite(limit217) || fabs(anchor216 - limit217) > 3 * period217) {
++                owner217 = 0;
++            } else {
++                anchor216 = fmin(anchor216, limit217);
++            }
++        }
++        set_clock_at(&is->audclk, anchor216, is->audio_clock_serial, ffp->audio_callback_time / 1000000.0);
+         sync_clock_to_slave(&is->extclk, &is->audclk);
+     }
+     if (!ffp->first_audio_frame_rendered) {
+@@ -3536,8 +3596,8 @@
+         // Bound direct VOD prefetch. Do not impede a seek or delay EOF drain.
+         if (direct_https && !is->realtime && !is->seek_req && !is->eof &&
+             (is->audioq.size + is->videoq.size > 8 * 1024 * 1024 ||
+-             (stream_has_enough_packets(is->audio_st, is->audio_stream, &is->audioq, 1200) &&
+-              stream_has_enough_packets(is->video_st, is->video_stream, &is->videoq, 750)))) {
++             (stream_has_enough_packets(is->audio_st, is->audio_stream, &is->audioq, 4320) &&
++              stream_has_enough_packets(is->video_st, is->video_stream, &is->videoq, 2700)))) {
+             ffp_toggle_buffering(ffp, 0);
+             SDL_LockMutex(wait_mutex);
+             SDL_CondWaitTimeout(is->continue_read_thread, wait_mutex, 100);
+@@ -4703,7 +4763,14 @@
+ 
+ double ffp_get_master_clock(VideoState *is)
+ {
+-    return get_master_clock(is);
++    // OHOS hardware video checks audio master mode before using this helper.
++    // A blocked PCM callback can publish a timestamp from before an underrun.
++    // Do not extrapolate beyond the decoder's 400 ms keyframe jump threshold.
++    const double updated = is->audclk.last_updated;
++    const double master = get_master_clock(is);
++    if (av_gettime_relative() / 1000000.0 - updated > 0.40)
++        return NAN;
++    return master;
+ }
+ 
+ void ffp_toggle_buffering_l(FFPlayer *ffp, int buffering_on)
+--- a/ijkplayer/ohos/ffpipenode_ohos_mediacodec_vdec.cpp
++++ b/ijkplayer/ohos/ffpipenode_ohos_mediacodec_vdec.cpp
+@@ -368,7 +368,8 @@
+                     continue;
+             }
+             std::unique_lock<std::mutex> lock(mutex);
+-            changed.wait_for(lock, std::chrono::milliseconds(3));
++            if (!error && outputs.empty() && (!pending || inputs.empty()))
++                changed.wait_for(lock, std::chrono::milliseconds(3));
+         }
+         if (!dec.queue->abort_request)
+             ffp_notify_msg2(player, FFP_MSG_ERROR, AVERROR_EXTERNAL);

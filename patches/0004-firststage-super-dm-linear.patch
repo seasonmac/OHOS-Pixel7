@@ -1,0 +1,334 @@
+diff --git a/services/init/standard/init_firststage.c b/services/init/standard/init_firststage.c
+--- a/services/init/standard/init_firststage.c
++++ b/services/init/standard/init_firststage.c
+@@ -36,6 +36,15 @@
+ #include "ueventd.h"
+ #include "ueventd_socket.h"
+ #include "bootstage.h"
++#include <dirent.h>
++#include <fcntl.h>
++#include <inttypes.h>
++#include <limits.h>
++#include <string.h>
++#include <unistd.h>
++#include <sys/syscall.h>
++#include <linux/reboot.h>
++#include "fs_dm_linear.h"
+ 
+ #define SUPPORT_AB_PARTITION_UPDATE 2
+ 
+@@ -120,6 +129,245 @@
+ }
+ #endif
+ 
++/* T4-boot-impl: dm-linear super partition setup (panther port).
++ * Geometry contract: ohos.super.<part>=<offset_sectors>,<length_sectors>[;...]
++ * 512B sectors, decimal, relative to super block device start.
++ * Fail-closed: any error aborts first-stage init. */
++#define SUPER_GEOMETRY_PREFIX "ohos.super."
++#define SUPER_SYSFS_DIR "/sys/class/block"
++#define BY_NAME_DIR "/dev/block/by-name"
++#define MAX_SUPER_EXTENTS 16
++#define SUPER_PART_COUNT 2
++
++static const char *g_superParts[SUPER_PART_COUNT] = {"system_a", "vendor_a"};
++
++static int ParseSuperGeometry(const char *value, const char *superDevPath,
++    DmLinearTarget *targets, uint32_t maxTargets)
++{
++    uint32_t count = 0;
++    uint64_t start = 0;
++    const char *p = value;
++    while (*p != '\0' && count < maxTargets) {
++        char *end = NULL;
++        /* M1: reject signed input; strtoull overflow must fail closed. */
++        if (*p == '-' || *p == '+') {
++            return -1;
++        }
++        errno = 0;
++        unsigned long long offset = strtoull(p, &end, 10);
++        if (end == p || *end != ',' || errno == ERANGE) {
++            return -1;
++        }
++        p = end + 1;
++        if (*p == '-' || *p == '+') {
++            return -1;
++        }
++        errno = 0;
++        unsigned long long length = strtoull(p, &end, 10);
++        if (end == p || length == 0 || errno == ERANGE) {
++            return -1;
++        }
++        if (*end != ';' && *end != '\0') {
++            return -1;
++        }
++        char paras[MAX_PATH_LEN + 32];
++        int n = snprintf(paras, sizeof(paras), "%s %llu", superDevPath, offset);
++        if (n < 0 || (size_t)n >= sizeof(paras)) {
++            return -1;
++        }
++        targets[count].start = start;
++        targets[count].length = length;
++        targets[count].paras = strdup(paras);
++        if (targets[count].paras == NULL) {
++            return -1;
++        }
++        targets[count].paras_len = (uint64_t)n;
++        start += length;
++        count++;
++        if (*end == ';') {
++            p = end + 1;
++        } else {
++            p = end;
++            break;
++        }
++    }
++    /* M2: refuse >maxTargets extents instead of silent truncation. */
++    if (*p != '\0') {
++        return -1;
++    }
++    if (count == 0) {
++        return -1;
++    }
++    return (int)count;
++}
++
++static int FindSuperBlockDevice(char *devPath, size_t devPathLen)
++{
++    DIR *dir = opendir(SUPER_SYSFS_DIR);
++    if (dir == NULL) {
++        INIT_LOGE("opendir %s failed errno=%d", SUPER_SYSFS_DIR, errno);
++        return -1;
++    }
++    struct dirent *ent;
++    int found = -1;
++    while ((ent = readdir(dir)) != NULL) {
++        if (ent->d_name[0] == '.') {
++            continue;
++        }
++        char ueventPath[MAX_PATH_LEN];
++        snprintf(ueventPath, sizeof(ueventPath), "%s/%s/uevent", SUPER_SYSFS_DIR, ent->d_name);
++        FILE *f = fopen(ueventPath, "r");
++        if (f == NULL) {
++            continue;
++        }
++        char line[256];
++        int isSuper = 0;
++        while (fgets(line, sizeof(line), f) != NULL) {
++            /* M3: exact PARTNAME=super match (reject superfoo/super_empty). */
++            if (strncmp(line, "PARTNAME=super", 14) == 0 &&
++                (line[14] == '\n' || line[14] == '\r' || line[14] == '\0')) {
++                isSuper = 1;
++                break;
++            }
++        }
++        fclose(f);
++        if (!isSuper) {
++            continue;
++        }
++        char devAttrPath[MAX_PATH_LEN];
++        snprintf(devAttrPath, sizeof(devAttrPath), "%s/%s/dev", SUPER_SYSFS_DIR, ent->d_name);
++        FILE *df = fopen(devAttrPath, "r");
++        if (df == NULL) {
++            continue;
++        }
++        unsigned int majorNum = 0;
++        unsigned int minorNum = 0;
++        if (fscanf(df, "%u:%u", &majorNum, &minorNum) == 2) {
++            char nodePath[MAX_PATH_LEN];
++            snprintf(nodePath, sizeof(nodePath), "/dev/block/%s", ent->d_name);
++            if (access(nodePath, F_OK) != 0) {
++                /* DEVMODE=0660 per ueventd_utils.h */
++                if (mknod(nodePath, S_IFBLK | 0660, makedev(majorNum, minorNum)) != 0
++                    && errno != EEXIST) {
++                    INIT_LOGE("mknod %s failed errno=%d", nodePath, errno);
++                    fclose(df);
++                    continue;
++                }
++            }
++            snprintf(devPath, devPathLen, "%s", nodePath);
++            found = 0;
++        }
++        fclose(df);
++        break;
++    }
++    closedir(dir);
++    return found;
++}
++
++static int SetupSuperDmLinear(void)
++{
++    char superDevPath[MAX_PATH_LEN] = {0};
++    int anyGeometry = 0;
++    for (int i = 0; i < SUPER_PART_COUNT; i++) {
++        char paramName[64];
++        snprintf(paramName, sizeof(paramName), "%s%s", SUPER_GEOMETRY_PREFIX, g_superParts[i]);
++        char value[MAX_BUFFER_LEN] = {0};
++        if (GetParameterFromCmdLine(paramName, value, sizeof(value)) == 0) {
++            anyGeometry = 1;
++            break;
++        }
++    }
++    if (!anyGeometry) {
++        INIT_LOGI("No ohos.super.* geometry in cmdline, skip dm-linear setup");
++        return 0;
++    }
++    if (FindSuperBlockDevice(superDevPath, sizeof(superDevPath)) != 0) {
++        INIT_LOGE("[startup_failed]Cannot locate super block device");
++        return -1;
++    }
++    INIT_LOGI("super block device: %s", superDevPath);
++    for (int i = 0; i < SUPER_PART_COUNT; i++) {
++        char paramName[64];
++        snprintf(paramName, sizeof(paramName), "%s%s", SUPER_GEOMETRY_PREFIX, g_superParts[i]);
++        char value[MAX_BUFFER_LEN] = {0};
++        if (GetParameterFromCmdLine(paramName, value, sizeof(value)) != 0) {
++            INIT_LOGE("[startup_failed]Missing geometry for %s", g_superParts[i]);
++            return -1;
++        }
++        DmLinearTarget targets[MAX_SUPER_EXTENTS];
++        memset(targets, 0, sizeof(targets));
++        int targetNum = ParseSuperGeometry(value, superDevPath, targets, MAX_SUPER_EXTENTS);
++        if (targetNum <= 0) {
++            INIT_LOGE("[startup_failed]Invalid geometry for %s: %s", g_superParts[i], value);
++            return -1;
++        }
++        char dmDevPath[MAX_PATH_LEN] = {0};
++        int rc = FsDmCreateMultiTargetLinearDevice(g_superParts[i], dmDevPath,
++            sizeof(dmDevPath), targets, (uint32_t)targetNum);
++        for (int j = 0; j < targetNum; j++) {
++            free(targets[j].paras);
++        }
++        if (rc != 0) {
++            INIT_LOGE("[startup_failed]FsDmCreateMultiTargetLinearDevice %s rc=%d",
++                g_superParts[i], rc);
++            return -1;
++        }
++        struct dm_ioctl io;
++        memset(&io, 0, sizeof(io));
++        if (!GetDmStatusInfo(g_superParts[i], &io)) {
++            INIT_LOGE("[startup_failed]GetDmStatusInfo failed for %s", g_superParts[i]);
++            return -1;
++        }
++        unsigned int dmMajor = (unsigned int)((io.dev & 0xfff00) >> 8);
++        unsigned int dmMinor = (unsigned int)((io.dev & 0xff) | ((io.dev >> 12) & 0xfff00));
++        /* DEVMODE=0660 per ueventd_utils.h; first-stage ueventd is non-persistent */
++        if (mknod(dmDevPath, S_IFBLK | 0660, makedev(dmMajor, dmMinor)) != 0
++            && errno != EEXIST) {
++            INIT_LOGE("[startup_failed]mknod %s failed errno=%d", dmDevPath, errno);
++            return -1;
++        }
++        /* DIRMODE=0755 per ueventd_utils.h */
++        if (MakeDirRecursive(BY_NAME_DIR, 0755) != 0) {
++            INIT_LOGE("[startup_failed]MakeDirRecursive %s failed errno=%d", BY_NAME_DIR, errno);
++            return -1;
++        }
++        char linkPath[MAX_PATH_LEN];
++        snprintf(linkPath, sizeof(linkPath), "%s/%s", BY_NAME_DIR, g_superParts[i]);
++        unlink(linkPath);
++        if (symlink(dmDevPath, linkPath) != 0) {
++            INIT_LOGE("[startup_failed]symlink %s -> %s errno=%d", linkPath, dmDevPath, errno);
++            return -1;
++        }
++        INIT_LOGI("dm-linear %s -> %s major=%u minor=%u", g_superParts[i], dmDevPath,
++            dmMajor, dmMinor);
++    }
++    return 0;
++}
++/* T4-boot-fallback (I1): first-stage failure fallback.
++ * abort() here kills PID1 -> kernel panic -> boot-loop, with no software
++ * path to fastboot. Best-effort direct RESTART2 "bootloader" syscall (the
++ * reboot module engine is not reliably loaded in first stage); if the
++ * syscall fails/is unsupported, keep the legacy abort() so behavior is
++ * never worse than before. */
++static void FirstStageFailToBootloader(void)
++{
++    INIT_LOGE("[startup_failed]first-stage failure, reboot to bootloader");
++#ifndef STARTUP_INIT_TEST
++    long rc = syscall(__NR_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
++        LINUX_REBOOT_CMD_RESTART2, "bootloader");
++    if (rc < 0) {
++        INIT_LOGE("[startup_failed]RESTART2 syscall failed errno=%d, abort fallback", errno);
++        abort();
++    }
++    while (1) {
++        /* kernel restart is asynchronous; never return to the mount flow */
++    }
++#else
++    /* STARTUP_INIT_TEST: observable no-op for harness, no real reboot */
++    return;
++#endif
++}
++
+ static void DoMountRequired(Fstab *fstab)
+ {
+     if (GetBootSlots() >= SUPPORT_AB_PARTITION_UPDATE) {
+@@ -130,6 +378,13 @@
+ #ifdef EROFS_OVERLAY
+     SetupOverlay(fstab);
+ #endif
++    /* T4: establish dm-linear super mappings before required mounts consume by-name */
++    int superRet = SetupSuperDmLinear();
++    if (superRet != 0) {
++        INIT_LOGE("[startup_failed]Super dm-linear setup failed %d", superRet);
++        FirstStageFailToBootloader();
++        return;
++    }
+     int ret = MountRequriedPartitions(fstab);
+ #ifdef EROFS_OVERLAY
+     if (IsOverlayEnable()) {
+@@ -139,9 +394,7 @@
+     if (ret < 0) {
+         INIT_LOGE("[startup_failed]Mount required partitions failed; please check fstab file %d",
+             FSTAB_MOUNT_FAILED);
+-#ifndef STARTUP_INIT_TEST
+-        abort();
+-#endif
++        FirstStageFailToBootloader();
+     }
+ }
+ 
+diff --git a/interfaces/innerkits/fs_manager/BUILD.gn b/interfaces/innerkits/fs_manager/BUILD.gn
+--- a/interfaces/innerkits/fs_manager/BUILD.gn
++++ b/interfaces/innerkits/fs_manager/BUILD.gn
+@@ -54,6 +54,19 @@
+     if ((defined(global_parts_info) &&
+          defined(global_parts_info.startup_hvb)) ||
+         init_startup_feature_erofs_overlay) {
++      sources += [
++        "libfs_dm/fs_dm.c",
++        "libfs_dm/fs_dm_linear.c",
++        "libfs_dm/fs_dm_snapshot.c",
++      ]
++      include_dirs += [
++        "//base/startup/init/interfaces/innerkits/fs_manager/libfs_dm/include",
++        "//base/startup/init/ueventd/include",
++      ]
++      deps += [ "//base/startup/init/ueventd:libueventd_ramdisk_static" ]
++    } else {
++      # Panther port (T4-boot-impl): compile libfs_dm for first-stage dm-linear
++      # super setup without hvb or erofs_overlay.
+       sources += [
+         "libfs_dm/fs_dm.c",
+         "libfs_dm/fs_dm_linear.c",
+@@ -147,6 +160,20 @@
+       ]
+       defines = []
+       deps += [ "//base/startup/init/ueventd:libueventd_ramdisk_static_real" ]
++    } else {
++      # Panther port (T4-boot-impl): compile libfs_dm for first-stage dm-linear
++      # super setup without hvb or erofs_overlay.
++      sources += [
++        "libfs_dm/fs_dm.c",
++        "libfs_dm/fs_dm_linear.c",
++        "libfs_dm/fs_dm_snapshot.c",
++      ]
++      include_dirs += [
++        "//base/startup/init/interfaces/innerkits/fs_manager/libfs_dm/include",
++        "//base/startup/init/ueventd/include",
++      ]
++      defines = []
++      deps += [ "//base/startup/init/ueventd:libueventd_ramdisk_static_real" ]
+     }
+ 
+     if (defined(global_parts_info) && defined(global_parts_info.startup_hvb)) {

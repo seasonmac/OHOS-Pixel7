@@ -1,0 +1,25 @@
+{
+  "name": "@ohos/panther_product",
+  "description": "OpenHarmony standard product for Pixel 7",
+  "version": "4.0",
+  "license": "Apache License 2.0",
+  "publishAs": "code-segment",
+  "segment": {
+    "destPath": "vendor/google/panther"
+  },
+  "dirs": {},
+  "scripts": {},
+  "component": {
+    "name": "product_panther",
+    "subsystem": "product_panther",
+    "features": [],
+    "adapted_system_type": ["standard"],
+    "deps": {
+      "components": [],
+      "third_party": []
+    },
+    "build": {
+      "sub_component": ["//vendor/google/panther:product"]
+    }
+  }
+}

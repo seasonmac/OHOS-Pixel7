@@ -1,0 +1,8 @@
+/out/
+/.build/
+__pycache__/
+.DS_Store
+*.ko
+*.img
+*.so.*
+.env

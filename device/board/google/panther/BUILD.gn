@@ -1,0 +1,289 @@
+# SPDX-License-Identifier: Apache-2.0
+
+import("//build/ohos.gni")
+
+ohos_prebuilt_etc("usb_config") {
+  source = "cfg/init.panther.usb.cfg"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+  install_images = [ chipset_base_dir ]
+}
+
+ohos_prebuilt_etc("fstab_panther") {
+  source = "cfg/fstab.panther"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+  install_images = [ chipset_base_dir ]
+}
+
+ohos_prebuilt_etc("init_panther_cfg") {
+  source = "cfg/init.panther.cfg"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+  install_images = [ chipset_base_dir ]
+}
+
+# T4-0006: panther first-stage UFS module chain. These 24 .ko are installed
+# into the init_boot ramdisk at /lib/modules/ (install_images=ramdisk +
+# module_install_dir=lib/modules -> modules_install.py dest ramdisk/lib/modules,
+# packed by mkcpioimage.py). Loaded by init_firststage.c LoadPantherUfsModules().
+# Provenance (0006-fix-r1 I1): the boot kernel is 6.1.124-android14-11 (dist
+# vmlinux + boot.img verified). vh_sched.ko / pixel_metrics.ko / sched_tp.ko
+# come from that 6.1.124 dist build (out/pantah-stock-03/kernel/stock/dist);
+# the other 21 .ko are the factory 6.1.162 set verified on sp9 (7 key .ko
+# sha-identical to /tmp/t4ibchk/ohosfix). The full 24-module symbol/CRC closure
+# was re-checked offline against dist kernel_aarch64_Module.symvers: 1621
+# imports, 0 unresolved/mismatch. sched_tp must stay the dist version too:
+# dist vh_sched imports __traceiter_sched_cpu_util_rt with a CRC that only the
+# dist sched_tp exports. Do not swap these 3 back to factory builds.
+ohos_prebuilt_etc("ufs_ko_fips140") {
+  source = "modules/fips140.ko"
+  output = "fips140.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_ect_parser") {
+  source = "modules/ect_parser.ko"
+  output = "ect_parser.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_exynos_pd_el3") {
+  source = "modules/exynos-pd_el3.ko"
+  output = "exynos-pd_el3.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_gs_chipid") {
+  source = "modules/gs-chipid.ko"
+  output = "gs-chipid.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_gs_perf_mon") {
+  source = "modules/gs_perf_mon.ko"
+  output = "gs_perf_mon.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_kernel_top") {
+  source = "modules/kernel-top.ko"
+  output = "kernel-top.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_pixel_suspend_diag") {
+  source = "modules/pixel-suspend-diag.ko"
+  output = "pixel-suspend-diag.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+# 6.1.124 dist build (0006-fix-r1 I1), not the factory 6.1.162 version.
+ohos_prebuilt_etc("ufs_ko_sched_tp") {
+  source = "modules/sched_tp.ko"
+  output = "sched_tp.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_systrace") {
+  source = "modules/systrace.ko"
+  output = "systrace.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_trusty_core") {
+  source = "modules/trusty-core.ko"
+  output = "trusty-core.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_ufs_pixel_fips140") {
+  source = "modules/ufs-pixel-fips140.ko"
+  output = "ufs-pixel-fips140.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_exynos_pmu_if") {
+  source = "modules/exynos-pmu-if.ko"
+  output = "exynos-pmu-if.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_dss") {
+  source = "modules/dss.ko"
+  output = "dss.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_sbb_mux") {
+  source = "modules/sbb-mux.ko"
+  output = "sbb-mux.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_trusty_ipc") {
+  source = "modules/trusty-ipc.ko"
+  output = "trusty-ipc.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_pinctrl_exynos_gs") {
+  source = "modules/pinctrl-exynos-gs.ko"
+  output = "pinctrl-exynos-gs.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_gs_acpm") {
+  source = "modules/gs_acpm.ko"
+  output = "gs_acpm.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_gsa") {
+  source = "modules/gsa.ko"
+  output = "gsa.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_cmupmucal") {
+  source = "modules/cmupmucal.ko"
+  output = "cmupmucal.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_exynos_pm_qos") {
+  source = "modules/exynos_pm_qos.ko"
+  output = "exynos_pm_qos.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+# 6.1.124 dist build (0006-fix-r1 I1), not the factory 6.1.162 version.
+ohos_prebuilt_etc("ufs_ko_vh_sched") {
+  source = "modules/vh_sched.ko"
+  output = "vh_sched.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+# 6.1.124 dist build (0006-fix-r1 I1), not the factory 6.1.162 version.
+ohos_prebuilt_etc("ufs_ko_pixel_metrics") {
+  source = "modules/pixel_metrics.ko"
+  output = "pixel_metrics.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_exynos_cpupm") {
+  source = "modules/exynos-cpupm.ko"
+  output = "exynos-cpupm.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+ohos_prebuilt_etc("ufs_ko_ufs_exynos_gs") {
+  source = "modules/ufs-exynos-gs.ko"
+  output = "ufs-exynos-gs.ko"
+  install_images = [ "ramdisk" ]
+  module_install_dir = "lib/modules"
+  part_name = "device_panther"
+  subsystem_name = "device_panther"
+}
+
+group("panther_ufs_modules") {
+  deps = [
+    ":ufs_ko_fips140",
+    ":ufs_ko_ect_parser",
+    ":ufs_ko_exynos_pd_el3",
+    ":ufs_ko_gs_chipid",
+    ":ufs_ko_gs_perf_mon",
+    ":ufs_ko_kernel_top",
+    ":ufs_ko_pixel_suspend_diag",
+    ":ufs_ko_sched_tp",
+    ":ufs_ko_systrace",
+    ":ufs_ko_trusty_core",
+    ":ufs_ko_ufs_pixel_fips140",
+    ":ufs_ko_exynos_pmu_if",
+    ":ufs_ko_dss",
+    ":ufs_ko_sbb_mux",
+    ":ufs_ko_trusty_ipc",
+    ":ufs_ko_pinctrl_exynos_gs",
+    ":ufs_ko_gs_acpm",
+    ":ufs_ko_gsa",
+    ":ufs_ko_cmupmucal",
+    ":ufs_ko_exynos_pm_qos",
+    ":ufs_ko_vh_sched",
+    ":ufs_ko_pixel_metrics",
+    ":ufs_ko_exynos_cpupm",
+    ":ufs_ko_ufs_exynos_gs",
+  ]
+}
+
+group("panther") {
+  deps = [ ":usb_config", ":fstab_panther", ":init_panther_cfg", ":panther_ufs_modules" ]
+}

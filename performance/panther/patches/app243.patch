@@ -1,0 +1,213 @@
+--- a/entry/src/main/ets/pages/Splash.ets
++++ b/entry/src/main/ets/pages/Splash.ets
+@@ -42,9 +42,7 @@
+     this.checkAccessToken(list[0]).then((grantStatus) => {
+       if (grantStatus === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED) {
+         this.initTask();
+-        setTimeout(() => {
+-          router.replaceUrl({ url: "pages/Index" });
+-        }, 1000);
++        router.replaceUrl({ url: "pages/Index" });
+       } else {
+         atManager.requestPermissionsFromUser(globalThis.appContext, list, (err, result) => {
+           if (err) {
+--- a/entry/src/main/ets/view/home/RecommendItem.ets
++++ b/entry/src/main/ets/view/home/RecommendItem.ets
+@@ -28,6 +28,7 @@
+           .width('100%')
+           .height('100%')*/
+         Image(this.item.pic ? this.item.pic : $r('app.media.bg_default_show'))
++          .autoResize(true)
+           .width('100%')
+           .height('100%')
+           .borderRadius({ topLeft: 4, topRight: 4 })
+--- a/entry/src/main/ets/view/home/PopularItem.ets
++++ b/entry/src/main/ets/view/home/PopularItem.ets
+@@ -30,6 +30,7 @@
+ 
+       Stack({alignContent: Alignment.BottomEnd}){
+         Image(this.item?.pic ? this.item.pic : $r('app.media.bg_default_show'))
++          .autoResize(true)
+           .width('100%')
+           .aspectRatio(16 / 9)
+           .borderRadius(4)
+--- a/entry/src/main/ets/view/video/Player.ets
++++ b/entry/src/main/ets/view/video/Player.ets
+@@ -221,7 +221,7 @@
+ 
+       PlayerControlView({
+         player: this.player,
+-        mDanmakuModel: this.mDanmakuModel,
++        mDanmakuModel: $mDanmakuModel,
+         loadingVisible: $loadingVisible,
+         replayVisible: $replayVisible,
+         progressValue: $progressValue,
+@@ -456,7 +456,7 @@
+ @Component
+ struct PlayerControlView {
+   @Prop player: IPlayer;
+-  @Prop mDanmakuModel: DanmakuView.Model = new DanmakuView.Model();
++  @Link mDanmakuModel: DanmakuView.Model;
+   @StorageLink('isPortrait') isPortrait: boolean = true;
+   @Link loadingVisible: boolean;
+   @Link replayVisible: boolean;
+--- /dev/null
++++ b/oh_modules/.ohpm/@ohos+danmakuflamemaster@ykf71zemdjsik3r+ujom0n0gjmyd8dxb2oorbo5ulo4=/oh_modules/@ohos/danmakuflamemaster/src/main/ets/components/common/master/flame/danmaku/Bands191.ets
+@@ -0,0 +1,28 @@
++export class Bands191 {
++  private static registry: WeakMap<CanvasRenderingContext2D, Bands191> = new WeakMap<CanvasRenderingContext2D, Bands191>();
++  dirty: boolean[] = [true, true, true, true];
++  parts: CanvasRenderingContext2D[];
++  constructor(parts: CanvasRenderingContext2D[]) {
++    this.parts = parts;
++    Bands191.registry.set(parts[0], this);
++  }
++  static find(c: CanvasRenderingContext2D): Bands191 | undefined {
++    return Bands191.registry.get(c);
++  }
++  height(): number {
++    let n: number = 0;
++    for (let part of this.parts) {
++      n += part.height;
++    }
++    return n;
++  }
++  clear(): void {
++    for (let i = 0; i < this.parts.length; i++) {
++      if (this.dirty[i]) {
++        const c = this.parts[i];
++        c.clearRect(0, 0, c.width, c.height);
++        this.dirty[i] = false;
++      }
++    }
++  }
++}
+--- a/oh_modules/.ohpm/@ohos+danmakuflamemaster@ykf71zemdjsik3r+ujom0n0gjmyd8dxb2oorbo5ulo4=/oh_modules/@ohos/danmakuflamemaster/src/main/ets/components/common/master/flame/danmaku/danmaku/model/ohos/OhosDisplayer.ets
++++ b/oh_modules/.ohpm/@ohos+danmakuflamemaster@ykf71zemdjsik3r+ujom0n0gjmyd8dxb2oorbo5ulo4=/oh_modules/@ohos/danmakuflamemaster/src/main/ets/components/common/master/flame/danmaku/danmaku/model/ohos/OhosDisplayer.ets
+@@ -1,3 +1,4 @@
++import { Bands191 } from '../../../Bands191'
+ /*
+  * Copyright (C) 2022 Huawei Device Co., Ltd.
+  * Licensed under the Apache License, Version 2.0 (the "License");
+@@ -325,7 +326,8 @@
+     this.canvas = c;
+     if (c != null) {
+       this.width = c.width;
+-      this.height = c.height;
++      const bands = Bands191.find(c);
++      this.height = bands ? bands.height() : c.height;
+       if (this.mDisplayConfig != null) {
+         this.mDisplayConfig.PAINT.setContext(c)
+         this.mDisplayConfig.PAINT_DUPLICATE.setContext(c)
+@@ -388,7 +390,29 @@
+       } else {
+         this.resetPaintAlpha(this.mDisplayConfig.PAINT);
+       }
+-      this.drawDanmaku(danmaku, this.canvas, left, top, false);
++      const primary = this.canvas;
++      const bands = Bands191.find(primary);
++      if (!bands) {
++        this.drawDanmaku(danmaku, this.canvas, left, top, false);
++      } else {
++        let offset: number = 0;
++        const extent = danmaku.paintHeight;
++        const all = danmaku.getType() === BaseDanmaku.TYPE_SPECIAL || !(extent > 0);
++        try {
++          for (let i = 0; i < bands.parts.length; i++) {
++            const tile = bands.parts[i];
++            if (all || (top - 16 < offset + tile.height && top + extent + 16 > offset)) {
++              this.update(tile);
++              this.height = bands.height();
++              this.drawDanmaku(danmaku, tile, left, top - offset, false);
++              bands.dirty[i] = true;
++            }
++            offset += tile.height;
++          }
++        } finally {
++          this.update(primary);
++        }
++      }
+       result = TEXT_RENDERING;
+ 
+       if (needRestore) {
+--- a/oh_modules/.ohpm/@ohos+danmakuflamemaster@ykf71zemdjsik3r+ujom0n0gjmyd8dxb2oorbo5ulo4=/oh_modules/@ohos/danmakuflamemaster/src/main/ets/components/common/master/flame/danmaku/ui/widget/DanmakuView.ets
++++ b/oh_modules/.ohpm/@ohos+danmakuflamemaster@ykf71zemdjsik3r+ujom0n0gjmyd8dxb2oorbo5ulo4=/oh_modules/@ohos/danmakuflamemaster/src/main/ets/components/common/master/flame/danmaku/ui/widget/DanmakuView.ets
+@@ -1,3 +1,4 @@
++import { Bands191 } from '../../Bands191'
+ /*
+  * Copyright (C) 2022 Huawei Device Co., Ltd.
+  * Licensed under the Apache License, Version 2.0 (the "License");
+@@ -36,17 +37,45 @@
+   model: DanmakuView.Model
+   private settings: RenderingContextSettings = new RenderingContextSettings(true)
+   context: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings)
++  bands191: Bands191 = new Bands191([this.context,
++    new CanvasRenderingContext2D(this.settings),
++    new CanvasRenderingContext2D(this.settings),
++    new CanvasRenderingContext2D(this.settings)])
+   ready: boolean = false
++  private readyMask191: number = 0
++  private resize191(): void {
++    if (this.readyMask191 === 15) {
++      this.ready = true;
++      this.onRelayout(this.context.width, this.bands191.height());
++    }
++  }
+ 
+   build() {
+-    Stack() {
+-      Canvas(this.context)
++    Column() {
++      Canvas(this.bands191.parts[0])
+         .onReady(() => {
+-          this.ready = true
+-        }).width('100%').height('100%')
+-        .onAreaChange((oldArea, newArea) => {
+-          this.onRelayout(this.context.width, this.context.height);
+-      })
++          this.readyMask191 |= 1;
++          this.resize191();
++        }).width('100%').height('25%')
++        .onAreaChange(() => { this.resize191(); })
++      Canvas(this.bands191.parts[1])
++        .onReady(() => {
++          this.readyMask191 |= 2;
++          this.resize191();
++        }).width('100%').height('25%')
++        .onAreaChange(() => { this.resize191(); })
++      Canvas(this.bands191.parts[2])
++        .onReady(() => {
++          this.readyMask191 |= 4;
++          this.resize191();
++        }).width('100%').height('25%')
++        .onAreaChange(() => { this.resize191(); })
++      Canvas(this.bands191.parts[3])
++        .onReady(() => {
++          this.readyMask191 |= 8;
++          this.resize191();
++        }).width('100%').height('25%')
++        .onAreaChange(() => { this.resize191(); })
+     }.width('100%')
+     .height('100%')
+     .visibility(this.mDanmakuVisible ? Visibility.Visible : Visibility.Hidden)
+@@ -227,9 +256,9 @@
+     if ((!this.mDanmakuVisible) && (!this.mRequestRender)) {
+       return 0;
+     }
+-    DrawHelper.clearCanvas(canvas)
++    this.bands191.clear();
+     if (this.mClearFlag) {
+-      DrawHelper.clearCanvas(canvas);
++      this.bands191.clear();
+       this.mClearFlag = false;
+     } else {
+       if (this.handler != null) {
+@@ -617,7 +646,7 @@
+     };
+ 
+     getViewHeight(): number{
+-      return this.delegate.context.height;
++      return this.delegate.bands191.height();
+     };
+ 
+     drawDanmakus(): number{

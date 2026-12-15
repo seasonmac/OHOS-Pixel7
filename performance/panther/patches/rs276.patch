@@ -1,0 +1,236 @@
+--- a/skp87.h
++++ b/skp87.h
+@@ -1,3 +1,4 @@
++#include "solid276.h"
+ #pragma once
+ #include "sparse119.h"
+ #include "video118.h"
+@@ -12,21 +13,57 @@
+ namespace OHOS::Rosen {
+ namespace {
+ struct PantherResources {
++    bool solid=false;
++    size_t fonts276=0,packed276=0,extra276=0;
+     std::unordered_set<uint32_t> sent;
+     std::unordered_set<uint32_t> pending;
+     struct Item {
+         uint32_t id = 0;
++        unsigned age = 0;
+         sk_sp<SkData> bytes;
+     };
+     Item previous[32], next[32];
+     unsigned index=0;
+     size_t capacity=0;
++    size_t compareBudget252=0;
+     bool video=false;
+     void begin(bool useCache) {
+         video=useCache;
+         index=0;
+         capacity=0;
++        compareBudget252=16*1024*1024;
+         for(auto& a:next)a=Item{};
++    }
++    uint32_t retain251() {
++        if(!video || invalid)return 0;
++        bool overlap=false;
++        unsigned candidates[32],count=0;
++        for(unsigned i=0;i<32;++i){
++            const auto& old=previous[i];
++            if(!old.bytes || old.bytes->size()<262156)continue;
++            if(next[i].bytes){
++                if(old.bytes.get()==next[i].bytes.get())overlap=true;
++                continue;
++            }
++            if(old.age>=120)continue;
++            unsigned j=count++;
++            while(j && previous[candidates[j-1]].age>old.age){
++                candidates[j]=candidates[j-1];--j;
++            }
++            candidates[j]=i;
++        }
++        if(!overlap)return 0;
++        uint32_t mask=0;
++        for(unsigned j=0;j<count;++j){
++            unsigned i=candidates[j];
++            size_t n=previous[i].bytes->size()-4;
++            if(capacity+n>16*1024*1024)continue;
++            capacity+=n;
++            next[i]=previous[i];
++            ++next[i].age;
++            mask|=1u<<i;
++        }
++        return mask;
+     }
+     void finish(bool ok) {
+         for(unsigned i=0;i<32;i++){
+@@ -49,7 +86,7 @@
+             }
+         }
+         uint32_t header[2]={id,raw?static_cast<uint32_t>(raw->size()):0};
+-        r.bytes+=8+header[1];
++        r.bytes+=8+header[1];r.fonts276+=header[1];
+         if (r.bytes>60*1024*1024){r.invalid=true;return SkData::MakeEmpty();}
+         auto data=SkData::MakeUninitialized(8+header[1]);
+         auto dst=static_cast<uint8_t*>(data->writable_data());
+@@ -75,14 +112,31 @@
+         bool cache=r.video && slot<32 && n>=4104 && r.capacity+n<=16*1024*1024;
+         if(cache){
+             r.capacity+=n;
+-            Item& old=r.previous[slot];
+-            Item& next=r.next[slot];
+-            uint32_t ref[3]={0,0,slot};
+-            if(old.bytes && old.id==im->uniqueID() && old.bytes->size()==n+4 &&
+-                !memcmp(old.bytes->data(),header,8)){
+-                next=old;
++            // A list can reorder immutable SkImages. Each destination slot is used once.
++            // Keep a hit in its original slot so the worker can use the existing ref format.
++            const uint32_t id=im->uniqueID();
++            auto matches=[&](unsigned k){
++                const auto& old=r.previous[k];
++                return !r.next[k].bytes && old.bytes && old.id==id &&
++                    old.bytes->size()==n+4 && !memcmp(old.bytes->data(),header,8);
++            };
++            auto reference=[&](unsigned k){
++                r.next[k]=r.previous[k];
++                r.next[k].id=id;
++                r.next[k].age=0;
++                uint32_t ref[3]={0,0,k};
+                 return SkData::MakeWithCopy(ref,sizeof(ref));
+-            }
++            };
++            if(matches(slot))return reference(slot);
++            unsigned freeSlot=32,emptySlot=32;
++            for(unsigned k=0;k<32;k++){
++                if(r.next[k].bytes)continue;
++                if(matches(k))return reference(k);
++                if(freeSlot==32)freeSlot=k;
++                if(emptySlot==32 && !r.previous[k].bytes)emptySlot=k;
++            }
++            if(r.next[slot].bytes)slot=freeSlot;
++            if(slot>=32){r.invalid=true;return SkData::MakeEmpty();}
+             auto raw=SkData::MakeUninitialized(n+4);
+             auto ptr=static_cast<uint8_t*>(raw->writable_data());
+             memcpy(ptr,header,8);
+@@ -90,15 +144,32 @@
+                 r.invalid=true;
+                 return SkData::MakeEmpty();
+             }
++            const auto& old=r.previous[slot];
++            if(old.bytes && old.bytes->size()==n+4 && !memcmp(old.bytes->data(),ptr,n)){
++                return reference(slot);
++            }
++            // A rebuilt SkImage may have a different ID and traversal position.
++            // Samples can only reject a candidate. Require an exact RGBA match.
++            if(n>=262152 && n<=r.compareBudget252){
++                const size_t middle=8+((n-8)/8)*4;
++                for(unsigned k=0;k<32 && n<=r.compareBudget252;k++){
++                    const auto& saved=r.previous[k].bytes;
++                    if(k==slot || r.next[k].bytes || !saved || saved->size()!=n+4)continue;
++                    const auto* pixels=static_cast<const uint8_t*>(saved->data());
++                    if(memcmp(pixels,ptr,12) || memcmp(pixels+middle,ptr+middle,4) ||
++                        memcmp(pixels+n-4,ptr+n-4,4))continue;
++                    r.compareBudget252-=n;
++                    if(!memcmp(pixels,ptr,n))return reference(k);
++                }
++            }
++            // Preserve an as-yet unseen previous image when adding a new leading item.
++            if(old.bytes && emptySlot<32)slot=emptySlot;
+             memcpy(ptr+n,&slot,4);
+-            next.id=im->uniqueID();
+-            if(old.bytes && old.bytes->size()==n+4 && !memcmp(old.bytes->data(),ptr,n)){
+-                next.bytes=old.bytes;
+-                return SkData::MakeWithCopy(ref,sizeof(ref));
+-            }
++            Item& next=r.next[slot];
++            next.id=id;
+             static thread_local std::vector<uint8_t> compact;
+-            if(sparse119::encode(ptr+8,n-8,header[0],header[1],slot,compact)){
+-                r.bytes+=compact.size();
++            if((r.solid && solid276::encode(ptr+8,n-8,header[0],header[1],slot,compact)) || sparse119::encode(ptr+8,n-8,header[0],header[1],slot,compact)){
++                r.bytes+=compact.size();r.packed276+=compact.size();
+                 if(r.bytes>60*1024*1024){r.invalid=true;return SkData::MakeEmpty();}
+                 next.bytes=raw;
+                 static unsigned events119=0;
+@@ -116,7 +187,19 @@
+         auto data=SkData::MakeUninitialized(n);
+         auto dst=static_cast<uint8_t*>(data->writable_data());
+         memcpy(dst,header,8);
+-        if (!im->readPixels(nullptr,info,dst+8,info.minRowBytes(),0,0))r.invalid=true;
++        if (!im->readPixels(nullptr,info,dst+8,info.minRowBytes(),0,0)){
++            r.invalid=true;return SkData::MakeEmpty();
++        }
++        if(r.solid && n>=4194312 && r.extra276+n-8<=40*1024*1024){
++            static thread_local std::vector<uint8_t> instant;
++            bool packed=solid276::encode(dst+8,n-8,header[0],header[1],32,instant);
++            RS_LOGE("Instant276 w=%{public}u h=%{public}u bytes=%{public}u out=%{public}u",header[0],header[1],unsigned(n),packed?unsigned(instant.size()):0u);
++            if(packed){
++                r.extra276+=n-8;
++                r.packed276+=instant.size();
++                return SkData::MakeWithCopy(instant.data(),instant.size());
++            }
++        }
+         return data;
+     }
+ };
+--- a/panther_client.h
++++ b/panther_client.h
+@@ -17,6 +17,8 @@
+  ~PantherGpu(){if(commandFd>=0) close(commandFd);}
+  pid_t pid=-1;
+  bool ready=false;
++ bool retain251=false;
++ bool solid276=false;
+  int successes=0; bool direct=false;
+  int starts=0;
+  void Stop(){
+@@ -26,6 +28,7 @@
+    if(sock>=0) close(sock);
+    sock=-1;
+    ready=false;
++   retain251=false;solid276=false;
+    if(pid>0 && waitpid(pid,nullptr,WNOHANG)==0) {
+       kill(pid,SIGKILL);
+       waitpid(pid,nullptr,0);
+@@ -55,8 +58,12 @@
+     pollfd p={sock,POLLIN,0};
+     int ret=poll(&p,1,ms);
+     if(!ms && !ret)return false;
+-    char c=0;
+-    if(ret>0 && recv(sock,&c,1,MSG_DONTWAIT)==1 && (c=='K'||c=='D')){direct=(c=='D');return true;}
++    char ack[5]={};
++    auto n=ret>0?recv(sock,ack,sizeof(ack),MSG_DONTWAIT):-1;
++    char c=ack[0];
++    if(!ready && n==4 && !memcmp(ack,"K276",4)){solid276=true;retain251=true;direct=false;return true;}
++    if(!ready && n==4 && !memcmp(ack,"K251",4)){retain251=true;direct=false;return true;}
++    if(n==1 && (c=='K'||c=='D')){direct=(c=='D');return true;}
+     RS_LOGE("PantherGPU disconnected poll=%{public}d ack=%{public}d",ret,static_cast<int>(c));
+     Stop();
+     return false;
+@@ -162,7 +169,7 @@
+     if(!picture)return false;
+     static PantherResources res;
+     if(res.worker!=gpu.pid){res.sent.clear();res.finish(false);res.worker=gpu.pid;}
+-    res.begin(kind==6 || kind==7);res.pending.clear();res.invalid=false;res.bytes=0;
++    res.begin(kind==6 || kind==7);res.pending.clear();res.invalid=false;res.bytes=0;res.solid=gpu.solid276;res.fonts276=0;res.packed276=0;res.extra276=0;
+     SkSerialProcs procs;
+     procs.fImageProc=PantherResources::Image;procs.fImageCtx=&res;
+     procs.fTypefaceProc=PantherResources::Font;procs.fTypefaceCtx=&res;
+@@ -184,6 +191,10 @@
+                 msg.n=1;msg.stride[0]=oh->stride/4;msg.size[0]=oh->size;
+                 msg.size[1]=static_cast<uint32_t>(n);msg.opaque[3]=3;
+                 int fds[]={oh->fd,fd};
++                if(gpu.retain251){
++                    msg.opaque[0]=res.retain251();
++                    msg.opaque[1]=251;
++                }
+                 ok=gpu.Run(msg,fds);
+             }
+             if ((!ok || n>1024*1024) && gpu.commandFd>=0) {
+@@ -196,6 +207,7 @@
+     static int count=0;
+     if(++count<=12||count%60==0)RS_LOGE("PantherSKP ok=%{public}d direct=%{public}d kind=%{public}d seq=%{public}d bytes=%{public}u ops=%{public}d fonts=%{public}u",
+         static_cast<int>(ok),static_cast<int>(ok && gpu.direct),kind,count,static_cast<unsigned>(n),picture->approximateOpCount(),static_cast<unsigned>(res.pending.size()));
++    if(n>1048576 || res.packed276 || !ok)RS_LOGE("Packet276 ok=%{public}d kind=%{public}d n=%{public}u res=%{public}u fonts=%{public}u packed=%{public}u slots=%{public}u",int(ok),kind,unsigned(n),unsigned(res.bytes),unsigned(res.fonts276),unsigned(res.packed276),res.index);
+     res.finish(ok);
+     if(ok){
+         res.sent.insert(res.pending.begin(),res.pending.end());

@@ -1,0 +1,51 @@
+--- a/worker90.c
++++ b/worker90.c
+@@ -173,7 +173,7 @@
+   VkCommandBuffer out;
+   OK(AllocateCommandBuffers(d,&cbi,&out));
+  D(GetMemoryFdPropertiesKHR);
+- if(send(3,"K",1,MSG_NOSIGNAL)!=1)return 1;
++ if(send(3,"K251",4,MSG_NOSIGNAL)!=4)return 1;
+  for(;;){
+  PantherFrame f={0};
+  struct iovec io={&f,sizeof f};
+@@ -184,8 +184,8 @@
+  if(!h || h->cmsg_level!=SOL_SOCKET || h->cmsg_type!=SCM_RIGHTS || h->cmsg_len!=CMSG_LEN((1+f.n)*sizeof(int)))return 2;
+  int fd[5];memcpy(fd,CMSG_DATA(h),(1+f.n)*sizeof(int));
+  if(f.opaque[3]==3){
+-    extern int readPicture(int,uint32_t);
+-    int ok=readPicture(fd[1],f.size[1]);
++    extern int readPicture(int,uint32_t,uint32_t);
++    int ok=readPicture(fd[1],f.size[1],f.opaque[1]==251?f.opaque[0]:0);
+     close(fd[1]);
+     if(!ok){
+        close(fd[0]);
+--- a/ganesh119.cpp
++++ b/ganesh119.cpp
+@@ -121,7 +121,7 @@
+     return image;
+ }
+ }
+-extern "C" int readPicture(int fd,uint32_t n){
++extern "C" int readPicture(int fd,uint32_t n,uint32_t keep){
+     if(!n||n>64*1024*1024)return 0;
+     auto data=SkData::MakeUninitialized(n);
+     if(!data||pread(fd,data->writable_data(),n,0)!=n)return 0;
+@@ -131,6 +131,17 @@
+     procs.fTypefaceProc=getFace;
+     picture=SkPicture::MakeFromData(data.get(),&procs);
+     if(invalid||!picture){picture.reset();return 0;}
++    size_t live=0;
++    for(unsigned i=0;i<32;++i){
++        if(keep&(1u<<i)){
++            if(nextImage[i] || !lastImage[i]){picture.reset();return 0;}
++            nextImage[i]=lastImage[i];
++        }
++        if(nextImage[i]){
++            live+=8+size_t(nextImage[i]->width())*nextImage[i]->height()*4;
++            if(live>16*1024*1024){picture.reset();return 0;}
++        }
++    }
+     for(unsigned i=0;i<32;++i)lastImage[i]=std::move(nextImage[i]);
+     return 1;
+ }

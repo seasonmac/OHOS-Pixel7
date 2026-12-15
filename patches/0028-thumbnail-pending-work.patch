@@ -1,0 +1,27 @@
+--- a/services/background_task_manager/src/medialibrary_subscriber.cpp
++++ b/services/background_task_manager/src/medialibrary_subscriber.cpp
+@@ -1305,14 +1305,16 @@
+         batteryCapacity_ >= PROPER_DEVICE_BATTERY_CAPACITY) {
+         int32_t thumbAstcCount = 0;
+         int32_t thumbTotalCount = 0;
+-        MedialibrarySubscriberDatabaseUtils::QueryThumbAstc(thumbAstcCount);
+-        MedialibrarySubscriberDatabaseUtils::QueryThumbTotal(thumbTotalCount);
+-        bool isThumbAstcEnough = thumbAstcCount > THUMB_ASTC_ENOUGH || thumbAstcCount == thumbTotalCount;
+-        newStatus = !isThumbAstcEnough;
+-        CHECK_AND_PRINT_LOG(isThumbAstcEnough,
+-            "ThumbnailBg generate status: isThumbAstcEnough:%{public}d,"
+-            " thumbAstcCount:%{public}d, thumbTotalCount:%{public}d",
+-            isThumbAstcEnough, thumbAstcCount, thumbTotalCount);
++        if (MedialibrarySubscriberDatabaseUtils::QueryThumbAstc(thumbAstcCount) != E_OK ||
++            MedialibrarySubscriberDatabaseUtils::QueryThumbTotal(thumbTotalCount) != E_OK) {
++            // A failed count is not an empty library. Retry at the next tick.
++            return;
++        }
++        newStatus = thumbAstcCount <= THUMB_ASTC_ENOUGH && thumbAstcCount < thumbTotalCount;
++        if (newStatus != thumbnailBgGenerationStatus_) {
++            MEDIA_INFO_LOG("Thumbnail background work needed=%{public}d, ready=%{public}d total=%{public}d",
++                newStatus, thumbAstcCount, thumbTotalCount);
++        }
+     }
+ 
+     if (thumbnailBgGenerationStatus_ == newStatus) {

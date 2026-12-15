@@ -1,0 +1,51 @@
+diff --git a/config/BUILDCONFIG.gn b/config/BUILDCONFIG.gn
+index 425e5f31..13720888 100755
+--- a/config/BUILDCONFIG.gn
++++ b/config/BUILDCONFIG.gn
+@@ -791,6 +792,7 @@ if (is_standard_system) {
+     "//build/config/compiler:afdo",
+     "//build/config/compiler:afdo_optimize_size",
+     "//build/config/compiler:compiler",
++    "//build/config/compiler:force_cstdint",
+     "//build/config/compiler:compiler_arm_fpu",
+     "//build/config/compiler:compiler_arm_thumb",
+     "//build/config/compiler:chromium_code",
+@@ -999,6 +1001,7 @@ if (is_lite_system) {
+         "//build/config:executable_config",
+         "//build/config/compiler:default_include_dirs",
+         "//build/config/compiler:compiler",
++        "//build/config/compiler:force_cstdint",
+       ]
+     }
+   }
+diff --git a/config/compiler/BUILD.gn b/config/compiler/BUILD.gn
+index 5a1c1280..bb1cdc8b 100755
+--- a/config/compiler/BUILD.gn
++++ b/config/compiler/BUILD.gn
+@@ -178,6 +178,12 @@ config("default_include_dirs") {
+   ]
+ }
+ 
++# Ubuntu 24.04 host headers dropped transitive <cstdint>/<cstddef>;
++# force-include them for all C++ targets (see force_include_cstdint.h).
++config("force_cstdint") {
++  cflags_cc = [ "-include" + rebase_path("force_include_cstdint.h", root_build_dir) ]
++}
++
+ declare_args() {
+   # set thinlto cache default size 100g
+   thinlto_cache_policy = "cache_size_bytes=100g"
+diff --git a/config/compiler/force_include_cstdint.h b/config/compiler/force_include_cstdint.h
+new file mode 100644
+index 00000000..5041346d
+--- /dev/null
++++ b/config/compiler/force_include_cstdint.h
+@@ -0,0 +1,8 @@
++// Force-include shim: Ubuntu 24.04 glibc/libstdc++ headers no longer
++// transitively include <cstdint>/<cstddef>, breaking hundreds of OHOS
++// C++ targets that use uint64_t etc. without including them.
++#ifndef OHOS_FORCE_INCLUDE_CSTDINT_H
++#define OHOS_FORCE_INCLUDE_CSTDINT_H
++#include <cstddef>
++#include <cstdint>
++#endif

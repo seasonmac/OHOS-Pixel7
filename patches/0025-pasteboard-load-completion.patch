@@ -1,0 +1,29 @@
+--- a/framework/innerkits/src/pasteboard_service_loader.cpp
++++ b/framework/innerkits/src/pasteboard_service_loader.cpp
+@@ -61,16 +61,16 @@
+     if (staticDestroyMonitor_.IsDestroyed()) {
+         return;
+     }
+-    auto pasteboardServiceProxy = GetPasteboardService();
+-    if (pasteboardServiceProxy == nullptr) {
+-        return;
+-    }
+-    auto remoteObject = pasteboardServiceProxy->AsObject();
+-    if (remoteObject == nullptr) {
+-        return;
+-    }
+-    std::lock_guard<std::mutex> lock(instanceLock_);
+-    remoteObject->RemoveDeathRecipient(deathRecipient_);
++    // Called by the DSO destructor. Loading a new SA here can leave a
++    // Binder callback executing in unmapped code after dlclose.
++    std::lock_guard<std::mutex> lock(instanceLock_);
++    if (pasteboardServiceProxy_ == nullptr || deathRecipient_ == nullptr) {
++        return;
++    }
++    auto remoteObject = pasteboardServiceProxy_->AsObject();
++    if (remoteObject != nullptr) {
++        remoteObject->RemoveDeathRecipient(deathRecipient_);
++    }
+ }
+ 
+ extern "C" __attribute__((destructor)) void CleanUp()

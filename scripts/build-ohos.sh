@@ -95,4 +95,6 @@ if (( ${#gn_flags[@]} == 0 )); then
   find out/panther -type f -path '*/images/*' -name '*.img' -print \
     | sort > "$output/images.txt"
   test -s "$output/images.txt"
+  (cd out/panther/packages/phone/images && sha256sum system.img vendor.img userdata.img \
+      ramdisk.img updater.img eng_system.img > "$output/images.sha256")
 fi

@@ -62,9 +62,16 @@ output="$port_root/out/$build_id/kernel/stock"
 mkdir -p "$(dirname "$output")"
 mkdir "$output"
 cp "$snapshot" "$output/manifest.xml"
+# The locked GS201 modules were built without SCM suffixes. Explicitly
+# select an empty stamp manifest, independent of repo on the caller's PATH.
+printf '<manifest/>\n' > "$output/stamp.xml"
+export KLEAF_REPO_MANIFEST="$output/stamp.xml"
 env -u BUILD_AOSP_KERNEL -u BUILD_STAGING_KERNEL \
   ./build_pantah.sh --kernel_package=@//aosp \
     --//build/kernel/kleaf:use_prebuilt_gki=false --use_signed_prebuilts=false \
-    --download_prebuilt_gki_fips140=false -- --dist_dir="$output/dist" \
+    --download_prebuilt_gki_fips140=false -- --dist_dir="$output/dist" 9>&- \
   2>&1 | tee "$output/build.log"
 test -s "$output/dist/boot.img"
+
+(cd "$output/dist" && sha256sum boot.img initramfs.img vendor_kernel_boot.img dtbo.img \
+    system_dlkm.img vendor_dlkm.img > boot-artifacts.sha256)

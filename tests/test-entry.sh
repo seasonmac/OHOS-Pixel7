@@ -3,6 +3,10 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+cp "$root/build.sh" "$tmp/"
+mkdir "$tmp/baselines"
+cp "$root/baselines/modules.sha256" "$tmp/baselines/"
+root=$tmp
 cd "$tmp"
 "$root/build.sh" --help | grep -F openharmony-7.0
 if "$root/build.sh" --source "$tmp/missing" >log 2>&1; then exit 1; fi

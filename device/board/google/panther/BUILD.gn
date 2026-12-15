@@ -284,6 +284,15 @@ group("panther_ufs_modules") {
   ]
 }
 
+foreach(name, [ "panther-diag", "panther-probe", "panther-usb-bind", "panther-usb", "panther-usb2" ]) {
+  ohos_prebuilt_etc(name) {
+    source = "cfg/" + name + ".sh"
+    part_name = "device_panther"
+    subsystem_name = "device_panther"
+    install_images = [ chipset_base_dir ]
+  }
+}
+
 group("panther") {
-  deps = [ ":usb_config", ":fstab_panther", ":init_panther_cfg", ":panther_ufs_modules" ]
+  deps = [ ":panther-diag", ":panther-probe", ":panther-usb-bind", ":panther-usb", ":panther-usb2", ":usb_config", ":fstab_panther", ":init_panther_cfg", ":panther_ufs_modules" ]
 }

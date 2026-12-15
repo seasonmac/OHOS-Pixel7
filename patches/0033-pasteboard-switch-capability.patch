@@ -1,0 +1,26 @@
+--- a/services/switch/pasteboard_switch.cpp
++++ b/services/switch/pasteboard_switch.cpp
+@@ -43,6 +43,11 @@
+ 
+ void PastedSwitch::Init(int32_t userId)
+ {
++#ifdef DEVICE_PROFILE_SWITCH_DISABLE
++    // The product has no SwitchProfileManager. Leave local clipboard and
++    // stored preferences untouched and never publish a synthetic switch.
++    return;
++#endif
+     if (OHOS::system::GetBoolParameter(DISABLE_DISTRIBUTED_PASTEBOARD, false)) {
+         DevProfile::GetInstance().PutDeviceStatus(false);
+         PASTEBOARD_HILOGI(PASTEBOARD_MODULE_SERVICE, "not support distributed pasteboard.");
+@@ -93,6 +98,11 @@
+ 
+ void PastedSwitch::DeInit()
+ {
++#ifdef DEVICE_PROFILE_SWITCH_DISABLE
++    // The product has no SwitchProfileManager. Leave local clipboard and
++    // stored preferences untouched and never publish a synthetic switch.
++    return;
++#endif
+     DataShareDelegate::GetInstance().UnregisterObserver(DISTRIBUTED_PASTEBOARD_SWITCH, switchObserver_);
+ }
+ 

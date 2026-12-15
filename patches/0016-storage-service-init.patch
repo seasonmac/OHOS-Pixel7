@@ -1,0 +1,41 @@
+--- a/services/storage_daemon/storage_daemon.cfg
++++ b/services/storage_daemon/storage_daemon.cfg
+@@ -9,13 +9,14 @@
+                 "mkdir /mnt/data/external 0755 root file_manager",
+                 "mkdir /mnt/data/dvr 0751 root file_manager",
+                 "mkdir /mnt/data/external_fuse 0751 root file_manager",
+-                "mkdir /mnt/data/voldata 0751 root file_manager",
+-                "mkdir /data/service/el1/public/storage_daemon/radar 0640 root root"
++                "mkdir /mnt/data/voldata 0751 root file_manager"
+             ]
+         },
+         {
+             "name" : "post-fs-data",
+             "cmds" : [
++                "mkdir /data/service/el1/public/storage_daemon 0700 root root",
++                "mkdir /data/service/el1/public/storage_daemon/radar 0700 root root",
+                 "mkdir /data/local/mtp_tmp 1770 system system",
+                 "export TMP /data/local/mtp_tmp/"
+             ]
+--- a/services/storage_daemon/utils/memory_reclaim_manager.cpp
++++ b/services/storage_daemon/utils/memory_reclaim_manager.cpp
+@@ -18,6 +18,7 @@
+ #include "storage_service_log.h"
+ 
+ #include <cstdio>
++#include <cerrno>
+ #include <chrono>
+ #include <fcntl.h>
+ #include <thread>
+@@ -34,6 +35,11 @@
+ 
+ void MemoryReclaimManager::ScheduleReclaimCurrentProcess(uint32_t delaySeconds)
+ {
++    // The per-process reclaim hook is optional on GKI.
++    if (access("/proc/self/reclaim", F_OK) != 0 && errno == ENOENT) {
++        LOGI("Kernel does not provide per-process reclaim");
++        return;
++    }
+     int32_t pid = getpid();
+     LOGI("[L2:MemoryReclaimManager] ScheduleReclaimCurrentProcess: >>> ENTER <<< pid=%{public}d, delay=%{public}u",
+         pid, delaySeconds);

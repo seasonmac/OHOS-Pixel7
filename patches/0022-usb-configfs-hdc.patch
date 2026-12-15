@@ -1,0 +1,29 @@
+--- a/services/native/src/usb_service.cpp
++++ b/services/native/src/usb_service.cpp
+@@ -281,7 +281,14 @@
+         return;
+     }
+ 
+-    WaitUsbdService();
++    // Board init owns the HDC gadget. This HDF profile has no USB HDI hosts.
++    const bool hdcOnly = OHOS::system::GetParameter("ohos.boot.hardware", "") == "panther" &&
++        OHOS::system::GetParameter("sys.usb.config", "") == "hdc";
++    if (!hdcOnly) {
++        WaitUsbdService();
++    } else {
++        USB_HILOGI(MODULE_USB_SERVICE, "Panther configfs HDC only, no USB HDI");
++    }
+ 
+ #ifdef USB_MANAGER_FEATURE_HOST
+     if (OHOS::system::GetBoolParameter("const.SystemCapability.USB.USBManager.Serial", false)) {
+@@ -308,7 +315,9 @@
+         USB_HILOGE(MODULE_USB_SERVICE, "invalid usbPortManager_");
+         return;
+     }
+-    usbPortManager_->Init();
++    if (!hdcOnly) {
++        usbPortManager_->Init();
++    }
+ #endif // USB_MANAGER_FEATURE_PORT
+ #ifdef USB_MANAGER_FEATURE_DEVICE
+     if (usbDeviceManager_ == nullptr) {

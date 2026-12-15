@@ -1,0 +1,67 @@
+--- a/surface/src/surface_buffer_impl.cpp
++++ b/surface/src/surface_buffer_impl.cpp
+@@ -34,6 +34,14 @@
+ namespace {
+ using IDisplayBufferSptr = std::shared_ptr<OHOS::HDI::Display::Buffer::V1_4::IDisplayBuffer>;
+ static IDisplayBufferSptr g_displayBuffer;
++
++// Panther GBM has no handle metadata operations. Retain local annotations
++// for the lifetime of this SurfaceBuffer; they are not shared across IPC.
++static bool UseLocalMetadata()
++{
++    static const bool local = system::GetParameter("ohos.boot.hardware", "") == "panther";
++    return local;
++}
+ static std::mutex g_displayBufferMutex;
+ static std::mutex g_seqNumMutex;
+ static constexpr uint32_t PID_BIT = 16;
+@@ -790,6 +798,10 @@
+         return GSERROR_OK;
+     }
+ 
++    if (UseLocalMetadata()) {
++        metaDataCache_[key] = value;
++        return GSERROR_OK;
++    }
+     auto dRet = displayBuffer->SetMetadata(*handle_, key, value);
+     if (dRet == GRAPHIC_DISPLAY_SUCCESS) {
+         // cache metaData
+@@ -816,6 +828,14 @@
+     if (handle_ == nullptr) {
+         return GSERROR_NOT_INIT;
+     }
++    if (UseLocalMetadata()) {
++        auto it = metaDataCache_.find(key);
++        if (it == metaDataCache_.end()) {
++            return GSERROR_NO_ENTRY;
++        }
++        value = it->second;
++        return GSERROR_OK;
++    }
+     auto dRet = displayBuffer->GetMetadata(*handle_, key, value);
+     if (dRet == GRAPHIC_DISPLAY_SUCCESS) {
+         return GSERROR_OK;
+@@ -834,6 +854,12 @@
+     if (handle_ == nullptr) {
+         return GSERROR_NOT_INIT;
+     }
++    if (UseLocalMetadata()) {
++        for (const auto &entry : metaDataCache_) {
++            keys.push_back(entry.first);
++        }
++        return GSERROR_OK;
++    }
+     auto dRet = displayBuffer->ListMetadataKeys(*handle_, keys);
+     if (dRet == GRAPHIC_DISPLAY_SUCCESS) {
+         return GSERROR_OK;
+@@ -855,6 +881,10 @@
+     std::lock_guard<std::mutex> lock(mutex_);
+     if (handle_ == nullptr) {
+         return GSERROR_NOT_INIT;
++    }
++    if (UseLocalMetadata()) {
++        metaDataCache_.erase(key);
++        return GSERROR_OK;
+     }
+     auto dRet = displayBuffer->EraseMetadataKey(*handle_, key);
+     if (dRet == GRAPHIC_DISPLAY_SUCCESS) {

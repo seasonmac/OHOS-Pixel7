@@ -1,0 +1,24 @@
+--- a/frameworks/native/watchdog_inner.cpp
++++ b/frameworks/native/watchdog_inner.cpp
+@@ -13,6 +13,8 @@
+  * limitations under the License.
+  */
+ 
++#include <unistd.h>
++#include <cerrno>
+ #include "watchdog_inner.h"
+ 
+ #include <cerrno>
+@@ -1611,6 +1613,12 @@
+         return;
+     }
+ 
++    if (access(SYS_KERNEL_HUNGTASK_USERLIST, F_OK) != 0 && errno == ENOENT &&
++        access(HUNGTASK_USERLIST, F_OK) != 0 && errno == ENOENT) {
++        g_kickWatchdog = false;
++        XCOLLIE_LOGI("No kernel user watchdog endpoint");
++        return;
++    }
+     static bool isHmos = false;
+     auto task = [] {
+         if (g_fd != NOT_OPEN) {

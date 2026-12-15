@@ -1,0 +1,17 @@
+--- a/services/src/qos_interface.cpp
++++ b/services/src/qos_interface.cpp
+@@ -46,6 +46,14 @@
+ static int TrivalOpenQosCtrlNode(void)
+ {
+     char fileName[] = "/proc/thread-self/sched_qos_ctrl";
++    // This procfs interface is built into supported kernels. Keep the public
++    // failure return and distinguish an unsupported controller from denial.
++    static const bool missing = access("/proc/thread-self/sched_qos_ctrl", F_OK) != 0 && errno == ENOENT;
++    if (missing) {
++        errno = ENOTSUP;
++        return -1;
++    }
++
+     int fd = open(fileName, O_RDWR);
+     if (fd < 0) {
+         CONCUR_LOGE("[Interface] task %{public}d belong to user %{public}d open qos node failed, errno = %{public}d",

@@ -1,0 +1,165 @@
+{
+  "schema_version": 1,
+  "device": "panther",
+  "slot_strategy": {
+    "type": "A/B",
+    "active_slot": "a",
+    "policy": "active"
+  },
+  "kernel_source": {
+    "manifest_branch": "android-gs-pantah-6.1-android16",
+    "common_revision": "8769cc47188c3bdca2a34d39ba0f39a945b85465",
+    "version": "6.1.124"
+  },
+  "super_capacity_bytes": 8531214336,
+  "capacities_note": "物理分区实测容量来自 docs/device-baseline.md；super 0x1fc800000=8531214336。super 内逻辑分区 max_bytes 为建议尺寸（=真实镜像尺寸，均 4096 对齐），lpmake 分区表与 AVB 前提待真机验证；校验器强制 super 内逻辑分区建议尺寸之和 ≤ super 容量。OHOS 哈希不写死：pack 时从 --ohos-dir 实际产物计算，boot-fix 增量构建换新 --build-id（可加 --ohos-build-id/--ohos-dir 覆盖）重新打包。",
+  "images": [
+    {
+      "file": "boot.img",
+      "partition": "boot",
+      "slot": "a",
+      "origin": "kernel",
+      "max_bytes": 67108864,
+      "mapping_status": "final",
+      "note": "使用本次 Kleaf 内核和实测 super 几何参数。",
+      "derived_from": "boot.img",
+      "source_origin": "kernel",
+      "assembly": {
+        "tool": "mkbootimg",
+        "header_version": 4,
+        "mode": "boot_cmdline",
+        "cmdline_base": "console=ttynull ohos.required_mount.system=/dev/block/by-name/system_a@/usr@ext4@ro,barrier=1@wait,required ohos.required_mount.vendor=/dev/block/by-name/vendor_a@/vendor@ext4@ro,barrier=1@wait,required ohos.required_mount.userdata=/dev/block/by-name/userdata@/data@f2fs@discard,noatime,nosuid,nodev@wait,formattable hardware=panther default_boot_device=14700000.ufs bootslots=2 currentslot=1"
+      },
+      "avb": {
+        "partition_name": "boot",
+        "partition_size": 53477376,
+        "salt": "9206c314fa8c9a5c7a679c087442ab017c60fa08115c07ad69c14f36012151ff",
+        "algorithm": "SHA256",
+        "note": "partition_size/salt from stock boot footer (avbtool info_image); unsigned SHA256 (bootloader unlocked, E13)"
+      }
+    },
+    {
+      "file": "init_boot.img",
+      "derived_from": "ramdisk.img",
+      "source_origin": "ohos",
+      "partition": "init_boot",
+      "slot": "a",
+      "origin": "ohos",
+      "max_bytes": 8388608,
+      "mapping_status": "final",
+      "note": "由本次 OHOS ramdisk.img 组装。",
+      "assembly": {
+        "tool": "mkbootimg",
+        "header_version": 4
+      },
+      "avb": {
+        "partition_name": "init_boot",
+        "partition_size": 8388608,
+        "salt": "4e571a127164d00e6392f77dce400bfcc0d9a9af2a752c57f4bdb32b64ef7ecb",
+        "algorithm": "SHA256",
+        "note": "partition_size/salt 取自原厂 init_boot footer（factory cp2a.260705.006，avbtool info_image 实测）；原厂签名为 SHA256_RSA4096，本地无原厂私钥，用无签名 SHA256 hash footer（bootloader 已解锁，E13 实证可引导）"
+      }
+    },
+    {
+      "file": "vendor_kernel_boot.img",
+      "source_file": "vendor_kernel_boot.img",
+      "partition": "vendor_kernel_boot",
+      "slot": "a",
+      "origin": "kernel",
+      "max_bytes": 67108864,
+      "mapping_status": "final",
+      "note": "vendor boot header v4，模块 ramdisk + DTB（实测 dtb size 886016）"
+    },
+    {
+      "file": "dtbo.img",
+      "source_file": "dtbo.img",
+      "partition": "dtbo",
+      "slot": "a",
+      "origin": "kernel",
+      "max_bytes": 16777216,
+      "mapping_status": "final"
+    },
+    {
+      "file": "system_dlkm.img",
+      "source_file": "system_dlkm.img",
+      "partition": "system_dlkm",
+      "slot": "a",
+      "origin": "kernel",
+      "max_bytes": 12124160,
+      "mapping_status": "provisional",
+      "pending_reason": "开发版布局，分区映射及启动兼容性未在当前设备上验证。"
+    },
+    {
+      "file": "vendor_dlkm.img",
+      "source_file": "vendor_dlkm.img",
+      "partition": "vendor_dlkm",
+      "slot": "a",
+      "origin": "kernel",
+      "max_bytes": 47476736,
+      "mapping_status": "provisional",
+      "pending_reason": "开发版布局，分区映射及启动兼容性未在当前设备上验证。"
+    },
+    {
+      "file": "system.img",
+      "source_file": "system.img",
+      "partition": "system",
+      "slot": "a",
+      "origin": "ohos",
+      "max_bytes": 2147483648,
+      "mapping_status": "provisional",
+      "pending_reason": "开发版布局，分区映射及启动兼容性未在当前设备上验证。",
+      "note": "/system 来源；by-name /dev/block/by-name/system_a（super 动态分区，需先建立 dm-linear 映射）"
+    },
+    {
+      "file": "vendor.img",
+      "source_file": "vendor.img",
+      "partition": "vendor",
+      "slot": "a",
+      "origin": "ohos",
+      "max_bytes": 268431360,
+      "mapping_status": "provisional",
+      "pending_reason": "开发版布局，分区映射及启动兼容性未在当前设备上验证。",
+      "note": "/vendor 来源；by-name /dev/block/by-name/vendor_a（super 动态分区，需先建立 dm-linear 映射）"
+    },
+    {
+      "file": "userdata.img",
+      "source_file": "userdata.img",
+      "partition": "userdata",
+      "slot": "none",
+      "origin": "ohos",
+      "max_bytes": 1468006400,
+      "mapping_status": "provisional",
+      "pending_reason": "开发版布局，分区映射及启动兼容性未在当前设备上验证。",
+      "note": "/data 来源；by-name /dev/block/by-name/userdata（物理分区，无槽位）"
+    }
+  ],
+  "metadata_files": [
+    "modules.load",
+    "vendor_kernel_boot.modules.load",
+    "system_dlkm.modules.load",
+    "vendor_dlkm.modules.load",
+    "system_dlkm.modules.blocklist",
+    "vendor_dlkm.modules.blocklist",
+    "init.insmod.panther.cfg"
+  ],
+  "pending_artifacts": [
+    {
+      "item": "vendor_boot",
+      "reason": "Android 平台 ramdisk 属设备树侧产物；OHOS 首阶段 init 在 init_boot，是否需要 vendor_boot 待真机验证（vendor_boot_a 0x4000000 已实测预留）"
+    },
+    {
+      "item": "updater.img",
+      "reason": "A/B 设备无独立 recovery 分区。"
+    },
+    {
+      "item": "eng_system.img",
+      "reason": "eng 调试变体（12582912 B ext4），不入发布 bundle；需要时另立布局"
+    }
+  ],
+  "vbmeta": {
+    "flags": 3,
+    "partition_size": 65536,
+    "algorithm": "NONE",
+    "note": "flags=3: bit0 disable-verity + bit1 disable-verification. Unsigned (bootloader unlocked). Includes boot/init_boot hash descriptors."
+  }
+}

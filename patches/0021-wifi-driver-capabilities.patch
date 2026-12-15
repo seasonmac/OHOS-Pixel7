@@ -1,0 +1,100 @@
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_sta/sta_state_machine.cpp
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_sta/sta_state_machine.cpp
+@@ -81,6 +81,12 @@
+ constexpr int PRE_ROAM_SCAN_WAIT_TIME_MS = 100;
+ }
+ DEFINE_WIFILOG_LABEL("StaStateMachine");
++
++static bool SupportsDriverSuspendMode()
++{
++    // Panther uses upstream nl80211 without the vendor SETSUSPENDMODE command.
++    return OHOS::system::GetParameter("ohos.boot.hardware", "") != "panther";
++}
+ #define ANY_BSSID "any"
+ #define PORTAL_ACTION "ohos.want.action.awc"
+ #define PORTAL_ENTITY "entity.browser.hbct"
+@@ -479,7 +485,7 @@
+     }
+     int screenState = WifiConfigCenter::GetInstance().GetScreenState();
+     WIFI_LOGI("set suspend mode to chip when wifi started, screenState: %{public}d", screenState);
+-    if (pStaStateMachine->m_instId == INSTID_WLAN0) {
++    if (pStaStateMachine->m_instId == INSTID_WLAN0 && SupportsDriverSuspendMode()) {
+         if (WifiSupplicantHalInterface::GetInstance().WpaSetSuspendMode(screenState == MODE_STATE_CLOSE)
+             != WIFI_HAL_OPT_OK) {
+             WIFI_LOGE("%{public}s WpaSetSuspendMode failed!", __FUNCTION__);
+@@ -3868,7 +3874,7 @@
+ #ifndef OHOS_ARCH_LITE
+     WifiProtectManager::GetInstance().HandleScreenStateChanged(screenState == MODE_STATE_OPEN);
+ #endif
+-    if (m_instId == INSTID_WLAN0) {
++    if (m_instId == INSTID_WLAN0 && SupportsDriverSuspendMode()) {
+         if (WifiSupplicantHalInterface::GetInstance().WpaSetSuspendMode(screenState == MODE_STATE_CLOSE)
+             != WIFI_HAL_OPT_OK) {
+             WIFI_LOGE("WpaSetSuspendMode failed!");
+@@ -4805,7 +4811,7 @@
+ void StaStateMachine::HandlePreDhcpSetup()
+ {
+     WifiSupplicantHalInterface::GetInstance().WpaSetPowerMode(false, m_instId);
+-    if (m_instId == INSTID_WLAN0) {
++    if (m_instId == INSTID_WLAN0 && SupportsDriverSuspendMode()) {
+         WifiSupplicantHalInterface::GetInstance().WpaSetSuspendMode(false);
+     }
+ }
+@@ -4828,7 +4834,7 @@
+ void StaStateMachine::HandlePostDhcpSetup()
+ {
+     WifiSupplicantHalInterface::GetInstance().WpaSetPowerMode(true, m_instId);
+-    if (m_instId == INSTID_WLAN0) {
++    if (m_instId == INSTID_WLAN0 && SupportsDriverSuspendMode()) {
+         int screenState = WifiConfigCenter::GetInstance().GetScreenState();
+         WifiSupplicantHalInterface::GetInstance().WpaSetSuspendMode(screenState == MODE_STATE_CLOSE);
+     }
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_netlink.cpp
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_netlink.cpp
+@@ -15,6 +15,8 @@
+ 
+ #include "wifi_netlink.h"
+ #include <asm/types.h>
++#include <atomic>
++#include <cerrno>
+ #include <cstdlib>
+ #include <cstring>
+ #include <iostream>
+@@ -142,8 +144,18 @@
+     int32_t sendResult = -1;
+     bool isNeedReport = false;
+     int32_t ret = -1;
++    static std::atomic<bool> unsupported {false};
++    if (unsupported.load()) {
++        return ret;
++    }
+     sockFd = socket(PF_NETLINK, SOCK_RAW, NETLINK_WIFIPRO_EVENT_NL);
+     if (sockFd < 0) {
++        if (errno == EPROTONOSUPPORT) {
++            if (!unsupported.exchange(true)) {
++                WIFI_LOGI("Kernel lacks optional WiFiPro QoE netlink");
++            }
++            return ret;
++        }
+         WIFI_LOGE("%{public}s: open monitor_fd error, sockFd: %{public}d, errno: %{public}d",
+             __FUNCTION__, sockFd, errno);
+         return ret;
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_sub_manage/wifi_sta_manager.cpp
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_sub_manage/wifi_sta_manager.cpp
+@@ -16,6 +16,7 @@
+ #include "wifi_sta_manager.h"
+ #include "magic_enum.h"
+ #include "wifi_manager.h"
++#include "parameters.h"
+ #include "wifi_service_manager.h"
+ #include "wifi_config_center.h"
+ #include "wifi_global_func.h"
+@@ -433,7 +434,7 @@
+ #ifdef FEATURE_HPF_SUPPORT
+     WifiManager::GetInstance().InstallPacketFilterProgram(screenState, instId);
+ #endif
+-    if (instId == INSTID_WLAN0) {
++    if (instId == INSTID_WLAN0 && OHOS::system::GetParameter("ohos.boot.hardware", "") != "panther") {
+         WifiSupplicantHalInterface::GetInstance().WpaSetSuspendMode(screenState == MODE_STATE_CLOSE);
+     }
+ }

@@ -1,0 +1,23 @@
+--- a/services/service/src/ipc/standard/ipc_server_stub.cpp
++++ b/services/service/src/ipc/standard/ipc_server_stub.cpp
+@@ -36,6 +36,7 @@
+ #include "dm_device_info.h"
+ #include "ffrt.h"
+ #include <unistd.h>
++#include <cerrno>
+ #include <string>
+ #include <fcntl.h>
+ #include <sys/types.h>
+@@ -175,6 +176,12 @@
+     }
+     state_ = ServiceRunningState::STATE_RUNNING;
+     DeviceNameManager::GetInstance().InitDeviceNameWhenSoftBusReady();
++    // Per-process reclaim is an optional kernel interface. Do not queue
++    // another attempt when the kernel does not expose it.
++    if (access("/proc/self/reclaim", F_OK) != 0 && errno == ENOENT) {
++        DeviceManagerService::GetInstance().HandleSoftbusRestart();
++        return;
++    }
+     ReclaimMemmgrFileMemForDM();
+     std::function<void()> task = [this]() {
+         LOGI("After 5mins.");

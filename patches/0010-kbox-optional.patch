@@ -1,0 +1,20 @@
+--- a/services/kernel_snapshot_task.cpp
++++ b/services/kernel_snapshot_task.cpp
+@@ -13,6 +13,7 @@
+  * limitations under the License.
+  */
+ 
++#include <cerrno>
+ #include "kernel_snapshot_task.h"
+ 
+ #include <dlfcn.h>
+@@ -37,6 +38,9 @@
+ #endif
+     SmartFd fd(open(kernelKboxSnapshot, O_RDONLY));
+     if (!fd) {
++        if (errno == ENOENT) {
++            return "";
++        }
+         DFXLOGE("open snapshot %{public}s failed %{public}d", kernelKboxSnapshot, errno);
+         return "";
+     }

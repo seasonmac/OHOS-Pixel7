@@ -1,0 +1,219 @@
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_service_manager.h
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_service_manager.h
+@@ -224,6 +224,7 @@
+      * @return IEnhanceService* - Enhance service pointer, if Enhance not supported, nullptr is returned
+      */
+     IEnhanceService *GetEnhanceServiceInst(void);
++    static bool SupportsEnhance();
+     /**
+      * @Description unload a feature service
+      *
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_service_manager.cpp
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_service_manager.cpp
+@@ -15,6 +15,9 @@
+ 
+ #include "wifi_service_manager.h"
+ #include <dlfcn.h>
++#include <cerrno>
++#include <unistd.h>
++#include "parameters.h"
+ #include "wifi_logger.h"
+ #include "define.h"
+ #include "wifi_settings.h"
+@@ -374,9 +377,20 @@
+ }
+ #endif
+ 
++bool WifiServiceManager::SupportsEnhance()
++{
++    // Standard Wi-Fi and HiSysEvent do not require this vendor plugin.
++    static const bool supported = OHOS::system::GetParameter("ohos.boot.hardware", "") != "panther" ||
++        access("/system/lib64/libwifi_enhance_interface.z.so", F_OK) == 0 || errno != ENOENT;
++    return supported;
++}
++
+ IEnhanceService *WifiServiceManager::GetEnhanceServiceInst()
+ {
+ #ifndef DTFUZZ_TEST
++    if (!SupportsEnhance()) {
++        return nullptr;
++    }
+     WIFI_LOGD("WifiServiceManager::GetEnhanceServiceInst");
+     std::unique_lock<std::mutex> lock(mEnhanceMutex);
+     if (mEnhanceServiceHandle.handle == nullptr) {
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_chr_adapter.cpp
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_chr_adapter.cpp
+@@ -44,6 +44,9 @@
+  
+ bool EnhanceWriteEventIpc(const std::string eventname, const std::string jsonBody)
+ {
++    if (!WifiServiceManager::SupportsEnhance()) {
++        return false;
++    }
+     IEnhanceService *pEnhanceService = WifiServiceManager::GetInstance().GetEnhanceServiceInst();
+     if (pEnhanceService == nullptr) {
+         WIFI_LOGE("%{public}s: pEnhanceService is null", __FUNCTION__);
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_controller/wifi_service_scheduler.cpp
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_controller/wifi_service_scheduler.cpp
+@@ -305,7 +305,7 @@
+     staIfaceNameMap.insert(std::make_pair(instId, ifaceName));
+ #endif
+     WifiConfigCenter::GetInstance().SetWifiScanOnlyMidState(WifiOprMidState::OPENING, instId);
+-    if (instId == INSTID_WLAN0) {
++    if (instId == INSTID_WLAN0 && WifiServiceManager::SupportsEnhance()) {
+         WifiManager::GetInstance().AutoStartEnhanceService();
+     }
+     WifiManager::GetInstance().GetWifiScanManager()->CheckAndStartScanService(instId);
+@@ -485,16 +485,18 @@
+         return WIFI_OPT_FAILED;
+     }
+ #ifndef OHOS_ARCH_LITE
+-    IEnhanceService *pEnhanceService = WifiServiceManager::GetInstance().GetEnhanceServiceInst();
+-    if (pEnhanceService == nullptr) {
+-        WIFI_LOGE("get pEnhance service failed!");
+-        return WIFI_OPT_FAILED;
+-    }
+-    errCode = pService->SetEnhanceService(pEnhanceService);
+-    WifiConfigCenter::GetInstance().SetDfsControlData(pEnhanceService->GetDfsControlData());
+-    if (errCode != WIFI_OPT_SUCCESS) {
+-        WIFI_LOGE("SetEnhanceService failed, ret %{public}d!", static_cast<int>(errCode));
+-        return WIFI_OPT_FAILED;
++    if (WifiServiceManager::SupportsEnhance()) {
++        IEnhanceService *pEnhanceService = WifiServiceManager::GetInstance().GetEnhanceServiceInst();
++        if (pEnhanceService == nullptr) {
++            WIFI_LOGE("get pEnhance service failed!");
++            return WIFI_OPT_FAILED;
++        }
++        errCode = pService->SetEnhanceService(pEnhanceService);
++        WifiConfigCenter::GetInstance().SetDfsControlData(pEnhanceService->GetDfsControlData());
++        if (errCode != WIFI_OPT_SUCCESS) {
++            WIFI_LOGE("SetEnhanceService failed, ret %{public}d!", static_cast<int>(errCode));
++            return WIFI_OPT_FAILED;
++        }
+     }
+ #ifdef FEATURE_SELF_CURE_SUPPORT
+     ISelfCureService *pSelfCureService = WifiServiceManager::GetInstance().GetSelfCureServiceInst(instId);
+@@ -728,12 +730,14 @@
+ void WifiServiceScheduler::OnNetlinkReportCallback(int type, const std::vector<uint8_t>& recvMsg)
+ {
+     WIFI_LOGD("OnNetlinkReportCallback, type:%{public}d", type);
+-    IEnhanceService *pEnhanceService = WifiServiceManager::GetInstance().GetEnhanceServiceInst();
+-    if (pEnhanceService == nullptr) {
+-        WIFI_LOGE("get pEnhance service failed!");
+-        return;
+-    }
+-    pEnhanceService->ProcessWifiNetlinkReportEvent(type, recvMsg);
++    if (WifiServiceManager::SupportsEnhance()) {
++        IEnhanceService *pEnhanceService = WifiServiceManager::GetInstance().GetEnhanceServiceInst();
++        if (pEnhanceService == nullptr) {
++            WIFI_LOGE("get pEnhance service failed!");
++            return;
++        }
++        pEnhanceService->ProcessWifiNetlinkReportEvent(type, recvMsg);
++    }
+ 
+     IStaService *pStaService = WifiServiceManager::GetInstance().GetStaServiceInst(0);
+     if (pStaService == nullptr) {
+@@ -1018,13 +1022,15 @@
+             break;
+         }
+ #ifndef OHOS_ARCH_LITE
+-        IEnhanceService *pEnhanceService = WifiServiceManager::GetInstance().GetEnhanceServiceInst();
+-        if (pEnhanceService == nullptr) {
+-            WIFI_LOGE("Create %{public}s service failed!", WIFI_SERVICE_ENHANCE);
+-            WifiManager::GetInstance().AutoStartEnhanceService();
+-            pEnhanceService = WifiServiceManager::GetInstance().GetEnhanceServiceInst();
+-        }
+-        pService->SetEnhanceService(pEnhanceService);
++        if (WifiServiceManager::SupportsEnhance()) {
++            IEnhanceService *pEnhanceService = WifiServiceManager::GetInstance().GetEnhanceServiceInst();
++            if (pEnhanceService == nullptr) {
++                WIFI_LOGE("Create %{public}s service failed!", WIFI_SERVICE_ENHANCE);
++                WifiManager::GetInstance().AutoStartEnhanceService();
++                pEnhanceService = WifiServiceManager::GetInstance().GetEnhanceServiceInst();
++            }
++            pService->SetEnhanceService(pEnhanceService);
++        }
+ #endif
+         pService->SetHotspotMode(HotspotMode(hotspotMode));
+         errCode = pService->EnableHotspot();
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_sensor_scene.cpp
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_sensor_scene.cpp
+@@ -180,6 +180,9 @@
+ 
+ void WifiSensorScene::RegisterSensorEnhCallback()
+ {
++    if (!WifiServiceManager::SupportsEnhance()) {
++        return;
++    }
+     std::lock_guard<std::mutex> lock(mutex_);
+     if (isCallbackReg_) {
+         return;
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_internal_event_dispatcher.cpp
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_internal_event_dispatcher.cpp
+@@ -739,6 +739,9 @@
+ 
+ bool WifiInternalEventDispatcher::IsStatusBarFrozen(int uid, const WifiEventCallbackMsg &msg)
+ {
++    if (!WifiServiceManager::SupportsEnhance()) {
++        return false;
++    }
+     if (msg.msgCode != WIFI_CBK_MSG_CONNECTION_CHANGE) {
+         return false;
+     }
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_manager.cpp
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_manager.cpp
+@@ -446,6 +446,9 @@
+         return;
+     }
+     WIFI_LOGD("%{public}s enter event: %{public}d, instId: %{public}d", __FUNCTION__, event, instId);
++    if (!WifiServiceManager::SupportsEnhance()) {
++        return;
++    }
+     IEnhanceService *pEnhanceService = WifiServiceManager::GetInstance().GetEnhanceServiceInst();
+     if (pEnhanceService == nullptr) {
+         WIFI_LOGW("%{public}s pEnhanceService is nullptr", __FUNCTION__);
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_self_cure/self_cure_state_machine.cpp
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_self_cure/self_cure_state_machine.cpp
+@@ -220,6 +220,9 @@
+ 
+ void SelfCureStateMachine::DefaultState::HandleDhcpOfferPacketRcv(const IpInfo &info)
+ {
++    if (!WifiServiceManager::SupportsEnhance()) {
++        return;
++    }
+     IEnhanceService *pEnhanceService = WifiServiceManager::GetInstance().GetEnhanceServiceInst();
+     if (pEnhanceService == nullptr) {
+         WIFI_LOGE("HandleDhcpOfferPacketRcv get pEnhanceService service failed!");
+@@ -478,6 +481,9 @@
+ 
+ bool SelfCureStateMachine::ConnectedMonitorState::IsGatewayChanged()
+ {
++    if (!WifiServiceManager::SupportsEnhance()) {
++        return false;
++    }
+     IEnhanceService *pEnhanceService = WifiServiceManager::GetInstance().GetEnhanceServiceInst();
+     if (pEnhanceService == nullptr) {
+         WIFI_LOGE("IsGatewayChanged get pEnhanceService service failed!");
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_sta/sta_state_machine.cpp
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_sta/sta_state_machine.cpp
+@@ -2626,6 +2626,9 @@
+ {
+     SendMessage(WIFI_SVR_CMD_STA_NET_DETECTION_NOTIFY_EVENT, netState, 0, url);
+ #ifndef OHOS_ARCH_LITE
++    if (!WifiServiceManager::SupportsEnhance()) {
++        return;
++    }
+     if (enhanceService_ == nullptr) {
+         WIFI_LOGE("NetStateObserverCallback, enhanceService is null");
+         return;
+@@ -4813,6 +4816,9 @@
+ bool StaStateMachine::IsSpecificNetwork()
+ {
+ #ifndef OHOS_ARCH_LITE
++    if (!WifiServiceManager::SupportsEnhance()) {
++        return false;
++    }
+     WifiDeviceConfig config;
+     WifiSettings::GetInstance().GetDeviceConfig(linkedInfo.networkId, config, m_instId);
+     if (enhanceService_ == nullptr) {

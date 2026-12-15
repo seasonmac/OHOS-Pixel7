@@ -1,0 +1,23 @@
+--- a/services/distributeddataservice/adapter/qos/src/qos_manager.cpp
++++ b/services/distributeddataservice/adapter/qos/src/qos_manager.cpp
+@@ -14,6 +14,8 @@
+  */
+ 
+ #define LOG_TAG "QosManager"
++#include <unistd.h>
++#include <cerrno>
+ #include "qos_manager.h"
+ 
+ #include <atomic>
+@@ -92,6 +94,11 @@
+         return;
+     }
+ 
++    // Keep the default scheduler policy if the optional QoS ioctl is absent.
++    static const bool missing = access("/proc/thread-self/sched_qos_ctrl", F_OK) != 0 && errno == ENOENT;
++    if (missing) {
++        return;
++    }
+     int ret = setQosFunc_(QOS::QosLevel::QOS_USER_INTERACTIVE);
+     if (ret == 0) {
+         g_threadQosSet = true;

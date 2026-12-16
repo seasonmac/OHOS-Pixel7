@@ -313,6 +313,8 @@ def check_installed(src, out, k):
             if name == '/system/lib64/librender_service.z.so':
                 require(b'Raster buffer acquire fence wait failed' in data and b'Panther143' in data,
                         'panther raster and video composition')
+            if name == '/system/lib64/platformsdk/libdhcp_utils.z.so':
+                require(b'ARP using current station address' in data, 'bound station ARP sender')
             if name == '/system/bin/init':
                 require(b'lib64/seccomp/lib%s_filter.z.so' in data, '64-bit seccomp path')
             if name.endswith('/Media_Library_Ext.hap'):

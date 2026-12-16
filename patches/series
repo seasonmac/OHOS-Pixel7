@@ -67,3 +67,4 @@ foundation/resourceschedule/resource_schedule_service 0064-bgtask-plugin.patch
 foundation/graphic/graphic_2d 0065-raster-buffer.patch
 foundation/multimedia/media_library 0066-media-thermal-level.patch
 foundation/resourceschedule/memmgr 0067-panther-memcg.patch
+foundation/communication/dhcp 0068-arp-bound-address.patch

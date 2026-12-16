@@ -1,0 +1,25 @@
+--- a/services/utils/src/dhcp_arp_checker.cpp
++++ b/services/utils/src/dhcp_arp_checker.cpp
+@@ -199,6 +199,22 @@
+ bool DhcpArpChecker::SetArpPacket(ArpPacket& arpPacket, bool isFillSenderIp)
+ {
+     std::lock_guard<std::mutex> lock(arpMutex_);
++    // The station address can change after association. A cached MAC in
++    // the payload would direct gateway replies away from the active link.
++    struct sockaddr_ll local {};
++    socklen_t length = sizeof(local);
++    if (getsockname(m_socketFd, reinterpret_cast<struct sockaddr *>(&local), &length) != 0 ||
++        local.sll_ifindex != m_ifaceIndex || local.sll_halen != ETH_ALEN ||
++        (local.sll_addr[0] & 1) != 0) {
++        DHCP_LOGE("Cannot verify bound ARP interface");
++        return false;
++    }
++    if (memcmp(m_localMacAddr, local.sll_addr, ETH_ALEN) != 0) {
++        DHCP_LOGI("ARP using current station address");
++        if (memcpy_s(m_localMacAddr, ETH_ALEN, local.sll_addr, ETH_ALEN) != EOK) {
++            return false;
++        }
++    }
+     arpPacket.ar_hrd = htons(ARPHRD_ETHER);
+     arpPacket.ar_pro = htons(ETH_P_IP);
+     arpPacket.ar_hln = ETH_ALEN;

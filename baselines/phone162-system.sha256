@@ -11,3 +11,4 @@ d30d1469d05f782483e38cdd279f19fd1ddc5701c636534a41d567a285bdccc3  /system/lib64/
 aeadb9b874026c993f66fa0d652cd3072526efdbd5a91ec35674dd2f738e4c3d  /system/app/com.ohos.medialibrary.MediaLibraryData/Media_Library_Ext.hap
 091d561a95cfbcb0b0b0e3c29cf03c723d06143e6a54e4f0e77f239749f52048  /system/etc/ressched/res_sched_plugin_switch.xml
 7ce1d76ea0cb20589dd838fcf47aca76182ee86a28c658ea51fe0661f6b677e0  /system/lib64/librender_service.z.so
+a0ef88c227139a0cae5016c6193b10d40bb1779086d593f6dbbd305b50622a48  /system/lib64/platformsdk/libdhcp_utils.z.so

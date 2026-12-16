@@ -10,7 +10,7 @@ boot=$(phone 'cat /proc/sys/kernel/random/boot_id')
 [[ "$boot" =~ ^[0-9a-f-]{36}$ ]]
 while read -r digest path; do
     case "$path" in
-        /system/lib64/libmemmgrservice.z.so|/system/lib64/librender_service.z.so|\
+        /system/lib64/platformsdk/libdhcp_utils.z.so|/system/lib64/libmemmgrservice.z.so|/system/lib64/librender_service.z.so|\
         /system/etc/ressched/res_sched_plugin_switch.xml|/system/lib64/libmedialibrary_data_extension.z.so)
             [[ "$(phone "sha256sum -b $path")" == "$digest" ]]
             echo "Verified $path"

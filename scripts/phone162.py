@@ -3,6 +3,7 @@
 import argparse
 import io
 import zipfile
+import xml.etree.ElementTree as ET
 import pixel_reclaim
 import pixel_mali
 import hashlib
@@ -303,6 +304,15 @@ def check_installed(src, out, k):
             if name.startswith('/bin/panther_usf/'):
                 require(b'Mode:  0755' in tool('debugfs', '-R', 'stat '+name, out/'vendor.img'), name)
             files[part+':'+name] = SHA(data).hexdigest()
+            if name == '/system/lib64/libmemmgrservice.z.so':
+                require(b'publish SA successed' in data and b'ReclaimStrategyManager init failed' not in data,
+                        'panther MemMgr requires standard memcg')
+            if name == '/system/etc/ressched/res_sched_plugin_switch.xml':
+                plugins = ET.fromstring(data).findall("./plugin[@libpath='libbgtaskmgr_service.z.so']")
+                require(len(plugins) == 1 and plugins[0].get('switch') == '1', 'background task plugin')
+            if name == '/system/lib64/librender_service.z.so':
+                require(b'Raster buffer acquire fence wait failed' in data and b'Panther143' in data,
+                        'panther raster and video composition')
             if name == '/system/bin/init':
                 require(b'lib64/seccomp/lib%s_filter.z.so' in data, '64-bit seccomp path')
             if name.endswith('/Media_Library_Ext.hap'):

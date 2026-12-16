@@ -1,0 +1,13 @@
+--- a/services/memmgrservice/BUILD.gn
++++ b/services/memmgrservice/BUILD.gn
+@@ -54,7 +54,9 @@
+     defines += [ "USE_PURGEABLE_MEMORY" ]
+     include_dirs += [ "include/purgeable_mem_manager/" ]
+   }
+-  if (memmgr_hyperhold_memory) {
++  # Panther's 6.1.162 memory controller lacks memory.app_score and zswapd.
++  # Enabling this path prevents MemMgr from publishing SA 1909.
++  if (memmgr_hyperhold_memory && product_name != "panther") {
+     defines += [ "USE_HYPERHOLD_MEMORY" ]
+   }
+ }

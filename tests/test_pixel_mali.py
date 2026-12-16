@@ -38,7 +38,7 @@ class MaliTest(unittest.TestCase):
     @unittest.skipUnless((INPUT/'system.img').is_file(), 'requires private system image')
     def test_system(self):
         files = phone162.read_hashes(ROOT/'baselines/phone162-system.sha256')
-        self.assertEqual(len(files), 11)
+        self.assertEqual(len(files), 13)
         for path, expected in files.items():
             with self.subTest(path=path):
                 data = phone162.tool('debugfs', '-R', 'cat '+path, INPUT/'system.img')

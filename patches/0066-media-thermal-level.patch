@@ -1,0 +1,25 @@
+--- a/frameworks/innerkitsimpl/medialibrary_data_extension/src/medialibrary_meta_recovery.cpp
++++ b/frameworks/innerkitsimpl/medialibrary_data_extension/src/medialibrary_meta_recovery.cpp
+@@ -481,20 +481,18 @@
+ 
+ void MediaLibraryMetaRecovery::DoBackupMetadata()
+ {
+-    int32_t temp = 0;
+     int32_t tempLevel = 0;
+     int32_t batteryCapacity = 0;
+ 
+ #ifdef HAS_THERMAL_MANAGER_PART
+     auto& thermalMgrClient = PowerMgr::ThermalMgrClient::GetInstance();
+-    temp = static_cast<int32_t>(thermalMgrClient.GetThermalSensorTemp(PowerMgr::SensorType::SHELL));
+     tempLevel = static_cast<int32_t>(thermalMgrClient.GetThermalLevel());
+ #endif
+ #ifdef HAS_BATTERY_MANAGER_PART
+     batteryCapacity = PowerMgr::BatterySrvClient::GetInstance().GetCapacity();
+ #endif
+-    MEDIA_INFO_LOG("Start backing up, batteryCap = %{public}d, temp = %{public}d(%{public}d)",
+-        batteryCapacity, temp, tempLevel);
++    MEDIA_INFO_LOG("Start backing up, batteryCap = %{public}d, thermalLevel = %{public}d",
++        batteryCapacity, tempLevel);
+ 
+     // Backing up photo albums
+     AlbumBackup();

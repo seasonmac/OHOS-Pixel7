@@ -1,0 +1,28 @@
+--- a/rosen/modules/render_service/composer/composer_service/external_depend/engine/rs_base_render_engine.cpp
++++ b/rosen/modules/render_service/composer/composer_service/external_depend/engine/rs_base_render_engine.cpp
+@@ -772,3 +772,25 @@
++#ifdef RS_ENABLE_GL
++    // Raster canvases cannot import an EGL texture. Respect the producer fence
++    // and never map protected content into the CPU address space.
++    // Task snapshots can have a context but no native EGL importer for
++    // Panther's linear NV12/NV21 decoder output.
++    const bool linearVideo = params.buffer &&
++        (params.buffer->GetFormat() == GRAPHIC_PIXEL_FMT_YCBCR_420_SP ||
++        params.buffer->GetFormat() == GRAPHIC_PIXEL_FMT_YCRCB_420_SP);
++    if (params.buffer && (!canvas.GetGPUContext() || linearVideo)) {
++        if ((params.buffer->GetUsage() & BUFFER_USAGE_PROTECTED) != 0) {
++            return;
++        }
++        constexpr int fenceTimeoutMs = 32;
++        if (params.acquireFence && params.acquireFence->IsValid() &&
++            params.acquireFence->Wait(fenceTimeoutMs) != 0) {
++            RS_LOGE("Raster buffer acquire fence wait failed");
++            return;
++        }
++        DrawBuffer(canvas, params);
++        return;
++    }
++#endif
+     RS_TRACE_NAME_FMT("RSBaseRenderEngine::DrawImage(GPU) targetColorGamut=%d", params.targetColorGamut);
+     LayerComposeCollection::GetInstance().UpdateDrawImageNumberForDFX();
+ 

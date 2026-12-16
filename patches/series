@@ -63,3 +63,7 @@ base/hiviewdfx/hiview 0060-xperf-service.patch
 foundation/multimedia/image_framework 0061-pixelmap-mapped-name.patch
 base/hiviewdfx/hiview 0062-xperf-domain.patch
 base/startup/init 0063-init-seccomp-lp64.patch
+foundation/resourceschedule/resource_schedule_service 0064-bgtask-plugin.patch
+foundation/graphic/graphic_2d 0065-raster-buffer.patch
+foundation/multimedia/media_library 0066-media-thermal-level.patch
+foundation/resourceschedule/memmgr 0067-panther-memcg.patch

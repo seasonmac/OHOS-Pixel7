@@ -1,0 +1,50 @@
+--- a/frameworks/core/components_ng/pattern/container_modal/interfaces/customtitle.js
++++ b/frameworks/core/components_ng/pattern/container_modal/interfaces/customtitle.js
+@@ -359,9 +359,9 @@
+         this.a4 = new ObservedPropertySimplePU(true, this, "closeStatus");
+         this.b4 = new ObservedPropertySimplePU(false, this, "isShowMenu");
+         this.__maximizeReadResource = new ObservedPropertySimplePU(PC_TITLE_BAR_MAXIMIZE, this, "maximizeReadResource");
+-        this.__maximizeRead = new ObservedPropertySimplePU(this.getStringByResourceToken(PC_TITLE_BAR_MAXIMIZE), this, "maximizeRead");
+-        this.__minimizeRead = new ObservedPropertySimplePU(this.getStringByResourceToken(PC_TITLE_BAR_MINIMIZE), this, "minimizeRead");
+-        this.__closeRead = new ObservedPropertySimplePU(this.getStringByResourceToken(PC_TITLE_BAR_CLOSE), this, "closeRead");
++        this.__maximizeRead = new ObservedPropertySimplePU('', this, "maximizeRead");
++        this.__minimizeRead = new ObservedPropertySimplePU('', this, "minimizeRead");
++        this.__closeRead = new ObservedPropertySimplePU('', this, "closeRead");
+         this.c4 = new ObservedPropertyObjectPU({
+             bundleName: '',
+             moduleName: '',
+@@ -1048,6 +1048,9 @@
+         }
+     }
+     aboutToAppear() {
++        this.maximizeRead = this.getStringByResourceToken(this.maximizeReadResource);
++        this.minimizeRead = this.getStringByResourceToken(PC_TITLE_BAR_MINIMIZE);
++        this.closeRead = this.getStringByResourceToken(PC_TITLE_BAR_CLOSE);
+     }
+     MenuBuilder(parent = null) {
+         this.observeComponentCreation2((elmtId, isInitialRender) => {
+@@ -1361,9 +1364,9 @@
+                     }
+                 });
+             });
+-            Button.accessibilityText(this.minimizeRead);
++            Button.accessibilityText(this.closeRead);
+             Button.onAccessibilityHover(() => {
+-                this.minimizeRead = this.getStringByResourceToken(PC_TITLE_BAR_MINIMIZE);
++                this.closeRead = this.getStringByResourceToken(PC_TITLE_BAR_CLOSE);
+             });
+         }, Button);
+         this.observeComponentCreation2((elmtId, isInitialRender) => {
+@@ -1382,9 +1385,10 @@
+     getStringByResourceToken(f, ...g) {
+         if (f) {
+             try {
+-                return getContext(this).resourceManager.getStringByNameSync(f, ...g);
++                const context = this.getUIContext()?.getHostContext() ?? getContext(this);
++                return context?.resourceManager?.getStringByNameSync(f, ...g) ?? '';
+             } catch (h) {
+-                console.error(`Ace SegmentButton getAccessibilityDescription, error: ${h.toString()}`);
++                console.error(`Ace CustomTitle getStringByResourceToken, error: ${h.toString()}`);
+             }
+         }
+         return '';

@@ -1,0 +1,22 @@
+--- a/services/netconnmanager/src/net_http_probe.cpp
++++ b/services/netconnmanager/src/net_http_probe.cpp
+@@ -272,9 +272,16 @@
+     qparam.qp_type = QEURY_TYPE_NETSYS;
+ 
+     int32_t ret = getaddrinfo_ext(domain.c_str(), nullptr, nullptr, &result, &qparam);
+-    if (ret < 0) {
+-        NETMGR_LOG_E("Get net[%{public}d] address info failed,errno[%{public}d]:%{public}s", netId_, errno,
+-                     strerror(errno));
++    // The selected network can briefly lose its resolver during link reconfiguration.
++    // Retry only transient failures, keeping the same network and resolver.
++    if (ret == EAI_AGAIN || (ret == EAI_SYSTEM && (errno == ENETUNREACH || errno == EAGAIN))) {
++        constexpr int retryDelayMs = 200;
++        std::this_thread::sleep_for(std::chrono::milliseconds(retryDelayMs));
++        ret = getaddrinfo_ext(domain.c_str(), nullptr, nullptr, &result, &qparam);
++    }
++    if (ret != 0) {
++        NETMGR_LOG_E("Get net[%{public}d] address info failed, gai=%{public}d, errno=%{public}d", netId_, ret,
++                     ret == EAI_SYSTEM ? errno : 0);
+         return std::string();
+     }
+ 

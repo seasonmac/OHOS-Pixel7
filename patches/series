@@ -52,3 +52,14 @@ base/time/time_service 0049-timer-schedule-diagnostics.patch
 base/hiviewdfx/hidumper 0050-hidumper-load-on-demand.patch
 base/sensors/sensor 0051-panther-usf.patch
 base/startup/init 0052-panther-usf-nodes.patch
+foundation/multimedia/media_library 0053-media-background-queries.patch
+foundation/communication/netmanager_base 0054-probe-dns-retry.patch
+foundation/communication/wifi 0055-wifi-unspecified-network.patch
+foundation/multimedia/media_library 0056-thumbnail-empty-work.patch
+foundation/arkui/ace_engine 0057-title-context.patch
+foundation/multimedia/image_framework 0058-keep-ashmem-name.patch
+foundation/resourceschedule/memmgr 0059-memmgr-opt-in.patch
+base/hiviewdfx/hiview 0060-xperf-service.patch
+foundation/multimedia/image_framework 0061-pixelmap-mapped-name.patch
+base/hiviewdfx/hiview 0062-xperf-domain.patch
+base/startup/init 0063-init-seccomp-lp64.patch

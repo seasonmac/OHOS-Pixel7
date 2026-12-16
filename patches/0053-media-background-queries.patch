@@ -1,0 +1,108 @@
+--- a/services/background_task_manager/src/moving_photo_processor.cpp
++++ b/services/background_task_manager/src/moving_photo_processor.cpp
+@@ -247,7 +247,6 @@
+         ->NotEqualTo(PhotoColumn::PHOTO_FILE_SOURCE_TYPE, static_cast<int32_t>(FileSourceType::FILE_MANAGER))
+         ->And()
+         ->NotEqualTo(PhotoColumn::PHOTO_FILE_SOURCE_TYPE, static_cast<int32_t>(FileSourceType::MEDIA_HO_LAKE))
+-        ->EndWrap()
+         ->Limit(MOVING_PHOTO_PROCESS_NUM);
+     return MediaLibraryRdbStore::QueryWithFilter(predicates, columns);
+ }
+--- a/frameworks/innerkitsimpl/medialibrary_data_extension/include/operation/photo_source_path_operation.h
++++ b/frameworks/innerkitsimpl/medialibrary_data_extension/include/operation/photo_source_path_operation.h
+@@ -63,7 +63,7 @@
+             lpath, \
+             file_id, \
+             display_name, \
+-            hidden, \
++            Photos.hidden AS hidden, \
+             date_trashed, \
+             source_path \
+         FROM Photos \
+@@ -72,14 +72,14 @@
+         WHERE PhotoAlbum.album_id IS NOT NULL AND \
+             COALESCE(PhotoAlbum.lpath, '') <> '' AND \
+             COALESCE(source_path, '') = '' AND \
+-            (Photos.hidden <> 0 || date_trashed <> 0) \
++            (Photos.hidden <> 0 OR Photos.date_trashed <> 0) \
+         LIMIT ?, ? ;";
+     const std::string SOURCE_PATH_PREFIX = "/storage/emulated/0";
+     const std::string SQL_PHOTO_SOURCE_PATH_FIX_UPDATE = "\
+         UPDATE Photos \
+         SET source_path = ? \
+         WHERE COALESCE(source_path, '') = '' AND \
+-            (Photos.hidden <> 0 || date_trashed <> 0) AND \
++            (Photos.hidden <> 0 OR Photos.date_trashed <> 0) AND \
+             file_id = ? ;";
+ };
+ }  // namespace OHOS::Media
+--- a/services/media_cloud_sync_service/include/background/media_location_synchronize_task.h
++++ b/services/media_cloud_sync_service/include/background/media_location_synchronize_task.h
+@@ -40,14 +40,14 @@
+     static std::mutex repairLocationMutex_;
+     const std::string COLUMN_NAME_COUNT = "count";
+     const std::string SQL_GET_REPAIR_LOCATION_COUNT = "\
+-        SELECE COUNT(1) AS count \
++        SELECT COUNT(1) AS count \
+         FROM Photos \
+-        WHERE (latitude = 0 OR latitue IS NULL) AND \
++        WHERE (latitude = 0 OR latitude IS NULL) AND \
+             (longitude = 0 OR longitude IS NULL) AND \
+             sync_status = 0 AND \
+             clean_flag = 0 AND \
+             time_pending = 0 AND \
+-            is_temp = 0;";
++            is_temp = 0 AND file_id > ?;";
+ };
+ }  // namespace OHOS::Media::Background
+ #endif  // OHOS_MEDIA_BACKGROUND_MEDIA_LOCATION_SYNCHRONIZE_TASK_H
+\ No newline at end of file
+--- a/services/media_cloud_sync_service/src/background/media_location_synchronize_task.cpp
++++ b/services/media_cloud_sync_service/src/background/media_location_synchronize_task.cpp
+@@ -94,8 +94,8 @@
+     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+     CHECK_AND_RETURN_RET_LOG(rdbStore != nullptr, E_RDB_STORE_NULL, "Failed to get rdbStore.");
+     NativeRdb::RdbPredicates predicates(PhotoColumn::PHOTOS_TABLE);
+-    predicates.IsNull(PhotoColumn::PHOTO_LATITUDE)->Or()->EqualTo(PhotoColumn::PHOTO_LATITUDE, 0);
+-    predicates.IsNull(PhotoColumn::PHOTO_LONGITUDE)->Or()->EqualTo(PhotoColumn::PHOTO_LONGITUDE, 0);
++    predicates.BeginWrap()->IsNull(PhotoColumn::PHOTO_LATITUDE)->Or()->EqualTo(PhotoColumn::PHOTO_LATITUDE, 0)->EndWrap();
++    predicates.BeginWrap()->IsNull(PhotoColumn::PHOTO_LONGITUDE)->Or()->EqualTo(PhotoColumn::PHOTO_LONGITUDE, 0)->EndWrap();
+     predicates.EqualTo(PhotoColumn::PHOTO_SYNC_STATUS, 0);
+     predicates.EqualTo(PhotoColumn::PHOTO_CLEAN_FLAG, 0);
+     predicates.EqualTo(PhotoColumn::MEDIA_TIME_PENDING, 0);
+@@ -157,7 +157,10 @@
+         prefs->PutInt(LAST_LOCAL_LOCATION_REPAIR, repairRecord);
+         prefs->FlushSync();
+         MEDIA_INFO_LOG("repair location to %{public}d", repairRecord);
+-        GetRepairLocationData(repairRecord, photosPoVec);
++        photosPoVec.clear();
++        if (!terminate) {
++            GetRepairLocationData(repairRecord, photosPoVec);
++        }
+     } while (photosPoVec.size() > 0 && !terminate && MedialibrarySubscriber::IsCurrentStatusOn());
+ }
+ 
+@@ -172,7 +175,10 @@
+     int32_t localRepairRecord = prefs->GetInt(LAST_LOCAL_LOCATION_REPAIR, defaultCnt);
+ 
+     int32_t needRepairCount = GetNeedRepairCount(localRepairRecord);
+-    CHECK_AND_RETURN_LOG(needRepairCount > 0, "GetNeedRepairCount Empty");
++    CHECK_AND_RETURN_LOG(needRepairCount >= 0, "Failed to count location candidates");
++    if (needRepairCount == 0) {
++        return;
++    }
+     std::thread([localRepairRecord]() {
+         HandleRepairLocation(localRepairRecord);
+     }).detach();
+--- a/frameworks/innerkitsimpl/medialibrary_data_extension/src/medialibrary_asset_operations.cpp
++++ b/frameworks/innerkitsimpl/medialibrary_data_extension/src/medialibrary_asset_operations.cpp
+@@ -608,6 +608,9 @@
+     int32_t count = 0;
+     CHECK_AND_RETURN_RET_LOG(resultSet->GetRowCount(count) == NativeRdb::E_OK, E_HAS_DB_ERROR,
+         "Cannot get row count of resultset");
++    if (count == 0) {
++        return E_OK;
++    }
+     CHECK_AND_RETURN_RET_LOG(count > 0, E_HAS_DB_ERROR, "ResultSet count is %{public}d", count);
+ 
+     fileAssetVector.reserve(count);

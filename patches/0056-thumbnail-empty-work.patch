@@ -1,0 +1,69 @@
+--- a/services/media_thumbnail/src/thumbnail_rdb_utils.cpp
++++ b/services/media_thumbnail/src/thumbnail_rdb_utils.cpp
+@@ -192,10 +192,11 @@
+     const vector<string> &column, vector<ThumbnailData> &datas, int &err)
+ {
+     if (!CheckResultSetCount(resultSet, err)) {
++        if (err == E_EMPTY_VALUES_BUCKET) {
++            err = E_OK;
++            return true;
++        }
+         MEDIA_ERR_LOG("CheckResultSetCount failed %{public}d", err);
+-        if (err == E_EMPTY_VALUES_BUCKET) {
+-            return true;
+-        }
+         return false;
+     }
+ 
+@@ -251,7 +252,6 @@
+         MEDIA_ERR_LOG("Failed to get row count %{public}d", err);
+         return false;
+     } else if (rowCount == 0) {
+-        MEDIA_ERR_LOG("CheckCount No match!");
+         err = E_EMPTY_VALUES_BUCKET;
+         return false;
+     }
+--- a/services/media_thumbnail/src/thumbnail_utils.cpp
++++ b/services/media_thumbnail/src/thumbnail_utils.cpp
+@@ -662,8 +662,12 @@
+     rdbPredicates.EqualTo(PhotoColumn::MEDIA_DATA_DB_HIGHLIGHT_TRIGGER, "0");
+     shared_ptr<ResultSet> resultSet = opts.store->QueryByStep(rdbPredicates, column);
+     if (!ThumbnailRdbUtils::CheckResultSetCount(resultSet, err)) {
++        if (err == E_EMPTY_VALUES_BUCKET) {
++            err = E_OK;
++            return true;
++        }
+         MEDIA_ERR_LOG("QueryNoHighlightInfos failed %{public}d", err);
+-        return err == E_EMPTY_VALUES_BUCKET;
++        return false;
+     }
+ 
+     err = resultSet->GoToFirstRow();
+--- a/services/media_thumbnail/src/thumbnail_service.cpp
++++ b/services/media_thumbnail/src/thumbnail_service.cpp
+@@ -483,6 +483,9 @@
+ 
+         if (tableName == PhotoColumn::PHOTOS_TABLE) {
+             err = ThumbnailGenerateHelper::CreateLcdBackground(opts);
++            if (err == E_THUMBNAIL_LCD_ALL_EXIST) {
++                err = E_OK;
++            }
+             if (err != E_OK) {
+                 MEDIA_ERR_LOG("CreateLcdBackground failed : %{public}d", err);
+             }
+--- a/services/media_thumbnail/src/thumbnail_generate_helper.cpp
++++ b/services/media_thumbnail/src/thumbnail_generate_helper.cpp
+@@ -240,9 +240,12 @@
+         return err;
+     }
+ 
++    if (infos.empty()) {
++        return E_OK;
++    }
+     auto kvStore = MediaLibraryKvStoreManager::GetInstance()
+         .GetKvStore(KvStoreRoleType::OWNER, KvStoreValueType::MONTH_ASTC);
+-    if (infos.empty() || kvStore == nullptr) {
++    if (kvStore == nullptr) {
+         MEDIA_DEBUG_LOG("No need create Astc.");
+         return E_OK;
+     }

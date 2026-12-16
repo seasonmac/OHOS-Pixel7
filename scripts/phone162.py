@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Build the A-slot panther image set from pinned, private phone inputs."""
 import argparse
+import io
+import zipfile
 import pixel_reclaim
+import pixel_mali
 import hashlib
 import json
 from pathlib import Path
@@ -197,12 +200,34 @@ def super_image(out, data, geo):
                 and header[7] == chunks, 'sparse end')
 
 
+def install_mali(img):
+    path = '/modules/mali_kbase.ko'
+    before = tool('debugfs', '-R', 'cat '+path, img)
+    fixed = pixel_mali.adapt(before)
+    stat = tool('debugfs', '-R', 'stat '+path, img)
+    require(b'u:object_r:vendor_file:s0' in stat and b'Links: 1 ' in stat, 'mali inode')
+    # This is a sparse file. Map the single changed instruction, not the list
+    # of allocated blocks, which omits holes in the file.
+    offset = pixel_reclaim.sections(before)[b'.text'][0] + pixel_mali.SITE
+    logical, within = divmod(offset, BLOCK)
+    block = int(tool('debugfs', '-R', f'bmap {path} {logical}', img))
+    require(0 < block < img.stat().st_size // BLOCK and within <= BLOCK - 4, 'CSF block')
+    with img.open('r+b') as f:
+        addr = block * BLOCK + within
+        f.seek(addr)
+        require(f.read(4) == before[offset:offset+4], 'CSF image offset')
+        f.seek(addr)
+        f.write(fixed[offset:offset+4])
+    require(tool('debugfs', '-R', 'cat '+path, img) == fixed, 'CSF readback')
+
+
 def filesystem(src, out, name, module):
     # Copy allocated blocks only. Never modify the input or the mounted device.
     img = out/(name+'.img')
     tool('e2fsck', '-fn', src/img.name)
     tool('e2image', '-ra', src/img.name, img)
     if name == 'vendor':
+        install_mali(img)
         # Keep ownership, inode and SELinux xattr of the deployed signed module.
         path = '/modules/rfkill.ko'
         blocks = list(map(int, tool('debugfs', '-R', 'blocks '+path, img).split()))
@@ -249,6 +274,7 @@ def check_installed(src, out, k):
         tool('debugfs', '-R', 'rdump /modules .', out/'vendor.img', cwd=tmp)
         vendor = {p.name: p.read_bytes() for p in (Path(tmp)/'modules').glob('*.ko')}
     require(len(vendor) == 49 and not modules.keys() & vendor.keys(), 'vendor modules')
+    require(SHA(vendor['mali_kbase.ko']).hexdigest() == pixel_mali.FIXED, 'CSF module')
     modules.update(vendor)
     names = {name[:-3].replace('-', '_') for name in modules}
     require(names == set((BASE/'phone162.modules').read_text().split()), 'loaded module set')
@@ -263,10 +289,11 @@ def check_installed(src, out, k):
                           sha256=SHA(data).hexdigest(), imports=len(imports),
                           vermagic=re.search(rb'vermagic=([^ ]+)', data)[1].decode())
     files = {}
+    validated = read_hashes(BASE/'phone162-system.sha256')
     for part, paths in {
         'system': ['/system/lib64/lib'+n+'.z.so' for n in
                    ('sensor_service', 'dhcp_client', 'time_system_ability', 'hidumper_client')]
-                  + ['/system/etc/ueventd.config'],
+                  + ['/system/etc/ueventd.config'] + list(validated),
         'vendor': ['/etc/init.panther.cfg', '/etc/init.panther.usb.cfg'] +
                   ['/'+n for n in read_hashes(BASE/'panther-usf.sha256')]
     }.items():
@@ -276,6 +303,15 @@ def check_installed(src, out, k):
             if name.startswith('/bin/panther_usf/'):
                 require(b'Mode:  0755' in tool('debugfs', '-R', 'stat '+name, out/'vendor.img'), name)
             files[part+':'+name] = SHA(data).hexdigest()
+            if name == '/system/bin/init':
+                require(b'lib64/seccomp/lib%s_filter.z.so' in data, '64-bit seccomp path')
+            if name.endswith('/Media_Library_Ext.hap'):
+                lib = 'libmedialibrary_data_extension.z.so'
+                with zipfile.ZipFile(io.BytesIO(data)) as hap:
+                    embedded = hap.read('libs/arm64-v8a/'+lib)
+                require(SHA(embedded).hexdigest() == validated['/system/lib64/'+lib], 'media HAP DSO')
+    for name, h in validated.items():
+        require(files['system:'+name] == h, 'system component '+name)
     for name, h in read_hashes(BASE/'panther-usf.sha256').items():
         require(files['vendor:/'+name] == h, name)
     return dict(drivers=info, files=files)

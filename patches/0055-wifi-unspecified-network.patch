@@ -1,0 +1,13 @@
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_net_agent.cpp
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_net_agent.cpp
+@@ -541,6 +541,10 @@
+     WIFI_LOGD("Enter NetConnCallback::RequestNetwork");
+     LogNetCaps(ident, netCaps);
+ #ifndef OHOS_ARCH_LITE
++    // A generic request has no saved Wi-Fi network ID to activate.
++    if (netrequest.ident.empty()) {
++        return -1;
++    }
+     std::string netrequestIdent = netrequest.ident;
+     int networkId = CheckDataLegal(netrequestIdent);
+     if (networkId <= INVALID_NETWORK_ID || std::to_string(networkId) != netrequest.ident) {

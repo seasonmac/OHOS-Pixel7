@@ -1,0 +1,14 @@
+--- a/frameworks/innerkitsimpl/common/src/pixel_map.cpp
++++ b/frameworks/innerkitsimpl/common/src/pixel_map.cpp
+@@ -764,6 +764,11 @@
+     if (allocatorType == AllocatorType::SHARE_MEM_ALLOC) {
+         int *fd = static_cast<int*>(GetFd());
+         if (fd == nullptr || *fd < 0) {
++            return ERR_MEMORY_NOT_SUPPORT;
++        }
++        // Shared PixelMaps are named by AshmemCreate. A mapped region cannot
++        // be renamed on this kernel, including when a UI consumer requests it.
++        if (data_ != nullptr) {
+             return ERR_MEMORY_NOT_SUPPORT;
+         }
+         int ret = TEMP_FAILURE_RETRY(ioctl(*fd, ASHMEM_SET_NAME, pixelMapName.c_str()));

@@ -96,6 +96,11 @@ for target, contents in updates:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(contents)
 
+for binary in ("bridge", "linker64"):
+    name = "device/board/google/panther/usf/bin/panther_usf/" + binary
+    if name in files:
+        (destination / name).chmod(0o755)
+
 new_state_file = state_file.with_suffix(".tmp")
 new_state_file.write_text(json.dumps(new_state, indent=2) + "\n")
 new_state_file.replace(state_file)

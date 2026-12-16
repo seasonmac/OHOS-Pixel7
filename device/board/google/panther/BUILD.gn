@@ -301,6 +301,11 @@ foreach(item, read_file("usf/manifest.json", "json")) {
     source = "usf/" + item.path
     part_name = "device_panther"
     subsystem_name = "device_panther"
+    # Keep Bionic private and distinct from the platform musl LLNDK.
+    if (item.path == "panther_usf/libc.so") {
+      output = "usf/panther_usf/libpanther_bionic.so"
+      symlink_target_name = [ "libc.so" ]
+    }
     module_install_dir = item.dir
     install_images = [ chipset_base_dir ]
   }

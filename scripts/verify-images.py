@@ -69,8 +69,19 @@ def verify(bundle):
                 check(read("vendor.img", "/etc/"+p.name) == p.read_bytes(), f"Wrong vendor file: {p}")
         manifest = ROOT / "baselines/panther-usf.sha256"
         if manifest.exists():
+            def vendor_stat(name):
+                return subprocess.check_output(
+                    ["debugfs", "-R", "stat /" + name, str(bundle/"vendor.img")],
+                    text=True, stderr=subprocess.PIPE)
+            for binary in ("bridge", "linker64"):
+                stat = vendor_stat("bin/panther_usf/" + binary)
+                check("Type: regular" in stat and "Mode:  0755" in stat, f"Wrong permissions: {binary}")
             for line in manifest.read_text().splitlines():
                 expected_hash, name = line.split()
+                if name == "panther_usf/libc.so":
+                    stat = vendor_stat(name)
+                    check('Fast link dest: "libpanther_bionic.so"' in stat, "Invalid private Bionic link")
+                    name = "panther_usf/libpanther_bionic.so"
                 check(digest(read("vendor.img", "/" + name)) == expected_hash, f"USF mismatch: {name}")
             for module in (ROOT / "baselines/panther-usf.modules").read_text().splitlines():
                 check(b"vermagic=6.1.124-android14-11 " in read("vendor.img", "/modules/" + module),

@@ -306,7 +306,15 @@ foreach(item, read_file("usf/manifest.json", "json")) {
       output = "usf/panther_usf/libpanther_bionic.so"
       symlink_target_name = [ "libc.so" ]
     }
-    module_install_dir = item.dir
+    # The vendor image DAC rule grants execute only to direct children of bin.
+    if (item.dir == "bin/panther_usf") {
+      binary = get_path_info(item.path, "file")
+      output = "usf/bin/panther_usf_" + binary
+      module_install_dir = "bin"
+      symlink_target_name = [ "panther_usf/" + binary ]
+    } else {
+      module_install_dir = item.dir
+    }
     install_images = [ chipset_base_dir ]
   }
 }

@@ -74,10 +74,14 @@ def verify(bundle):
                     ["debugfs", "-R", "stat /" + name, str(bundle/"vendor.img")],
                     text=True, stderr=subprocess.PIPE)
             for binary in ("bridge", "linker64"):
-                stat = vendor_stat("bin/panther_usf/" + binary)
+                link = vendor_stat("bin/panther_usf/" + binary)
+                check(f'Fast link dest: "../panther_usf_{binary}"' in link, f"Wrong USF link: {binary}")
+                stat = vendor_stat("bin/panther_usf_" + binary)
                 check("Type: regular" in stat and "Mode:  0755" in stat, f"Wrong permissions: {binary}")
             for line in manifest.read_text().splitlines():
                 expected_hash, name = line.split()
+                if name.startswith("bin/panther_usf/"):
+                    name = "bin/panther_usf_" + Path(name).name
                 if name == "panther_usf/libc.so":
                     stat = vendor_stat(name)
                     check('Fast link dest: "libpanther_bionic.so"' in stat, "Invalid private Bionic link")

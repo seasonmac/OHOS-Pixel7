@@ -67,6 +67,17 @@ def verify(bundle):
         for p in (ROOT/"device/board/google/panther/cfg").iterdir():
             if p.is_file():
                 check(read("vendor.img", "/etc/"+p.name) == p.read_bytes(), f"Wrong vendor file: {p}")
+        manifest = ROOT / "baselines/panther-usf.sha256"
+        if manifest.exists():
+            for line in manifest.read_text().splitlines():
+                expected_hash, name = line.split()
+                check(digest(read("vendor.img", "/" + name)) == expected_hash, f"USF mismatch: {name}")
+            for module in (ROOT / "baselines/panther-usf.modules").read_text().splitlines():
+                check(b"vermagic=6.1.124-android14-11 " in read("vendor.img", "/modules/" + module),
+                      f"Incompatible USF module: {module}")
+            rules = read("system.img", "/system/etc/ueventd.config")
+            for node in ("usf", "usf.non_wake_up"):
+                check(f"/dev/acd-com.google.{node} 0660 root sensor".encode() in rules, f"Missing rule: {node}")
         hdcd = read("system.img", "/system/etc/init/hdcd.cfg")
         check(b"u:r:su:s0" in hdcd and len(hdcd.splitlines()) == 167, "Unexpected hdcd variant")
         tool = os.getenv("SIMG2IMG", ROOT/".build/pantah-stock/prebuilts/kernel-build-tools/linux-x86/bin/simg2img")

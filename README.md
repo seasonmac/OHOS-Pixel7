@@ -35,6 +35,8 @@ cd OHOS-Pixel7
 
 ## 构建开发镜像
 
+完整镜像还需要准备 [Panther USF 私有运行时和传感器配置](scripts/panther-usf/README.md)，包括匹配的 AoC 固件和本地编译的桥接程序。
+
 还需一份有权使用的 Pixel 7 原厂输入。请按 [设备基线](docs/device-baseline.md) 获取 panther CP3A.261005.002.A1 原厂 ZIP，或从中提取 vendor_kernel_boot.img。不要混用其他机型或固件版本。仓库不分发 Google 固件。
 
 ```bash

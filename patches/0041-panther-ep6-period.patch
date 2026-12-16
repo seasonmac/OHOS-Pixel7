@@ -1,0 +1,24 @@
+--- a/audio/supportlibs/alsa_adapter/src/alsa_snd_render.c
++++ b/audio/supportlibs/alsa_adapter/src/alsa_snd_render.c
+@@ -178,6 +178,12 @@
+     if (renderIns->bufferTime > AUDIO_BUFFER_TIME_DEF) {
+         renderIns->bufferTime = AUDIO_BUFFER_TIME_DEF;
+     }
++    // Panther EP6 consumes one 960-frame stereo block every 20 ms at 48 kHz.
++    // Keep four blocks of headroom but wake the writer on each block.
++    if (cardIns->hwParams.rate == 48000 && cardIns->hwParams.channels == 2 &&
++        renderIns->bufferTime > 80000) {
++        renderIns->bufferTime = 80000;
++    }
+     renderIns->periodTime = renderIns->bufferTime / AUDIO_PERIOD_TIME_RATIO;
+     if (snd_pcm_hw_params_set_buffer_time_near(cardIns->pcmHandle, hwParams, &renderIns->bufferTime, &dir) < 0) {
+         AUDIO_FUNC_LOGE("Set buffer time %{public}u failed", renderIns->bufferTime);
+@@ -202,6 +208,8 @@
+         return HDF_FAILURE;
+     }
+ 
++    AUDIO_FUNC_LOGI("Panther PCM period=%{public}u us, buffer=%{public}u us",
++        renderIns->periodTime, renderIns->bufferTime);
+     cardIns->canPause = snd_pcm_hw_params_can_pause(hwParams);
+     return HDF_SUCCESS;
+ }

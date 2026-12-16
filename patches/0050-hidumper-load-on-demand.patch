@@ -1,0 +1,73 @@
+--- a/services/native/src/dump_manager_client.cpp
++++ b/services/native/src/dump_manager_client.cpp
+@@ -15,16 +15,13 @@
+ #include "dump_manager_client.h"
+ #include <iservice_registry.h>
+ #include <string_ex.h>
+-#include <unistd.h>
+ #include "common.h"
+ #include "hilog_wrapper.h"
+ #include "dump_errors.h"
+ #include "inner/dump_service_id.h"
+-#include "dump_on_demand_load.h"
+ namespace OHOS {
+ namespace HiviewDFX {
+-static constexpr int32_t SLEEP_DUR = 5 * 1000 * 1000;
+-static constexpr int32_t SLEEP_UNIT = 100 * 1000;
++static constexpr int32_t LOAD_TIMEOUT_SECONDS = 5;
+ 
+ DumpManagerClient::DumpManagerClient()
+ {
+@@ -52,13 +49,9 @@
+         DUMPER_HILOGE(MODULE_CLIENT, "sam is nullptr.");
+         return ERROR_GET_SYSTEM_ABILITY_MANAGER;
+     }
+-    sptr<IRemoteObject> remoteObject = sam->CheckSystemAbility(DFX_SYS_HIDUMPER_ABILITY_ID);
+-    if (remoteObject == nullptr) {
+-        ErrCode retStart = OnDemandStart(sam, remoteObject);
+-        if (remoteObject == nullptr || retStart != ERR_OK) {
+-            DUMPER_HILOGE(MODULE_CLIENT, "remoteObject is nullptr.");
+-            return ERROR_GET_DUMPER_SERVICE;
+-        }
++    sptr<IRemoteObject> remoteObject;
++    if (OnDemandStart(sam, remoteObject) != ERR_OK) {
++        return ERROR_GET_DUMPER_SERVICE;
+     }
+     sptr<IDumpBroker> proxy = iface_cast<IDumpBroker>(remoteObject);
+     if (proxy == nullptr) {
+@@ -72,30 +65,13 @@
+ 
+ ErrCode DumpManagerClient::OnDemandStart(sptr<ISystemAbilityManager> sam, sptr<IRemoteObject> &remoteObject)
+ {
+-    sptr<OnDemandLoadCallback> loadCallback = new OnDemandLoadCallback();
+-    int32_t result = sam->LoadSystemAbility(DFX_SYS_HIDUMPER_ABILITY_ID, loadCallback);
+-    if (result != ERR_OK) {
+-        DUMPER_HILOGE(MODULE_CLIENT, "systemAbilityId:%{public}d load failed, result code:%{public}d",
+-            DFX_SYS_HIDUMPER_ABILITY_ID, result);
++    // SAMGR returns the live object or loads the idle service and waits for its callback.
++    remoteObject = sam->LoadSystemAbility(DFX_SYS_HIDUMPER_ABILITY_ID, LOAD_TIMEOUT_SECONDS);
++    if (remoteObject == nullptr) {
++        DUMPER_HILOGE(MODULE_CLIENT, "Load hidumper service failed");
+         return ERROR_GET_DUMPER_SERVICE;
+     }
+-
+-    int32_t loop = SLEEP_DUR / SLEEP_UNIT;
+-    while (loop-- > 0) {
+-        if (!loadCallback->CheckLoadSystemAbilityStatus()) {
+-            usleep(SLEEP_UNIT);
+-            continue;
+-        }
+-        remoteObject = sam->CheckSystemAbility(DFX_SYS_HIDUMPER_ABILITY_ID);
+-        if (remoteObject != nullptr) {
+-            return ERR_OK;
+-        } else {
+-            usleep(SLEEP_UNIT);
+-        }
+-    }
+-
+-    DUMPER_HILOGD(MODULE_CLIENT, "debug|on demand start fail");
+-    return ERROR_GET_DUMPER_SERVICE;
++    return ERR_OK;
+ }
+ } // namespace HiviewDFX
+ } // namespace OHOS

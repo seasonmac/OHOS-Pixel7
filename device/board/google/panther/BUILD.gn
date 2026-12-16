@@ -293,6 +293,20 @@ foreach(name, [ "panther-diag", "panther-probe", "panther-usb-bind", "panther-us
   }
 }
 
+# Local USF inputs are staged from verified factory files and the matching kernel dist.
+usf_targets = []
+foreach(item, read_file("usf/manifest.json", "json")) {
+  usf_targets += [ ":" + item.target ]
+  ohos_prebuilt_etc(item.target) {
+    source = "usf/" + item.path
+    part_name = "device_panther"
+    subsystem_name = "device_panther"
+    module_install_dir = item.dir
+    install_images = [ chipset_base_dir ]
+  }
+}
+
 group("panther") {
   deps = [ ":panther-diag", ":panther-probe", ":panther-usb-bind", ":panther-usb", ":panther-usb2", ":usb_config", ":fstab_panther", ":init_panther_cfg", ":panther_ufs_modules" ]
+  deps += usf_targets
 }

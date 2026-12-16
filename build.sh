@@ -56,6 +56,9 @@ if (( all )); then
 elif [[ -n $kid ]]; then
   die "--kernel-id requires --all"
 fi
+if (( all )); then
+  export PANTHER_USF_KERNEL="$root/out/$kid/kernel/stock/dist"
+fi
 export PANTHER_MODULES
 PANTHER_MODULES=${PANTHER_MODULES:-$root/.build/inputs/modules}
 [[ -d "$PANTHER_MODULES" ]] && (cd "$PANTHER_MODULES" && sha256sum --quiet -c "$root/baselines/modules.sha256") || die "Check kernel modules in PANTHER_MODULES"

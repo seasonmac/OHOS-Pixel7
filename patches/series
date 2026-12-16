@@ -40,3 +40,15 @@ base/update/updater 0037-updater-para-status.patch
 base/hiviewdfx/hitrace 0038-optional-trace-events.patch
 base/security/huks 0039-panther-optional-huks-extension.patch
 foundation/communication/dsoftbus 0040-unprovisioned-security-level.patch
+drivers/peripheral 0041-panther-ep6-period.patch
+foundation/multimedia/audio_framework 0042-finish-stream-check.patch
+foundation/graphic/graphic_2d 0043-panther-frame-paths.patch
+foundation/graphic/graphic_2d 0044-raster-full-damage.patch
+foundation/graphic/graphic_2d 0045-default-render-connection.patch
+base/hiviewdfx/hiviewdfx_api_metrics 0046-optional-histogram-plugin.patch
+base/sensors/sensor 0047-sensor-first-subscription.patch
+foundation/communication/dhcp 0048-dhcp-idempotent-cleanup.patch
+base/time/time_service 0049-timer-schedule-diagnostics.patch
+base/hiviewdfx/hidumper 0050-hidumper-load-on-demand.patch
+base/sensors/sensor 0051-panther-usf.patch
+base/startup/init 0052-panther-usf-nodes.patch

@@ -43,6 +43,31 @@ if (root / "baselines/modules.sha256").exists():
         files[f"device/board/google/panther/modules/{name}"] = module
     lib = Path(os.environ.get("LIBTINFO5", inputs / "libtinfo.so.5"))
     files["prebuilts/mingw-w64/ohos/linux-x86_64/clang-mingw/lib/libtinfo.so.5"] = lib.resolve()
+manifest = root / "baselines/panther-usf.sha256"
+if manifest.is_file():
+    src = Path(os.environ.get("PANTHER_USF_INPUT", root / ".build/inputs/usf"))
+    prefix = "device/board/google/panther/usf/"
+    kernel = os.environ.get("PANTHER_USF_KERNEL")
+    items = []
+    if kernel:
+        for line in manifest.read_text().splitlines():
+            digest, name = line.split()
+            file = src / name
+            if not file.is_file() or hashlib.sha256(file.read_bytes()).hexdigest() != digest:
+                sys.exit(f"Missing or mismatched private USF input: {file}")
+            files[prefix + name] = file
+        for module in (root / "baselines/panther-usf.modules").read_text().splitlines():
+            file = Path(kernel) / module
+            if not file.is_file() or b"vermagic=6.1.124-android14-11 " not in file.read_bytes():
+                sys.exit(f"Missing or incompatible USF kernel module: {file}")
+            files[prefix + "modules/" + module] = file
+        for path in sorted(k[len(prefix):] for k in files if k.startswith(prefix)):
+            items.append(dict(target=f"panther_usf_{len(items)}", path=path, dir=str(Path(path).parent)))
+    manifest_path = destination / ".repo/ohos7-usf.json"
+    if manifest_path.is_symlink():
+        sys.exit("Refusing symlink for USF manifest")
+    manifest_path.write_text(json.dumps(items, indent=2) + "\n")
+    files[prefix + "manifest.json"] = manifest_path
 if not files:
     sys.exit(f"No overlay files in {overlay}")
 if set(previous) - files.keys():

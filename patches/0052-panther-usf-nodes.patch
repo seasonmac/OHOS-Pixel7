@@ -1,0 +1,11 @@
+--- a/ueventd/etc/ueventd.config
++++ b/ueventd/etc/ueventd.config
+@@ -12,6 +12,8 @@
+ # limitations under the License.
+ 
+ [device]
++/dev/acd-com.google.usf 0660 root sensor
++/dev/acd-com.google.usf.non_wake_up 0660 root sensor
+ # <device name> <mode> <uid> <gid> <parameter>
+ /dev/bus/usb/* 0660 3023 3023
+ /dev/null 0666 0 0

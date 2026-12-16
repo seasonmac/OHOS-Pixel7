@@ -1,0 +1,55 @@
+--- a/rosen/modules/render_service/core/feature/watermark/rs_surface_watermark.cpp
++++ b/rosen/modules/render_service/core/feature/watermark/rs_surface_watermark.cpp
+@@ -26,8 +26,6 @@
+     const RSSurfaceRenderParams& params)
+ {
+     if (params.IsSystemWatermarkEmpty() && params.IsCustomWatermarkEmpty()) {
+-        RS_LOGE("RSSurfaceWatermarkHelper::DrawCommSurfaceWatermark Name:%{public}s Id:%{public}" PRIu64
+-            " water mark count is zero", params.GetName().c_str(), params.GetId());
+         return;
+     }
+     RS_TRACE_NAME("RSSurfaceWatermarkHelper::DrawCommSurfaceWatermark");
+--- a/rosen/modules/render_service/composer/composer_service/external_depend/engine/rs_base_render_util.cpp
++++ b/rosen/modules/render_service/composer/composer_service/external_depend/engine/rs_base_render_util.cpp
+@@ -1252,11 +1252,6 @@
+         }
+     }
+ 
+-    if (nodeParams != nullptr) {
+-        RS_LOGE("RSBaseRenderUtil::DealWithSurfaceRotationAndGravity, GetSurfaceBufferOpaque:%{public}d",
+-            nodeParams->GetSurfaceBufferOpaque());
+-    }
+-
+     if (nodeParams != nullptr && (nodeParams->GetApiCompatibleVersion() >= API18 ||
+         nodeParams->GetName() == "RosenWeb" ||
+         nodeParams->GetFrameGravityNewVersionEnabled())) {
+--- a/rosen/modules/render_service/composer/composer_service/layer_backend/hdi_layer.cpp
++++ b/rosen/modules/render_service/composer/composer_service/layer_backend/hdi_layer.cpp
+@@ -637,8 +637,11 @@
+     CheckRet(ret, "SetLayerTunnelHandle");
+     ret = SetLayerPresentTimestamp();
+     CheckRet(ret, "SetLayerPresentTimestamp");
+-    ret = SetLayerMaskInfo();
+-    CheckRet(ret, "SetLayerMask");
++    // Panther VDI has no mask state. Normal composition needs no optional IPC.
++    if (rsLayer_->GetLayerMaskInfo() != LayerMask::LAYER_MASK_NORMAL) {
++        ret = SetLayerMaskInfo();
++        CheckRet(ret, "SetLayerMask");
++    }
+     ret = SetPerFrameParameters();
+     CheckRet(ret, "SetPerFrameParameters");
+ 
+--- a/rosen/modules/render_service_base/src/platform/ohos/backend/rs_surface_frame_ohos_raster.cpp
++++ b/rosen/modules/render_service_base/src/platform/ohos/backend/rs_surface_frame_ohos_raster.cpp
+@@ -39,8 +39,9 @@
+ 
+ void RSSurfaceFrameOhosRaster::SetDamageRegion(const std::vector<RectI> &rects)
+ {
+-    // currently not support SetDamageRegion
+-    ROSEN_LOGE("currently not support SetDamageRegion");
++    // The raster backend presents full frames and exposes no buffer age.
++    // Keep full damage even when a previous call supplied a smaller rectangle.
++    SetDamageRegion(0, 0, requestConfig_.width, requestConfig_.height);
+ }
+ 
+ int32_t RSSurfaceFrameOhosRaster::GetBufferAge() const

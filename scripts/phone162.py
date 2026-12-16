@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Build the A-slot panther image set from pinned, private phone inputs."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import runpy
+import shutil
+import struct
+import subprocess as sp
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+BASE = ROOT / 'baselines'
+VERSION = '6.1.162-android14-11-panther-ohos61'
+PARTS = ['system', 'vendor', 'system_dlkm', 'vendor_dlkm']
+BLOCK = 4096
+SHA = hashlib.sha256
+READER = runpy.run_path(str(ROOT/'scripts/import-modules.py'))
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(path):
+    with path.open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def read_hashes(path):
+    return {line.split()[1]: line.split()[0] for line in path.read_text().splitlines()}
+
+
+def tool(command, *args, **kwargs):
+    return sp.check_output([command, *args], stderr=sp.PIPE, **kwargs)
+
+
+def check_kernel(k, expected):
+    hashes = read_hashes(k/'SHA256SUMS')
+    for name in ['Image.lz4', 'Module.symvers', 'kernel.release', 'panther.config',
+                 'rfkill.ko', 'signing_key.x509']:
+        require(digest(k/name) == hashes[name], name)
+    require(hashes['panther.config'] == digest(ROOT/'kernel/panther.config'), 'config')
+    require(hashes['Module.symvers'] == expected['Module.symvers'], 'kernel ABI')
+    require((k/'kernel.release').read_text().strip() == VERSION, 'kernel.release')
+    raw = tool('lz4', '-dc', k/'Image.lz4')
+    require(b'Linux version ' + VERSION.encode() + b' ' in raw, 'kernel banner')
+    cert = (k/'signing_key.x509').read_bytes()
+    require(len(cert) > 300 and cert in raw, 'certificate missing from kernel')
+    mod = (k/'rfkill.ko').read_bytes()
+    marker = b'~Module signature appended~\n'
+    require(mod.endswith(marker) and b'vermagic=' + VERSION.encode() + b' ' in mod, 'rfkill')
+    end = len(mod) - len(marker) - 12
+    size, = struct.unpack_from('>I', mod, end+8)
+    require(0 < size < end, 'bad signature size')
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d/'cert').write_bytes(tool('openssl', 'x509', '-inform', 'DER', '-in', k/'signing_key.x509'))
+        (d/'payload').write_bytes(mod[:end-size])
+        tool('openssl', 'cms', '-verify', '-binary', '-inform', 'DER', '-noverify',
+             '-certfile', d/'cert', '-nointern', '-content', d/'payload', input=mod[end-size:end])
+    return hashes
+
+
+def avb(image, name):
+    # Only the pinned unsigned v4 boot format with a single SHA-256 descriptor.
+    n, offset, size = struct.unpack_from('>QQQ', image, len(image)-52)
+    require(image[:8] == b'ANDROID!' and image[-64:-60] == b'AVBf' and
+            n == offset and size == 512 and n+size <= len(image)-64, name)
+    meta = image[n:n+size]
+    length = struct.unpack_from('>Q', meta, 104)[0]
+    desc = meta[256:256+length]
+    pos = 132 + len(name)
+    require(meta[:4] == b'AVB0' and meta[28:32] == bytes(4) and
+            struct.unpack_from('>QQQ', desc) == (2, length-16, n) and
+            desc[24:31] == b'sha256\0' and desc[132:pos] == name.encode() and
+            struct.unpack_from('>III', desc, 56) == (len(name), 32, 32), 'descriptor '+name)
+    require(SHA(desc[pos:pos+32]+image[:n]).digest() == desc[pos+32:pos+64], 'digest '+name)
+    return n, desc
+
+
+def boot_images(src, out, kernel, fragment):
+    old = (src/'boot.img').read_bytes()
+    n, _ = avb(old, 'boot')
+    require(fragment.encode() in old[44:1580], 'kernel partition offsets')
+    body = bytearray(old[:4096]+kernel)
+    struct.pack_into('<I', body, 8, len(kernel))
+    body.extend(bytes(-len(body) % BLOCK))
+    size = len(body)
+    require(size <= len(old)-65536, 'boot overflow')
+    footer = bytearray(old[-64:])
+    meta = bytearray(old[n:n+512])
+    struct.pack_into('>QQ', footer, 12, size, size)
+    struct.pack_into('>Q', meta, 272, size)
+    meta[424:456] = SHA(meta[392:424]+body).digest()
+    boot = body + meta + bytes(len(old)-size-576) + footer
+    (out/'boot.img').write_bytes(boot)
+    _, first = avb((out/'boot.img').read_bytes(), 'boot')
+    _, second = avb((out/'init_boot.img').read_bytes(), 'init_boot')
+    vb = bytearray((src/'vbmeta.img').read_bytes())
+    require(vb[:4] == b'AVB0' and vb[28:32] == bytes(4) and
+            struct.unpack_from('>QQ', vb, 96) == (0, len(first+second)), 'vbmeta layout')
+    vb[256:256+len(first+second)] = first + second
+    (out/'vbmeta.img').write_bytes(vb)
+
+
+def geometry(data):
+    require(len(data) == 405504 and data[4096:8192] == data[8192:12288], 'geometry copies')
+    require(len({data[i:i+65536] for i in range(12288, len(data), 65536)}) == 1, 'LP slots')
+    header = data[12288:12416]
+    require(struct.unpack_from('<IHHI', header) == (0x414c5030, 10, 0, 128), 'LP version')
+    require(SHA(header[:12]+bytes(32)+header[44:]).digest() == header[12:44], 'LP header')
+    tables = data[12416:12416+struct.unpack_from('<I', header, 44)[0]]
+    require(SHA(tables).digest() == header[48:80], 'LP tables')
+    po, count, ps, eo, ec, es, _, _, _, dev, _, _ = struct.unpack_from('<12I', header, 80)
+    require((count, ps, ec, es) == (4, 52, 4, 24), 'LP entries')
+    total, = struct.unpack_from('<Q', tables, dev+16)
+    cursor = len(data)//512
+    layout = {}
+    for i, part in enumerate(PARTS):
+        name, index, num = struct.unpack_from('<36s4xII', tables, po+i*ps)
+        sectors, typ, start, source = struct.unpack_from('<QIQI', tables, eo+index*es)
+        require(name.rstrip(b'\0').decode() == part+'_a' and num == 1 and typ == source == 0
+                and start == cursor and sectors % 8 == 0 and sectors > 0, 'LP extent '+part)
+        layout[part+'_a'] = dict(offset_sectors=start, length_sectors=sectors,
+            extents=[dict(offset=start, length=sectors)], cmdline_value=f'{start},{sectors}')
+        cursor += sectors
+    require(cursor*512 <= total and total == 8531214336, 'super capacity')
+    fragment = ' '.join('ohos.super.'+n+'='+e['cmdline_value'] for n, e in layout.items())
+    return dict(geometry=layout, metadata_version='10.0', cmdline_fragment=fragment, size=total)
+
+
+def super_image(out, data, geo):
+    # Emit Android sparse v1 with explicit zero fills inside the four logical partitions.
+    path = out/'super.img'
+    blocks = geo['size']//BLOCK
+    with path.open('wb') as f:
+        f.seek(28)
+        count = 0
+
+        def chunk(kind, num, payload):
+            nonlocal count
+            f.write(struct.pack('<HHII', kind, 0, num, len(payload)+12))
+            f.write(payload)
+            count += 1
+
+        chunk(0xcac1, len(data)//BLOCK, data)
+        used = len(data)//BLOCK
+        for part in PARTS:
+            path_in = out/(part+'.img')
+            require(path_in.stat().st_size == geo['geometry'][part+'_a']['length_sectors']*512, part)
+            with path_in.open('rb') as fp:
+                while buf := fp.read(1024*1024):
+                    num = len(buf)//BLOCK
+                    used += num
+                    if buf.count(0) == len(buf):
+                        chunk(0xcac2, num, bytes(4))
+                    else:
+                        chunk(0xcac1, num, buf)
+        chunk(0xcac3, blocks-used, b'')
+        f.seek(0)
+        f.write(struct.pack('<I4H4I', 0xed26ff3a, 1, 0, 28, 12, BLOCK, blocks, count, 0))
+    with path.open('rb') as f:
+        header = struct.unpack('<I4H4I', f.read(28))
+        require(header[:7] == (0xed26ff3a, 1, 0, 28, 12, BLOCK, blocks), 'sparse format')
+        require(f.read(12) == struct.pack('<HHII', 0xcac1, 0, len(data)//BLOCK, len(data)+12)
+                and f.read(len(data)) == data, 'sparse metadata')
+        chunks = 2
+        for part in PARTS:
+            left = geo['geometry'][part+'_a']['length_sectors']*512
+            h = SHA()
+            while left:
+                kind, _, num, size = struct.unpack('<HHII', f.read(12))
+                require(0 < num*BLOCK <= left and kind in (0xcac1, 0xcac2), 'chunk')
+                payload = f.read(size-12)
+                buf = payload if kind == 0xcac1 else payload*(num*BLOCK//4)
+                require(len(buf) == num*BLOCK, 'chunk size')
+                left -= len(buf)
+                h.update(buf)
+                chunks += 1
+            require(h.hexdigest() == digest(out/(part+'.img')), 'super readback '+part)
+        require(f.read() == struct.pack('<HHII', 0xcac3, 0, blocks-used, 12)
+                and header[7] == chunks, 'sparse end')
+
+
+def filesystem(src, out, name, module):
+    # Copy allocated blocks only. Never modify the input or the mounted device.
+    img = out/(name+'.img')
+    tool('e2fsck', '-fn', src/img.name)
+    tool('e2image', '-ra', src/img.name, img)
+    if name == 'vendor':
+        # Keep ownership, inode and SELinux xattr of the deployed signed module.
+        path = '/modules/rfkill.ko'
+        blocks = list(map(int, tool('debugfs', '-R', 'blocks '+path, img).split()))
+        info = tool('debugfs', '-R', 'stat '+path, img)
+        require(b'u:object_r:vendor_file:s0' in info and b'Links: 1 ' in info, 'rfkill inode')
+        payload = module.read_bytes()
+        require(len(blocks) == 106 and blocks == list(range(blocks[0], blocks[0]+106))
+                and 105*BLOCK < len(payload) <= 106*BLOCK, 'rfkill layout changed')
+        with img.open('r+b') as f:
+            f.seek(blocks[0]*BLOCK)
+            f.write(payload.ljust(len(blocks)*BLOCK, bytes(1)))
+        tool('debugfs', '-w', '-R', f'sif {path} size {len(payload)}', img)
+        require(tool('debugfs', '-R', 'cat '+path, img) == payload, 'rfkill readback')
+    rc = sp.run(['e2fsck', '-pf', img], stdout=sp.PIPE).returncode
+    require(rc in (0, 1), 'filesystem check '+name)
+    tool('e2fsck', '-fn', img)
+    require(b'Filesystem state:         clean' in tool('dumpe2fs', '-h', img), 'unclean '+name)
+
+
+def versions(elf):
+    require(elf[:6] == b'\x7fELF\x02\x01', 'module format')
+    table, = struct.unpack_from('<Q', elf, 40)
+    size, count, names = struct.unpack_from('<HHH', elf, 58)
+
+    def section(i):
+        off, length = struct.unpack_from('<QQ', elf, table+size*i+24)
+        return elf[off:off+length]
+
+    strings = section(names)
+    for i in range(count):
+        key, = struct.unpack_from('<I', elf, table+size*i)
+        if strings[key:].startswith(b'__versions\0'):
+            return {s.rstrip(b'\0').decode(): c for c, s in struct.iter_unpack('<Q56s', section(i))}
+    raise ValueError('missing symbol CRC table')
+
+
+def check_installed(src, out, k):
+    modules = dict(READER['modules'](READER['ramdisk'](out/'init_boot.img')))
+    require(len(modules) == 81, 'early modules')
+    info = {}
+    syms = {x[1]: int(x[0], 16) for x in map(str.split, (k/'Module.symvers').read_text().splitlines())}
+    with tempfile.TemporaryDirectory() as tmp:
+        tool('debugfs', '-R', 'rdump /modules .', out/'vendor.img', cwd=tmp)
+        vendor = {p.name: p.read_bytes() for p in (Path(tmp)/'modules').glob('*.ko')}
+    require(len(vendor) == 49 and not modules.keys() & vendor.keys(), 'vendor modules')
+    modules.update(vendor)
+    names = {name[:-3].replace('-', '_') for name in modules}
+    require(names == set((BASE/'phone162.modules').read_text().split()), 'loaded module set')
+    exports = {name.decode() for data in modules.values()
+               for name in re.findall(rb'__ksymtab_([a-zA-Z_][a-zA-Z0-9_]*)\0', data)}
+    for name, data in sorted(modules.items()):
+        imports = versions(data)
+        for key, crc in imports.items():
+            require(key in syms or key in exports, f"unresolved {name} {key}")
+            require(syms.setdefault(key, crc) == crc, f'ABI conflict {name} {key}')
+        info[name] = dict(source='vendor' if name in vendor else 'init_boot',
+                          sha256=SHA(data).hexdigest(), imports=len(imports),
+                          vermagic=re.search(rb'vermagic=([^ ]+)', data)[1].decode())
+    files = {}
+    for part, paths in {
+        'system': ['/system/lib64/lib'+n+'.z.so' for n in
+                   ('sensor_service', 'dhcp_client', 'time_system_ability', 'hidumper_client')]
+                  + ['/system/etc/ueventd.config'],
+        'vendor': ['/etc/init.panther.cfg', '/etc/init.panther.usb.cfg'] +
+                  ['/'+n for n in read_hashes(BASE/'panther-usf.sha256')]
+    }.items():
+        for name in paths:
+            data = tool('debugfs', '-R', 'cat '+name, out/(part+'.img'))
+            require(data and data == tool('debugfs', '-R', 'cat '+name, src/(part+'.img')), name)
+            if name.startswith('/bin/panther_usf/'):
+                require(b'Mode:  0755' in tool('debugfs', '-R', 'stat '+name, out/'vendor.img'), name)
+            files[part+':'+name] = SHA(data).hexdigest()
+    for name, h in read_hashes(BASE/'panther-usf.sha256').items():
+        require(files['vendor:/'+name] == h, name)
+    return dict(drivers=info, files=files)
+
+
+def build(src, k, out):
+    expected = read_hashes(BASE/'phone162.sha256')
+    for name, h in expected.items():
+        require(digest(src/name) == h, 'unrecognized input '+name)
+    kernel = check_kernel(k, expected)
+    data = (src/'lp.bin').read_bytes()
+    geo = geometry(data)
+    for name, h in expected.items():
+        if name.endswith('.img') and name not in ('system.img','vendor.img','boot.img','vbmeta.img'):
+            shutil.copyfile(src/name, out/name)
+            require(digest(out/name) == h, name)
+    boot_images(src, out, (k/'Image.lz4').read_bytes(), geo['cmdline_fragment'])
+    for part in ('system','vendor'):
+        filesystem(src, out, part, k/'rfkill.ko')
+    report = check_installed(src, out, k)
+    super_image(out, data, geo)
+    report.update(product='panther', kernel=VERSION, kernel_artifacts=kernel,
+                  port_commit=tool('git', '-C', ROOT, 'rev-parse', 'HEAD').decode().strip(),
+                  inputs=expected, release_status='development-offline-only',
+                  avb='NONE', slot='a', userdata='empty usf53 build image')
+    for name, doc in [('phone162.json',report), ('super-geometry.json',geo)]:
+        (out/name).write_text(json.dumps(doc, sort_keys=True, indent=2)+'\n')
+    lines = [digest(f)+'  '+f.name+'\n' for f in sorted(out.iterdir())]
+    (out/'SHA256SUMS').write_text(''.join(lines))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--build-id', required=True)
+    parser.add_argument('--inputs', type=Path, default=ROOT/'.build/inputs/phone162')
+    parser.add_argument('--kernel-artifacts', type=Path)
+    args = parser.parse_args()
+    require(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9._-]*', args.build_id), 'invalid build id')
+    src = args.inputs.resolve()
+    require((src/'lp.bin').is_file(), 'prepare private phone162 inputs first')
+    dest = ROOT/'out'/args.build_id
+    dest.mkdir(parents=True, exist_ok=False)
+    k = args.kernel_artifacts
+    if not k and (ROOT/'.build/inputs/phone162-kernel').is_dir():
+        k = ROOT/'.build/inputs/phone162-kernel'
+    if not k:
+        with (dest/'kernel.log').open('w') as log:
+            sp.run([ROOT/'scripts/build-panther-kernel.sh'], check=True, stdout=log, stderr=sp.STDOUT)
+        k = Path((dest/'kernel.log').read_text().split('Kernel artifacts: ')[-1].strip())
+    with tempfile.TemporaryDirectory(dir=dest) as tmp:
+        out = Path(tmp)/'images'
+        out.mkdir()
+        build(src, k.resolve(), out)
+        out.rename(dest/'images')
+    print('Verified 6.1.162 development images', dest/'images')
+
+
+if __name__ == '__main__':
+    main()

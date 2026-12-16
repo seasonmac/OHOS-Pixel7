@@ -4,15 +4,15 @@
 
 ## 构建输入
 
-完整构建在 .build/inputs/usf 下读取私有文件，也可用 PANTHER_USF_INPUT 指向绝对路径。按 baselines/panther-usf.sha256 准备已授权的设备和原厂文件。仓库不包含这些二进制文件。
+历史 USF 单独构建在 .build/inputs/usf 下读取私有文件，也可用 PANTHER_USF_INPUT 指向绝对路径。按 baselines/panther-usf.sha256 准备已授权的设备和原厂文件。仓库不包含这些二进制文件。
 
 - bin/panther_usf/linker64 来自匹配的 Android 运行时。panther_usf/ 下放置 libusf.so、libaoc.so、libevent.so 和所需的全部运行时依赖，目录结构见清单。
 - firmware/aoc.bin 为已核对的 AoC 固件。panther_usf/registry 保留原厂 vendor/etc/sensors/registry 的目录结构和板型筛选规则。
 - 使用 Android NDK 30.0.16248370，将工具链 bin 目录加入 PATH。设置 PANTHER_USF_INPUT 后在仓库根目录执行 bash scripts/panther-usf/compile.sh，生成 bridge 和 ready.reg，并比对所有输入哈希。
-- 完整构建沿用仓库的 --all 入口，附加模块来自同一构建指定的 6.1.124 内核 dist。模块和原厂文件放在独立的构建目录，禁止提交。打包校验器从 vendor.img 回读每个文件，并检查 system.img 中的设备规则。
+- 完整构建使用 [6.1.162 真机基线](../../docs/phone162.md)，从 vendor 读取已部署的 USF 文件。模块和原厂文件放在独立的构建目录，禁止提交。打包校验器从 vendor.img 回读每个文件，并检查 system.img 中的设备规则。
 
 ## 验证
 
 开机后确认两个 /dev/acd-com.google.usf 节点（含 .non_wake_up）属于 root:sensor，权限为 0660。用 hidumper -s SensorService -a "-l" 核对枚举。用 OpenHarmony SDK 的 clang++ 和 base/sensors/sensor/interfaces/inner_api 头文件编译 verify-sensors.cpp，链接 libdl。通过已授权的测试环境运行，将输出保存到本机。HDC 直接运行可能返回 201。在工程机上可使用 verify-sensors --native-test 为专用测试进程 PantherSensorValidation 申请加速度和陀螺仪权限。测试工具不打包进镜像。测试时先静置手机。运行 python3 scripts/panther-usf/score.py 采样日志，检查样本数量、有限值、时间戳、启停返回码和静置加速度模长。单独验证运动响应和坐标方向。test.cpp 是 Android 侧的独立桥接通道测试，不能替代上述系统级验收。
 
-开发镜像使用的内核与测试机运行的 6.1.162 不同，禁止将构建结果直接当作已验证的真机固件。磁场读数受环境和原厂校准影响，当前没有校准精度验收。
+禁止将构建结果直接当作已验证的真机固件。磁场读数受环境和原厂校准影响，当前没有校准精度验收。

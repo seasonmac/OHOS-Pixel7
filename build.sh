@@ -6,24 +6,35 @@ id="panther-$(date -u +%Y%m%d-%H%M%S)-$$"
 flags=()
 all=0
 if (( $# == 0 )); then all=1; fi
+phone_args=()
+source_set=0
 kid=
 export PATH="$HOME/bin:$PATH"
 die() { echo "$*" >&2; exit 2; }
 while (($#)); do
   case "$1" in
-    --source) source_dir=${2:?}; shift 2 ;;
+    --inputs|--kernel-artifacts) phone_args+=("$1" "${2:?}"); shift 2 ;;
+    --source) source_set=1; source_dir=${2:?}; shift 2 ;;
     --build-id) id=${2:?}; shift 2 ;;
     --all) all=1; shift ;;
     --kernel-id) kid=${2:?}; shift 2 ;;
     --gn-only) flags+=(--gn-only); shift ;;
     -h|--help)
-      echo "Usage: ./build.sh [--source ../openharmony-7.0] [--build-id ID] [--gn-only | --all [--kernel-id ID]]"
-      echo "No arguments: --all. Supply PANTHER_BOOT_INPUT or PANTHER_MODULES. See README.md."
+      echo "Usage: ./build.sh [--source ../openharmony-7.0] [--build-id ID] [--gn-only | --all [--inputs DIR] [--kernel-artifacts DIR]]"
+      echo "No arguments: --all. Use pinned phone162 inputs. See README.md."
       exit 0 ;;
     *) die "Unknown option: $1" ;;
   esac
 done
 [[ $id =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || die "Invalid build ID: $id"
+if (( all )); then
+  [[ -z ${flags[*]-} && $source_set == 0 ]] || die "Use --source and --gn-only only for standalone OHOS builds"
+  [[ -z $kid ]] || die "Stock kernel IDs are incompatible. Use --kernel-artifacts for 6.1.162"
+  export LC_ALL=C
+  export PATH="$PATH:/usr/sbin:/usr/local/opt/e2fsprogs/sbin:/opt/homebrew/opt/e2fsprogs/sbin"
+  exec python3 "$root/scripts/phone162.py" --build-id "$id" ${phone_args[@]+"${phone_args[@]}"}
+fi
+[[ -z $kid && -z ${phone_args[*]-} ]] || die "Phone inputs require --all"
 [[ -d "$source_dir/.repo" && ! -L "$source_dir/.repo" && -f "$source_dir/build.sh" ]] || die "Invalid OpenHarmony tree: $source_dir"
 source_dir=$(cd "$source_dir" && pwd -P)
 [[ "$root/" != "$source_dir/"* ]] || die "Port must be outside the source tree"
@@ -35,30 +46,6 @@ cd "$root"
 mkdir -p .build
 exec 8>.build/prepare.lock
 flock -n 8 || die "Another build is running"
-if (( all )); then
-  (( ${#flags[@]} == 0 )) || die "Cannot combine --all with --gn-only"
-  [[ -z "$kid" || $kid =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || die "Invalid kernel build ID"
-  if [[ ! -d ${PANTHER_MODULES:-.build/inputs/modules} && ! -s ${PANTHER_BOOT_INPUT:-.build/inputs/vendor_kernel_boot.img} ]]; then
-    die "Set PANTHER_BOOT_INPUT to the panther factory ZIP or vendor_kernel_boot.img, or supply PANTHER_MODULES"
-  fi
-  scripts/fetch-deps.sh
-  export UV_FIND_LINKS="$root/.build/wheels"
-  export UV_NO_INDEX=1
-  if [[ -z "$kid" ]]; then
-    kid=$id
-    scripts/build-kernel.sh --source .build/pantah-stock --mode stock --build-id "$kid" 8>&-
-  fi
-  if [[ ! -d ${PANTHER_MODULES:-.build/inputs/modules} ]]; then
-    export PATH="$root/.build/pantah-stock/prebuilts/kernel-build-tools/linux-x86/bin:$PATH"
-    scripts/import-modules.py --dest "${PANTHER_MODULES:-.build/inputs/modules}" \
-      "${PANTHER_BOOT_INPUT:-.build/inputs/vendor_kernel_boot.img}" "out/$kid/kernel/stock/dist"
-  fi
-elif [[ -n $kid ]]; then
-  die "--kernel-id requires --all"
-fi
-if (( all )); then
-  export PANTHER_USF_KERNEL="$root/out/$kid/kernel/stock/dist"
-fi
 export PANTHER_MODULES
 PANTHER_MODULES=${PANTHER_MODULES:-$root/.build/inputs/modules}
 [[ -d "$PANTHER_MODULES" ]] && (cd "$PANTHER_MODULES" && sha256sum --quiet -c "$root/baselines/modules.sha256") || die "Check kernel modules in PANTHER_MODULES"
@@ -78,6 +65,3 @@ fi
   die "Isolated copy belongs to another source. Move .build/openharmony aside first."
 echo "Build ID: $id"
 scripts/build-ohos.sh --source "$tree" --build-id "$id" "${flags[@]}"
-if (( all )); then
-  scripts/package-panther.sh "$id" "$kid"
-fi

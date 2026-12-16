@@ -1,6 +1,6 @@
 # OHOS-Pixel7
 
-Google Pixel 7（panther）的 OpenHarmony 7.0 移植仓库。本分支提供可离线校验的开发镜像构建流程。完整封装使用 Pantah 6.1.124。当前真机使用 6.1.162、定制早期启动环境和额外系统服务。**不要把本分支的开发镜像直接刷到手机。** 两套内核的使用范围和已验证项目见 [复现记录](docs/reproduction.md)。
+Google Pixel 7（panther）的 OpenHarmony 7.0 移植仓库。默认完整构建使用真机对应的 6.1.162 内核和经过校验的本地系统基线。整包仅供开发验证，未通过整机启动验收。以本页为准，[旧复现记录](docs/reproduction.md) 中的 Kleaf 开发包流程已停用。
 
 ## 准备工作区
 
@@ -35,33 +35,19 @@ cd OHOS-Pixel7
 
 ## 构建开发镜像
 
-完整镜像还需要准备 [Panther USF 私有运行时和传感器配置](scripts/panther-usf/README.md)，包括匹配的 AoC 固件和本地编译的桥接程序。
-
-还需一份有权使用的 Pixel 7 原厂输入。请按 [设备基线](docs/device-baseline.md) 获取 panther CP3A.261005.002.A1 原厂 ZIP，或从中提取 vendor_kernel_boot.img。不要混用其他机型或固件版本。仓库不分发 Google 固件。
+默认执行 `./build.sh` 或 `./build.sh --all`。需要 Python 3.11+、OpenSSL、lz4、e2fsprogs，以及符合 [哈希清单](baselines/phone162.sha256) 的私有输入。默认输入目录为 `.build/inputs/phone162`。仅在准备好源码、工具链和隔离树的 Linux 构建机上编译内核。Mac 可以复用同一次编译导出的 artifacts 目录，签名私钥始终留在服务器。
 
 ```bash
-export PANTHER_BOOT_INPUT=/absolute/path/to/vendor_kernel_boot.img
-./build.sh --all --build-id dev001
-# 无参数 ./build.sh 也会运行完整流程并生成构建号
+# Linux 编译 6.1.162 内核、签名模块并打包
+JOBS=24 ./build.sh --all --build-id phone001 --inputs /private/path/inputs
+# 分机操作时，先在 Linux 单独执行 JOBS=24 scripts/build-panther-kernel.sh
+# 再在有私有输入的机器上指定该次输出目录
+./build.sh --all --build-id phone002 --inputs /private/path/inputs --kernel-artifacts /private/path/artifacts
 ```
 
-1. scripts/fetch-deps.sh 根据 [内核清单](baselines/pantah-kernel.xml) 同步独立 Kleaf 工程，校验编译所需的 Ubuntu 软件包并在本地解包。另下载校验 Taihe 的三个 Python 包，供 uv 在编译时离线使用。已有 x86_64 libtinfo.so.5 可设置 LIBTINFO5 指向文件。
-2. 编译 GS201 6.1.124 内核和驱动。由原厂输入和此次 dist 合并提取 [24 个启动模块](baselines/modules.sha256)。也可设置 PANTHER_MODULES 指向包含已校验模块的目录。
-3. 首次将同级源码复制到 .build/openharmony，跳过顶层 out。补丁、产品和设备配置只写入隔离副本。后续复用该副本，不会自动同步外部修改。
-4. 构建 OHOS images，重新计算系统和内核产物哈希。用 lpmake 生成 super.img，读取实际分区位置写入 boot 启动参数。
-5. 校验哈希、分区容量、模块、板级文件、hdcd 和 super 四个逻辑分区。通过后发布到 `out/dev001/images/`。脚本不执行刷机。
+[完整构建说明](docs/phone162.md) 列出了输入、校验范围和限制。独立 OHOS 编译仍可用 `./build.sh --build-id ohos001` 或 `./build.sh --gn-only --build-id gn001`。独立编译不改变已验收的私有基线。
 
-```bash
-# 复用已成功的同一版内核，OHOS 使用新构建号
-./build.sh --all --build-id dev002 --kernel-id dev001
-# 仅检查 GN 或构建 OHOS，需要先准备好模块及宿主库
-./build.sh --gn-only --build-id gn001
-./build.sh --build-id ohos001
-# 对最近一次 OHOS 输出重新封装，镜像变化会触发哈希校验失败
-scripts/package-panther.sh ohos001 dev001
-```
-
-构建日志在 out/构建号/openharmony/build.log。开发镜像启用了 root HDC，使用未签名的调试 vbmeta，不适合作为生产固件。历史文档中的恢复包仅适用于当时的设备，参见 [刷机前检查](docs/flash-gate.md) 和 [恢复说明](docs/restore-stock.md)。
+独立 OHOS 构建日志在 out/构建号/openharmony/build.log。开发镜像启用了 root HDC，使用未签名的调试 vbmeta，不适合作为生产固件。历史文档中的恢复包仅适用于当时的设备，参见 [刷机前检查](docs/flash-gate.md) 和 [恢复说明](docs/restore-stock.md)。
 
 ## 离线测试
 

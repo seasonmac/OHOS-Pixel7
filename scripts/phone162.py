@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build the A-slot panther image set from pinned, private phone inputs."""
 import argparse
+import pixel_reclaim
 import hashlib
 import json
 from pathlib import Path
@@ -82,22 +83,32 @@ def avb(image, name):
     return n, desc
 
 
-def boot_images(src, out, kernel, fragment):
-    old = (src/'boot.img').read_bytes()
-    n, _ = avb(old, 'boot')
-    require(fragment.encode() in old[44:1580], 'kernel partition offsets')
-    body = bytearray(old[:4096]+kernel)
-    struct.pack_into('<I', body, 8, len(kernel))
+def replace_payload(old, name, payload):
+    n, _ = avb(old, name)
+    body = bytearray(old[:BLOCK]+payload)
+    struct.pack_into('<I', body, 8 if name == 'boot' else 12, len(payload))
     body.extend(bytes(-len(body) % BLOCK))
     size = len(body)
-    require(size <= len(old)-65536, 'boot overflow')
+    require(size <= len(old)-65536, name+' overflow')
     footer = bytearray(old[-64:])
     meta = bytearray(old[n:n+512])
     struct.pack_into('>QQ', footer, 12, size, size)
     struct.pack_into('>Q', meta, 272, size)
-    meta[424:456] = SHA(meta[392:424]+body).digest()
-    boot = body + meta + bytes(len(old)-size-576) + footer
-    (out/'boot.img').write_bytes(boot)
+    salt = 256+132+len(name)
+    meta[salt+32:salt+64] = SHA(meta[salt:salt+32]+body).digest()
+    return body + meta + bytes(len(old)-size-576) + footer
+
+
+def boot_images(src, out, kernel, fragment):
+    old = (src/'boot.img').read_bytes()
+    require(fragment.encode() in old[44:1580], 'kernel partition offsets')
+    (out/'boot.img').write_bytes(replace_payload(old, 'boot', kernel))
+    original = src/'init_boot.img'
+    cpio = pixel_reclaim.ramdisk(READER, READER['ramdisk'](original))
+    packed = tool('lz4', '-l', '-12', '-c', input=cpio)
+    init = out/'init_boot.img'
+    init.write_bytes(replace_payload(original.read_bytes(), 'init_boot', packed))
+    require(READER['ramdisk'](init) == cpio, 'init_boot readback')
     _, first = avb((out/'boot.img').read_bytes(), 'boot')
     _, second = avb((out/'init_boot.img').read_bytes(), 'init_boot')
     vb = bytearray((src/'vbmeta.img').read_bytes())
@@ -230,6 +241,7 @@ def versions(elf):
 
 def check_installed(src, out, k):
     modules = dict(READER['modules'](READER['ramdisk'](out/'init_boot.img')))
+    pixel_reclaim.verify_layout(modules['vh_sched.ko'], modules['pixel_stat_mm.ko'])
     require(len(modules) == 81, 'early modules')
     info = {}
     syms = {x[1]: int(x[0], 16) for x in map(str.split, (k/'Module.symvers').read_text().splitlines())}
@@ -277,7 +289,7 @@ def build(src, k, out):
     data = (src/'lp.bin').read_bytes()
     geo = geometry(data)
     for name, h in expected.items():
-        if name.endswith('.img') and name not in ('system.img','vendor.img','boot.img','vbmeta.img'):
+        if name.endswith('.img') and name not in ('system.img','vendor.img','boot.img','init_boot.img','vbmeta.img'):
             shutil.copyfile(src/name, out/name)
             require(digest(out/name) == h, name)
     boot_images(src, out, (k/'Image.lz4').read_bytes(), geo['cmdline_fragment'])

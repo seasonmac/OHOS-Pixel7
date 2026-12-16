@@ -4,7 +4,7 @@
 
 ## 构建输入
 
-- 私有目录 `.build/inputs/phone162` 或 `--inputs DIR` 中的文件必须匹配 [phone162.sha256](../baselines/phone162.sha256)。只读的 system、vendor 文件系统保留服务、图形、音频、Wi-Fi、充电、USF 和设备权限。init_boot 保留早期 init、定制配置及 81 个模块。vendor_boot、vendor_kernel_boot、dtbo 沿用同一手机的镜像。boot 用于保留 v4 头和启动参数，vbmeta 用于保留调试布局。
+- 私有目录 `.build/inputs/phone162` 或 `--inputs DIR` 中的文件必须匹配 [phone162.sha256](../baselines/phone162.sha256)。只读的 system、vendor 文件系统保留服务、图形、音频、Wi-Fi、充电、USF 和设备权限。init_boot 保留早期 init、定制配置及 81 个模块，其中 pixel_stat_mm 在构建时按 [调度链表冲突修复](reclaim-panic.md) 适配。vendor_boot、vendor_kernel_boot、dtbo 沿用同一手机的镜像。boot 用于保留 v4 头和启动参数，vbmeta 用于保留调试布局。
 - lp.bin 是 super 开头的 405504 字节。两个 DLKM 输入只读取对应逻辑区段。它们在当前 OHOS 未挂载，保留设备原有 6.1.124 归档内容。禁止从中补充或替换运行中驱动。userdata.img 是 usf53 构建的空白数据镜像。没有复制手机用户数据、安装的应用或临时调试文件。不要刷写 userdata。
 - 内核用 `scripts/build-panther-kernel.sh` 在仓库已准备好的 Linux 隔离工作区编译。完整入口优先使用 `--kernel-artifacts DIR`，其次使用 `.build/inputs/phone162-kernel` 中的缓存，均不存在时启动编译。更新内核源码后应显式指定新 artifacts。不要复制私钥。运行时需要 OpenSSL 3、Python 3.11+、lz4 和 e2fsprogs。使用方法见 [README](../README.md)。
 - [已加载模块表](../baselines/phone162.modules) 共 130 项。49 个来自 vendor，其中 rfkill 使用本次内核配套签名版本。其余模块保持设备版本，包括 30 个标记 6.1.124 和一个标记 6.1.75 的模块。未改写 vermagic。兼容性检查覆盖 8737 条内核导出记录、模块符号提供者和导入 CRC 一致性。无法替代实际加载验证。

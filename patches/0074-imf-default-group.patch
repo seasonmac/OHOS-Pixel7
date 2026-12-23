@@ -1,0 +1,16 @@
+--- a/services/adapter/window_adapter/src/window_adapter.cpp
++++ b/services/adapter/window_adapter/src/window_adapter.cpp
+@@ -257,6 +257,13 @@
+ 
+ int32_t WindowAdapter::GetDisplayGroupIdWithRetry(uint64_t displayId, int32_t userId, uint64_t &displayGroupId)
+ {
++#ifndef SCENE_BOARD_ENABLE
++    // Without SceneBoard no user display-group map is populated.
++    if (displayId == DEFAULT_DISPLAY_ID) {
++        displayGroupId = DEFAULT_DISPLAY_GROUP_ID;
++        return ErrorCode::NO_ERROR;
++    }
++#endif
+     int32_t ret = GetDisplayGroupId(displayId, userId, displayGroupId);
+     if (ret != ErrorCode::NO_ERROR) {
+         if (displayId == DEFAULT_DISPLAY_ID) {

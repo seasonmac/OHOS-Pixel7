@@ -1,0 +1,13 @@
+--- a/services/media_kv_db/src/medialibrary_kvstore.cpp
++++ b/services/media_kv_db/src/medialibrary_kvstore.cpp
+@@ -32,7 +32,9 @@
+ 
+ MediaLibraryKvStore::~MediaLibraryKvStore()
+ {
+-    Close();
++    if (kvStorePtr_ != nullptr) {
++        Close();
++    }
+ }
+ 
+ int32_t MediaLibraryKvStore::Init(

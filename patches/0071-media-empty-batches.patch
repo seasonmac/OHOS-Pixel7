@@ -1,0 +1,149 @@
+--- a/frameworks/innerkitsimpl/medialibrary_data_extension/src/medialibrary_asset_operations.cpp
++++ b/frameworks/innerkitsimpl/medialibrary_data_extension/src/medialibrary_asset_operations.cpp
+@@ -3000,7 +3000,10 @@
+ 
+     if (predicates.GetTableName() == PhotoColumn::PHOTOS_TABLE) {
+         HandlePhotosResultSet(resultSet, filesParams);
+-        // delete brust member photo
++        if (filesParams.ids.empty()) {
++            return E_OK;
++        }
++        // Delete burst member photos.
+         auto burstMemberResultSet = GetBurstMemberResultSet(resultSet);
+         if (burstMemberResultSet) {
+             HandlePhotosResultSet(burstMemberResultSet, filesParams);
+@@ -3345,10 +3348,12 @@
+     int32_t deletedRows = 0;
+     int32_t ret = QueryFileInfoAndHandleRemovePhotos(predicates, fileParams);
+     CHECK_AND_RETURN_RET_LOG(ret == E_OK, E_HAS_DB_ERROR, "query db error");
++    if (fileParams.ids.empty()) {
++        return deletedRows;
++    }
+     SaveDeletedFile(fileParams.ids, fileParams.paths, predicates.GetTableName(),
+         fileParams.dateTakens, fileParams.subTypes);
+     GetAlbumNamesById(fileParams);
+-    CHECK_AND_RETURN_RET_LOG(!fileParams.ids.empty(), deletedRows, "Failed to delete files in db, ids size: 0");
+ 
+     // delete cloud enhanacement task
+ #ifdef MEDIALIBRARY_FEATURE_CLOUD_ENHANCEMENT
+--- a/services/background_task_manager/src/medialibrary_subscriber.cpp
++++ b/services/background_task_manager/src/medialibrary_subscriber.cpp
+@@ -969,7 +969,8 @@
+ 
+ static void UpdateDirtyForBeta(const shared_ptr<NativePreferences::Preferences>& prefs)
+ {
+-    CHECK_AND_RETURN_LOG((IsBetaVersion() && prefs != nullptr), "not need UpdateDirtyForBeta");
++    CHECK_AND_RETURN(IsBetaVersion());
++    CHECK_AND_RETURN_LOG(prefs != nullptr, "Missing preferences for beta migration");
+     if (prefs->GetInt(NO_UPDATE_DIRTY, 0) != 1) {
+         int32_t ret = DoUpdateDirtyForCloudClone(UPDATE_DIRTY_CLOUD_CLONE_V1);
+         CHECK_AND_PRINT_LOG(ret == E_OK, "DoUpdateDirtyForCloudClone failed");
+@@ -1093,7 +1094,7 @@
+     int32_t ret = resultSet->GetRowCount(numRows);
+     CHECK_AND_RETURN_RET_LOG(ret == NativeRdb::E_OK && numRows >= 0, E_ERR, "Failed to get resultSet rowCount");
+ 
+-    CHECK_AND_RETURN_RET_LOG(static_cast<size_t>(numRows) != lpaths.size(), E_SUCCESS, "Not need to recover albums");
++    CHECK_AND_RETURN_RET(static_cast<size_t>(numRows) != lpaths.size(), E_SUCCESS);
+ 
+     bool isInsertHiddenAlbum = true;
+     bool isInsertOthersAlbum = true;
+--- a/services/background_task_manager/src/medialibrary_backgroud_task_continue_clone.cpp
++++ b/services/background_task_manager/src/medialibrary_backgroud_task_continue_clone.cpp
+@@ -74,7 +74,7 @@
+ {
+     bool isDirExists =
+         MediaFileUtils::IsDirExists(CLONE_FOLDER_PATH) || MediaFileUtils::IsDirExists(RESTORE_FOLDER_PATH);
+-    CHECK_AND_RETURN_RET_LOG(isDirExists, false, "clone foler not exist, return");
++    CHECK_AND_RETURN_RET(isDirExists, false);
+     std::string path = GetDataCloneDescriptionJsonPath();
+     MEDIA_INFO_LOG("GetDataCloneDescriptionJsonPath: %{public}s", MediaFileUtils::DesensitizePath(path).c_str());
+     if (!MediaFileUtils::IsFileExists(path)) {
+--- a/services/background_task_manager/src/moving_photo_processor.cpp
++++ b/services/background_task_manager/src/moving_photo_processor.cpp
+@@ -75,7 +75,7 @@
+ 
+     MovingPhotoDataList dataList;
+     ParseMovingPhotoData(resultSet, dataList);
+-    CHECK_AND_RETURN_LOG(!dataList.movingPhotos.empty(), "No moving photo need to be processed");
++    CHECK_AND_RETURN(!dataList.movingPhotos.empty());
+ 
+     CompatMovingPhoto(dataList);
+ }
+@@ -101,7 +101,7 @@
+ void MovingPhotoProcessor::StartProcessLivePhoto()
+ {
+     CHECK_AND_RETURN_LOG(isProcessing_, "Stop compating live photo");
+-    CHECK_AND_RETURN_LOG(!IsLivePhotoCompatDone(), "Live photo compat done or no need to compat");
++    CHECK_AND_RETURN(!IsLivePhotoCompatDone());
+     auto resultSet = QueryCandidateLivePhoto();
+     CHECK_AND_RETURN_LOG(resultSet != nullptr, "Failed to query candidate live photo");
+ 
+--- a/services/background_task_manager/src/operation/photo_day_month_year_operation.cpp
++++ b/services/background_task_manager/src/operation/photo_day_month_year_operation.cpp
+@@ -315,8 +315,12 @@
+         "  file_id ASC "
+         "  LIMIT ?;";
+     auto resultSet = rdbStore->QuerySql(sql, bindArgs);
+-    bool cond = resultSet != nullptr && resultSet->GoToFirstRow() == NativeRdb::E_OK;
+-    CHECK_AND_RETURN_RET_LOG(cond, photos, "resultSet is null or count is 0");
++    CHECK_AND_RETURN_RET_LOG(resultSet != nullptr, photos, "Date anomaly query failed");
++    int32_t rowCount = 0;
++    CHECK_AND_RETURN_RET_LOG(resultSet->GetRowCount(rowCount) == NativeRdb::E_OK && rowCount >= 0,
++        photos, "Failed to count date anomalies");
++    CHECK_AND_RETURN_RET(rowCount > 0, photos);
++    CHECK_AND_RETURN_RET_LOG(resultSet->GoToFirstRow() == NativeRdb::E_OK, photos, "Failed to read date anomaly");
+ 
+     do {
+         DateAnomalyPhoto photo;
+@@ -709,6 +713,7 @@
+         prefs->GetInt(isFinishedKeyName, 0));
+     int32_t currentFileId = prefs->GetInt(fileIdProgressKeyName, 0);
+     int maxFileId = prefs->GetInt("max_file_id", 0);
++    CHECK_AND_RETURN(maxFileId != 0);
+     CHECK_AND_RETURN_LOG(maxFileId > 0, "max file id is %{public}d", maxFileId);
+     MEDIA_INFO_LOG("start from file id: %{public}d, max file id is %{public}d", currentFileId, maxFileId);
+     auto rdbStore = MediaLibraryUnistoreManager::GetInstance().GetRdbStore();
+--- a/frameworks/innerkitsimpl/medialibrary_data_extension/src/medialibrary_album_fusion_utils.cpp
++++ b/frameworks/innerkitsimpl/medialibrary_data_extension/src/medialibrary_album_fusion_utils.cpp
+@@ -2268,7 +2268,7 @@
+ int32_t MediaLibraryAlbumFusionUtils::GetAlbumFuseUpgradeStatus()
+ {
+     std::string albumFuseUpgradeStatus = system::GetParameter(ALBUM_FUSION_UPGRADE_STATUS_FLAG, "1");
+-    MEDIA_ERR_LOG("Current album upgrade status :%{public}s", albumFuseUpgradeStatus.c_str());
++    MEDIA_DEBUG_LOG("Current album upgrade status :%{public}s", albumFuseUpgradeStatus.c_str());
+     if (albumFuseUpgradeStatus == "1") {
+         return ALBUM_FUSION_UPGRADE_SUCCESS;
+     } else {
+--- a/services/media_cloud_sync_service/src/background/repair_future_date_task.cpp
++++ b/services/media_cloud_sync_service/src/background/repair_future_date_task.cpp
+@@ -185,7 +185,7 @@
+     std::vector<PhotosPo> photos;
+     auto ret = GetRepairDateData(currentRecord, photos);
+     CHECK_AND_RETURN_LOG(ret == E_OK, "GetRepairDateData failed, ret: %{public}d", ret);
+-    CHECK_AND_RETURN_LOG(!photos.empty(), "no future date photo for repair");
++    CHECK_AND_RETURN(!photos.empty());
+ 
+     do {
+         CHECK_AND_BREAK_INFO_LOG(
+--- a/services/background_task_manager/src/background/media_live_photo_4d_status_task.cpp
++++ b/services/background_task_manager/src/background/media_live_photo_4d_status_task.cpp
+@@ -147,7 +147,7 @@
+     int32_t err = resultSet->GetRowCount(rowCount);
+     CHECK_AND_RETURN_RET_LOG(err == E_OK && rowCount >= 0, false,
+         "livePhoto4dStatusTask:GetRowCount failed, err:%{public}d", err);
+-    CHECK_AND_RETURN_RET_LOG(rowCount > 0, true, "livePhoto4dStatusTask:Rdb has no data");
++    CHECK_AND_RETURN_RET(rowCount > 0, true);
+ 
+     err = resultSet->GoToFirstRow();
+     CHECK_AND_RETURN_RET_LOG(err == E_OK, false, "livePhoto4dStatusTask:Failed to GoToFirstRow %{public}d", err);
+--- a/services/background_task_manager/src/background_cloud_file_processor.cpp
++++ b/services/background_task_manager/src/background_cloud_file_processor.cpp
+@@ -333,7 +333,7 @@
+     int32_t localRepairRecord = prefs->GetInt(LAST_LOCAL_MIMETYPE_REPAIR, defaultCnt);
+ 
+     std::vector<PhotosPo> photosPoVec = GetRepairMimeTypeData(localRepairRecord);
+-    CHECK_AND_RETURN_LOG(photosPoVec.size() > 0, "no data for repair");
++    CHECK_AND_RETURN(!photosPoVec.empty());
+     MEDIA_INFO_LOG("need repair count %{public}d", static_cast<int>(photosPoVec.size()));
+     std::thread([localRepairRecord]() {
+         HandleRepairMimeType(localRepairRecord);

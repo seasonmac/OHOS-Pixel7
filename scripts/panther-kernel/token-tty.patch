@@ -1,0 +1,21 @@
+--- a/drivers/accesstokenid/access_tokenid.c
++++ b/drivers/accesstokenid/access_tokenid.c
+@@ -15,6 +15,7 @@
+ #include <linux/rwlock.h>
+ #include <linux/sched.h>
+ #include <linux/slab.h>
++#include <asm/ioctls.h>
+ #include "access_tokenid.h"
+ 
+ DEFINE_RWLOCK(token_rwlock);
+@@ -318,6 +319,10 @@
+ {
+ 	void __user *uarg = (void __user *)arg;
+ 
++	/* libc probes writable descriptors for terminal buffering. */
++	if (cmd == TIOCGWINSZ)
++		return -ENOTTY;
++
+ 	if (uarg == NULL) {
+ 		pr_err("%s: invalid user uarg\n", __func__);
+ 		return -EINVAL;

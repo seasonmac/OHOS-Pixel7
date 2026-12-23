@@ -1,0 +1,200 @@
+--- a/display_device/drm_connector.h
++++ b/display_device/drm_connector.h
+@@ -15,6 +15,7 @@
+ 
+ #ifndef DRM_CONNECTOR_H
+ #define DRM_CONNECTOR_H
++#include <mutex>
+ #include <string>
+ #include <unordered_map>
+ #include <vector>
+@@ -99,6 +100,7 @@
+     int32_t GetModeFromId(int32_t id, DrmMode &mode);
+     uint64_t GetDpmsState() const
+     {
++        std::lock_guard<std::mutex> lock(panelLock_);
+         return mDpmsState;
+     }
+     int32_t SetDpmsState(uint64_t dmps);
+@@ -127,6 +129,9 @@
+     std::string mName;
+     drmModeConnection mConnectState;
+     uint32_t mPropDpmsId = DRM_INVALID_ID;
++    friend class HdiDrmComposition;
++    mutable std::mutex panelLock_;
++    bool explicitlyOff_ = false;
+     uint64_t mDpmsState = 0;
+     uint32_t mPropCrtcId = DRM_INVALID_ID;
+     uint32_t mPropBrightnessId = DRM_INVALID_ID;
+--- a/display_device/drm_connector.cpp
++++ b/display_device/drm_connector.cpp
+@@ -100,63 +100,57 @@
+     return DISPLAY_SUCCESS;
+ }
+ 
++namespace {
++constexpr auto PANEL = "/sys/class/backlight/panel0-backlight/brightness";
++constexpr uint32_t PANEL_MAX = 4095; // panther max_brightness
++constexpr uint32_t HDI_MAX = 255;
++}
++
+ int32_t DrmConnector::GetBrightness(uint32_t &level)
+ {
+-    if (mPropBrightnessId == DRM_INVALID_ID) {
+-        DISPLAY_LOGE("the prop id of brightness is invalid");
+-        //return DISPLAY_NOT_SUPPORT;
+-    }
+-    level = mBrightnessLevel;
+- 
++    int fd = open(PANEL, O_RDONLY | O_CLOEXEC);
++    if (fd < 0) {
++        DISPLAY_LOGE("open panther brightness: %{public}d", errno);
++        return DISPLAY_FAILURE;
++    }
++    char value[16] = {};
++    ssize_t n = read(fd, value, sizeof(value) - 1);
++    close(fd);
++    unsigned int raw = 0;
++    if (n <= 0 || sscanf_s(value, "%u", &raw) != 1 || raw > PANEL_MAX) {
++        return DISPLAY_FAILURE;
++    }
++    level = (raw * HDI_MAX + PANEL_MAX / 2) / PANEL_MAX;
+     return DISPLAY_SUCCESS;
+ }
+ 
+ int32_t DrmConnector::SetBrightness(uint32_t level)
+ {
+-    DISPLAY_LOGD("DrmConnector::SetBrightness set %{public}d", level);
+-    static int32_t blFd = 0;
+-    int32_t ret = 0;
+-    int bytes = 0;
+-    char buffer[10];
+-    int32_t light_level;
+-
+-    if (blFd <= 0) {
+-        blFd = open("/sys/class/backlight/backlight/brightness", O_RDWR);
+-        if (blFd < 0) {
+-            DISPLAY_LOGE("DrmConnector::SetBrightness open file error %{public}s", strerror(errno));
+-            return DISPLAY_FAILURE;
+-        }
+-    }
+-    if (level < 0) {
+-        DISPLAY_LOGE("DrmConnector::SetBrightness write error");
+-        return DISPLAY_FAILURE;
+-    }
+-    ret = memset_s(buffer, sizeof(buffer), 0, sizeof(buffer));
+-    if (ret < 0) {
+-        DISPLAY_LOGE("DrmConnector::SetBrightness memset_s error");
+-        return DISPLAY_FAILURE;
+-    }
+-    light_level = ceil((level / 28));
+-    if (light_level > 7) {
+-        light_level = 7;
+-    }
+-    else if (light_level < 1) {
+-         light_level = 1;
+-    }
+-    bytes = sprintf_s(buffer, sizeof(buffer), "%d", light_level);
+-    if (bytes < 0) {
+-        DISPLAY_LOGE("DrmConnector::SetBrightness sprintf_s error");
+-        return DISPLAY_FAILURE;
+-    }
+-    ret = write(blFd, buffer, bytes);
+-    if (ret < 0) {
+-        DISPLAY_LOGE("DrmConnector::SetBrightness write error");
+-        return DISPLAY_FAILURE;
+-    }
+-
++    if (level > HDI_MAX) {
++        DISPLAY_LOGE("invalid brightness %{public}u", level);
++        return DISPLAY_FAILURE;
++    }
++    char value[16];
++    int len = sprintf_s(value, sizeof(value), "%u\n", (level * PANEL_MAX + HDI_MAX / 2) / HDI_MAX);
++    if (len <= 0) {
++        return DISPLAY_FAILURE;
++    }
++    int fd = open(PANEL, O_WRONLY | O_CLOEXEC);
++    if (fd < 0) {
++        DISPLAY_LOGE("open panther brightness: %{public}d", errno);
++        return DISPLAY_FAILURE;
++    }
++    ssize_t n;
++    do {
++        n = write(fd, value, len);
++    } while (n < 0 && errno == EINTR);
++    int error = errno;
++    close(fd);
++    if (n != len) {
++        DISPLAY_LOGE("write panther brightness: %{public}d", n < 0 ? error : EIO);
++        return DISPLAY_FAILURE;
++    }
+     mBrightnessLevel = level;
+-    DISPLAY_LOGD("DrmConnector::SetBrightness exit !!!!");
+-
+     return DISPLAY_SUCCESS;
+ }
+ 
+@@ -362,6 +356,7 @@
+ int32_t DrmConnector::SetDpmsState(uint64_t dmps)
+ {
+     DISPLAY_LOGD("dmps %{public}" PRIu64 "", dmps);
++    std::lock_guard<std::mutex> lock(panelLock_);
+     // Exynos self-refresh reports legacy DPMS_OFF while the panel is lit.
+     // Exit self-refresh before asking legacy DRM to blank the panel.
+     if (dmps == DRM_MODE_DPMS_OFF && mDpmsState == DRM_MODE_DPMS_ON) {
+@@ -372,6 +367,7 @@
+     }
+     int ret = drmModeConnectorSetProperty(mDrmFdPtr->GetFd(), mId, mPropDpmsId, dmps);
+     DISPLAY_CHK_RETURN((ret != 0), DISPLAY_FAILURE, DISPLAY_LOGE("can not set dpms"));
++    explicitlyOff_ = dmps == DRM_MODE_DPMS_OFF;
+     mDpmsState = dmps;
+     return DISPLAY_SUCCESS;
+ }
+--- a/display_device/hdi_drm_composition.cpp
++++ b/display_device/hdi_drm_composition.cpp
+@@ -269,7 +269,7 @@
+                 ret = ApplyPlane(*layer, *hlayer, *drmPlane, pset);
+                 if (ret != DISPLAY_SUCCESS) {
+                     DISPLAY_LOGE("apply plane failed");
+-                    break;
++                    return ret;
+                 }
+                 /* mark the plane is used by crtc */
+                 drmPlane->BindToPipe(1 << mCrtc->GetPipe());
+@@ -282,6 +282,23 @@
+ 
+ int32_t HdiDrmComposition::Apply(bool modeSet)
+ {
++    // Exynos legacy DPMS can report OFF during self-refresh. Only gate on
++    // a successful explicit power request, serialized with the commit.
++    std::lock_guard<std::mutex> lock(mConnector->panelLock_);
++    if (mConnector->explicitlyOff_) {
++        // No scanout. Return the producer fence instead of a stale CRTC fence.
++        for (auto *layer : mCompLayers) {
++            int acquire = layer->GetAcquireFenceFd();
++            int release = acquire < 0 ? -1 : dup(acquire);
++            if (acquire >= 0 && release < 0) {
++                DISPLAY_LOGE("cannot duplicate off-screen fence errno %{public}d", errno);
++                return DISPLAY_FAILURE;
++            }
++            layer->SetReleaseFence(release);
++        }
++        DISPLAY_LOGI("Panther skipped scanout while panel off");
++        return DISPLAY_SUCCESS;
++    }
+     uint64_t crtcOutFence = -1;
+     int ret = 0;
+     std::unique_ptr<DrmModeBlock> modeBlock;
+@@ -311,7 +328,10 @@
+         mConnector->GetId(), mConnector->GetEncoderId());
+ 
+     /*  Bind the plane not used by other crtcs to the crtc. */
+-    FindPlaneAndApply(atomicReqPtr.Get());
++    ret = FindPlaneAndApply(atomicReqPtr.Get());
++    if (ret != DISPLAY_SUCCESS) {
++        return ret;
++    }
+     /* Remove useless planes from the drm */
+     RemoveUnusePlane(atomicReqPtr.Get());
+ 

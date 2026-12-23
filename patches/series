@@ -68,3 +68,11 @@ foundation/graphic/graphic_2d 0065-raster-buffer.patch
 foundation/multimedia/media_library 0066-media-thermal-level.patch
 foundation/resourceschedule/memmgr 0067-panther-memcg.patch
 foundation/communication/dhcp 0068-arp-bound-address.patch
+foundation/window/window_manager 0069-window-display-id.patch
+foundation/multimodalinput/input 0070-lock-back-gesture.patch
+foundation/multimedia/media_library 0071-media-empty-batches.patch
+foundation/multimedia/media_library 0072-media-kv-destructor.patch
+foundation/bundlemanager/bundle_framework 0073-bms-optional-profile.patch
+base/inputmethod/imf 0074-imf-default-group.patch
+foundation/communication/wifi 0075-wifi-link-redaction.patch
+foundation/graphic/graphic_2d 0076-snapshot-raster.patch

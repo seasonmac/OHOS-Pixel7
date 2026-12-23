@@ -1,0 +1,46 @@
+--- a/device/qemu/common/virt_full/hardware/display/src/display_gralloc/display_gralloc_gbm.cpp
++++ b/device/qemu/common/virt_full/hardware/display/src/display_gralloc/display_gralloc_gbm.cpp
+@@ -251,7 +251,7 @@
+     int ret;
+     do {
+         ret = ioctl(handle->fd, DMA_BUF_IOCTL_SYNC, &syncPrm);
+-    } while ((retry--) && (ret != -EAGAIN) && (ret != -EINTR));
++    } while (ret < 0 && (errno == EAGAIN || errno == EINTR) && retry-- > 0);
+ 
+     if (ret < 0) {
+         DISPLAY_LOGE("sync failed");
+@@ -267,7 +267,7 @@
+     bufferHandle->reserveFds = 0;
+     bufferHandle->reserveInts = 0;
+     bufferHandle->stride = hdi_gbm_bo_get_stride(bo);
+-    bufferHandle->width = hdi_gbm_bo_get_width(bo);
++    bufferHandle->width = info->width;
+     bufferHandle->height = hdi_gbm_bo_get_height(bo);
+     bufferHandle->usage = info->usage;
+     bufferHandle->format = info->format;
+@@ -290,8 +290,24 @@
+     GrallocManager *grallocManager = GetGrallocManager();
+     DISPLAY_CHK_RETURN((grallocManager == nullptr), HDF_ERR_INVALID_PARAM, DISPLAY_LOGE("gralloc manager failed");
+         GRALLOC_UNLOCK());
++    // Mali linear RGBA imports require a 64-byte row pitch. The visible
++    // width stays unchanged, including for a 1080-pixel producer.
++    uint32_t storageWidth = info->width;
++    constexpr uint64_t gpuUsage = (1ULL << 8) | (1ULL << 9) | (1ULL << 10);
++    const bool rgba = info->format == PIXEL_FMT_RGBA_8888 || info->format == PIXEL_FMT_BGRA_8888 ||
++        info->format == PIXEL_FMT_RGBX_8888 || info->format == PIXEL_FMT_BGRX_8888;
++    if (rgba && !(info->usage & (1ULL << 11)) && (info->usage & gpuUsage) && storageWidth <= UINT32_MAX - 15U) {
++        storageWidth = (storageWidth + 15U) & ~15U;
++    }
++    // Both linear 4:2:0 planes share the byte pitch. Keep the logical
++    // dimensions for the decoder and place UV at pitch * visible height.
++    const bool yuv = info->format == PIXEL_FMT_YCBCR_420_SP || info->format == PIXEL_FMT_YCRCB_420_SP;
++    if (yuv && !(info->usage & (1ULL << 11)) && !((info->width | info->height) & 1U) &&
++        storageWidth <= UINT32_MAX - 63U) {
++        storageWidth = (storageWidth + 63U) & ~63U;
++    }
+     struct gbm_bo *bo =
+-        hdi_gbm_bo_create(grallocManager->gbmDevice, info->width, info->height, drmFmt, ConvertUsageToGbm(info->usage));
++        hdi_gbm_bo_create(grallocManager->gbmDevice, storageWidth, info->height, drmFmt, ConvertUsageToGbm(info->usage));
+     DISPLAY_CHK_RETURN((bo == nullptr), HDF_DEV_ERR_NO_MEMORY, DISPLAY_LOGE("gbm create bo failed"); \
+         GRALLOC_UNLOCK());
+ 

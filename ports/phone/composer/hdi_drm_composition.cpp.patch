@@ -1,0 +1,136 @@
+--- a/device/qemu/common/virt_full/hardware/display/src/display_device/hdi_drm_composition.cpp
++++ b/device/qemu/common/virt_full/hardware/display/src/display_device/hdi_drm_composition.cpp
+@@ -15,6 +15,9 @@
+ 
+ #include "hdi_drm_composition.h"
+ #include <cerrno>
++#include <sys/ioctl.h>
++#include <linux/dma-buf.h>
++#include <time.h>
+ #include "hdi_drm_layer.h"
+ 
+ namespace OHOS {
+@@ -49,7 +52,14 @@
+     // now we do not surpport present direct
+     DISPLAY_LOGD();
+     mCompLayers.clear();
+-    mCompLayers.push_back(&clientLayer);
++    if (layers.size()==1 && layers[0]->GetDeviceSelect()==COMPOSITION_DEVICE &&
++        layers[0]->GetCurrentBuffer()!=nullptr) {
++        mCompLayers.push_back(layers[0]);
++        static unsigned int count=0;
++        if (++count%120==1) DISPLAY_LOGE("PantherScanout frame=%{public}u",count);
++    } else {
++        mCompLayers.push_back(&clientLayer);
++    }
+     return DISPLAY_SUCCESS;
+ }
+ 
+@@ -126,6 +136,31 @@
+     HdiLayerBuffer *layerBuffer = hlayer.GetCurrentBuffer();
+     int32_t bufferW = layerBuffer->GetWight();
+     int32_t bufferH = layerBuffer->GetHeight();
++    // The FB retains the 1088-wide pitch. Crop padding on the fixed 1080-wide DSI panel.
++    if (bufferW == 1088 && bufferH == 2400 && layerBuffer->GetStride() == 4352) {
++        bufferW = 1080;
++        // Only the linear, non-protected Panther raster target. Fence-bearing
++        // producers retain normal DRM synchronization. WRITE avoids invalidating
++        // dirty CPU cache lines before the final device handoff on arm64.
++        if (fenceFd < 0 && layerBuffer->GetFormat() == PIXEL_FMT_RGBA_8888 &&
++            !(layerBuffer->mHandle.usage & HBM_USE_PROTECTED)) {
++            int fd = layerBuffer->GetFb();
++            auto sync = [fd](uint64_t flags) {
++                struct dma_buf_sync op = {flags};
++                int rc;
++                do { rc = ioctl(fd, DMA_BUF_IOCTL_SYNC, &op); }
++                while (rc < 0 && (errno == EINTR || errno == EAGAIN));
++                return rc;
++            };
++            if (sync(DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE) != 0 ||
++                sync(DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE) != 0) {
++                DISPLAY_LOGE("R144 cache sync failed errno=%{public}d", errno);
++                return DISPLAY_FAILURE;
++            }
++            static unsigned count144 = 0;
++            if (++count144 % 120 == 1) DISPLAY_LOGI("R144 synced frame=%{public}u", count144);
++        }
++    }
+ 
+     DISPLAY_LOGD();
+     if (propId != 0) {
+@@ -234,7 +269,7 @@
+                 ret = ApplyPlane(*layer, *hlayer, *drmPlane, pset);
+                 if (ret != DISPLAY_SUCCESS) {
+                     DISPLAY_LOGE("apply plane failed");
+-                    break;
++                    return ret;
+                 }
+                 /* mark the plane is used by crtc */
+                 drmPlane->BindToPipe(1 << mCrtc->GetPipe());
+@@ -247,6 +282,23 @@
+ 
+ int32_t HdiDrmComposition::Apply(bool modeSet)
+ {
++    // Exynos legacy DPMS can report OFF during self-refresh. Only gate on
++    // a successful explicit power request, serialized with the commit.
++    std::lock_guard<std::mutex> lock(mConnector->panelLock_);
++    if (mConnector->explicitlyOff_) {
++        // No scanout. Return the producer fence instead of a stale CRTC fence.
++        for (auto *layer : mCompLayers) {
++            int acquire = layer->GetAcquireFenceFd();
++            int release = acquire < 0 ? -1 : dup(acquire);
++            if (acquire >= 0 && release < 0) {
++                DISPLAY_LOGE("cannot duplicate off-screen fence errno %{public}d", errno);
++                return DISPLAY_FAILURE;
++            }
++            layer->SetReleaseFence(release);
++        }
++        DISPLAY_LOGI("Panther skipped scanout while panel off");
++        return DISPLAY_SUCCESS;
++    }
+     uint64_t crtcOutFence = -1;
+     int ret = 0;
+     std::unique_ptr<DrmModeBlock> modeBlock;
+@@ -276,7 +328,10 @@
+         mConnector->GetId(), mConnector->GetEncoderId());
+ 
+     /*  Bind the plane not used by other crtcs to the crtc. */
+-    FindPlaneAndApply(atomicReqPtr.Get());
++    ret = FindPlaneAndApply(atomicReqPtr.Get());
++    if (ret != DISPLAY_SUCCESS) {
++        return ret;
++    }
+     /* Remove useless planes from the drm */
+     RemoveUnusePlane(atomicReqPtr.Get());
+ 
+@@ -292,9 +347,28 @@
+     DISPLAY_CHK_RETURN((ret < 0), DISPLAY_FAILURE,
+         DISPLAY_LOGE("can not add the active prop errno %{public}d", errno));
+ 
+-    uint32_t flags = DRM_MODE_ATOMIC_NONBLOCK;
+-
++    // Wait for the preceding page flip before accepting the next frame.
++    // NONBLOCK was returning EBUSY on consecutive Panther submissions.
++    uint32_t flags = 0;
++
++    // A blocking Exynos commit returns near FRAMESTART, several ms before FRAMEDONE.
++    // Avoid submitting during the tail of that scanout. Never delay a frame after idle.
++    auto mono126 = []() -> int64_t {
++        struct timespec now {};
++        clock_gettime(CLOCK_MONOTONIC, &now);
++        return static_cast<int64_t>(now.tv_sec) * 1000000000LL + now.tv_nsec;
++    };
++    const int64_t ready126 = lastScanoutNs126_ + 5600000LL;
++    const int64_t now126 = mono126();
++    if (!modeSet && ready126 > now126 && ready126 - now126 <= 5600000LL) {
++        struct timespec deadline {static_cast<time_t>(ready126 / 1000000000LL),
++            static_cast<long>(ready126 % 1000000000LL)};
++        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &deadline, nullptr) == EINTR) {}
++    }
+     ret = drmModeAtomicCommit(drmFd, atomicReqPtr.Get(), flags, nullptr);
++    if (ret == 0) {
++        lastScanoutNs126_ = mono126();
++    }
+     DISPLAY_CHK_RETURN((ret != 0), DISPLAY_FAILURE,
+         DISPLAY_LOGE("drmModeAtomicCommit failed %{public}d errno %{public}d", ret, errno));
+     // set the release fence

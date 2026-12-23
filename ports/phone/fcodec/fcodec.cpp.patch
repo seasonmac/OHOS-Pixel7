@@ -1,0 +1,490 @@
+--- a/foundation/multimedia/av_codec/services/engine/codec/video/fcodec/fcodec.cpp
++++ b/foundation/multimedia/av_codec/services/engine/codec/video/fcodec/fcodec.cpp
+@@ -14,6 +14,7 @@
+  */
+ 
+ #include "fcodec.h"
++#include "panther_mfc.h"
+ #include <iostream>
+ #include <set>
+ #include <thread>
+@@ -25,6 +26,7 @@
+ #include "securec.h"
+ #include "avcodec_trace.h"
+ #include "avcodec_log.h"
++#include "producer.h"
+ #include "utils.h"
+ #include "avcodec_codec_name.h"
+ #include "dma_swap.h"
+@@ -68,6 +70,35 @@
+ #define DMA_BUF_SET_LEAK_TYPE _IOW(DMA_BUF_BASE, 5, const char *)
+ } // namespace
+ using namespace OHOS::Media;
++class MfcAdapter {
++public:
++    PantherMfc device;
++    int frames = 0;
++    int Receive(AVFrame* frame)
++    {
++        av_frame_unref(frame);
++        int rc = device.receive([&](unsigned w, unsigned h, const uint8_t *y, unsigned ys,
++                const uint8_t *uv, unsigned uvs, int64_t pts) -> int {
++            frame->width = w;
++            frame->height = h;
++            frame->format = AV_PIX_FMT_NV12;
++            frame->pts = pts;
++            int ret = av_frame_get_buffer(frame, 32);
++            if (ret < 0) return ret;
++            for (unsigned j = 0; j < h; j++) {
++                std::copy_n(y+j*ys, w, frame->data[0]+j*frame->linesize[0]);
++            }
++            for (unsigned j = 0; j < h/2; j++) {
++                std::copy_n(uv+j*uvs, w, frame->data[1]+j*frame->linesize[1]);
++            }
++            if (++frames == 1 || frames % 60 == 0) {
++                AVCODEC_LOGI("PantherMFC decoded %{public}d %{public}ux%{public}u", frames, w, h);
++            }
++            return 0;
++        });
++        return rc == -EPIPE ? AVERROR_EOF : rc;
++    }
++};
+ using FMTKey = Media::Tag;
+ 
+ FCodec::FCodec(const std::string &name) : codecName_(name), state_(State::UNINITIALIZED)
+@@ -152,7 +183,7 @@
+     std::string fcodecName;
+     std::string_view mime;
+     for (uint32_t i = 0; i < SUPPORT_VCODEC_NUM; ++i) {
+-        if (SUPPORT_VCODEC[i].codecName == codecName_) {
++        if (SUPPORT_VCODEC[i].codecName == codecName_ || (codecName_ == "OMX.Exynos.AVC.Decoder" && SUPPORT_VCODEC[i].codecName == AVCodecCodecName::VIDEO_DECODER_AVC_NAME)) {
+             fcodecName = SUPPORT_VCODEC[i].ffmpegCodec;
+             mime = SUPPORT_VCODEC[i].mimeType;
+             break;
+@@ -433,7 +464,15 @@
+     CHECK_AND_RETURN_RET_LOG(callback_ != nullptr, AVCS_ERR_INVALID_OPERATION, "Start codec failed: callback is null");
+     CHECK_AND_RETURN_RET_LOG((state_ == State::CONFIGURED || state_ == State::FLUSHED), AVCS_ERR_INVALID_STATE,
+                              "Start codec failed: not in Configured or Flushed state");
+-    if (state_ != State::FLUSHED) {
++    if (codecName_ == "OMX.Exynos.AVC.Decoder") {
++        panther_ = std::make_shared<MfcAdapter>();
++        int status = panther_->device.init(width_, height_);
++        CHECK_AND_RETURN_RET_LOG(status == 0, AVCS_ERR_UNKNOWN, "PantherMFC init %{public}d", status);
++        if (avCodecContext_->extradata && avCodecContext_->extradata_size > 0) {
++            status = panther_->device.send(avCodecContext_->extradata, avCodecContext_->extradata_size, 0);
++            CHECK_AND_RETURN_RET_LOG(status == 0, AVCS_ERR_UNKNOWN, "PantherMFC config %{public}d", status);
++        }
++    } else if (state_ != State::FLUSHED) {
+         CHECK_AND_RETURN_RET_LOG(avcodec_open2(avCodecContext_.get(), avCodec_.get(), nullptr) == 0, AVCS_ERR_UNKNOWN,
+                                  "Start codec failed: cannot open avcodec");
+     }
+@@ -451,6 +490,30 @@
+         CHECK_AND_RETURN_RET_LOG(ret == AVCS_ERR_OK, ret, "Start codec failed: cannot allocate buffers");
+         isBufferAllocated_ = true;
+     }
++    if (panther_ && sInfo_.surface && fDecInfo_.processName == "com.wathinst.ohbili") {
++        auto partner = std::make_shared<Sa30Producer>(sInfo_.surface, fDecInfo_.pid, instanceId_);
++        if (avCodecContext_->extradata && avCodecContext_->extradata_size > 0) {
++            partner->configure(avCodecContext_->extradata, avCodecContext_->extradata_size);
++        }
++        std::vector<std::shared_ptr<Sa30Producer>> done;
++        {
++            std::lock_guard<std::mutex> guard(outputMutex_);
++            auto old = std::atomic_exchange(&sa30_, partner);
++            if (old) {
++                old->cancel();
++                retiring_.push_back(old);
++            }
++            for (auto it = retiring_.begin(); it != retiring_.end();) {
++                if ((*it)->drained()) {
++                    done.push_back(*it);
++                    it = retiring_.erase(it);
++                } else {
++                    ++it;
++                }
++            }
++            if (retiring_.size() >= 3) partner->cancel();
++        }
++    }
+     InitBuffers();
+     isSendEos_ = false;
+     sendTask_->Start();
+@@ -539,10 +602,11 @@
+ {
+     AVCODEC_SYNC_TRACE;
+     CHECK_AND_RETURN_RET_LOG((IsActive()), AVCS_ERR_INVALID_STATE, "Stop codec failed: not in executing state");
++    if (auto sa30 = std::atomic_load(&sa30_)) sa30->cancel();
+     state_ = State::STOPPING;
+     AVCODEC_LOGI("step into STOPPING status");
+     StopThread();
+-    avcodec_close(avCodecContext_.get());
++    if (panther_) { panther_.reset(); } else { avcodec_close(avCodecContext_.get()); }
+     ResetContext(false);
+     ReleaseBuffers();
+     state_ = State::CONFIGURED;
+@@ -555,6 +619,9 @@
+     AVCODEC_SYNC_TRACE;
+     CHECK_AND_RETURN_RET_LOG((state_ == State::RUNNING || state_ == State::EOS), AVCS_ERR_INVALID_STATE,
+                              "%{public}s Flush codec failed: not in running or Eos state", decName_.c_str());
++    if (auto sa30 = std::atomic_load(&sa30_)) {
++        sa30->cancel();
++    }
+     state_ = State::FLUSHING;
+     AVCODEC_LOGI("%{public}s step into FLUSHING status", decName_.c_str());
+     std::unique_lock<std::mutex> sLock(sendMutex_);
+@@ -569,8 +636,9 @@
+     codecAvailQue_->SetActive(false, false);
+     receiveTask_->Pause();
+ 
+-    avcodec_flush_buffers(avCodecContext_.get());
++    if (!panther_) { avcodec_flush_buffers(avCodecContext_.get()); }
+     ResetContext(false);
++    panther_.reset();
+     FlushBuffers();
+     state_ = State::FLUSHED;
+     AVCODEC_LOGI("%{public}s Flush codec successful, state: Flushed", decName_.c_str());
+@@ -591,9 +659,12 @@
+ 
+ void FCodec::ReleaseResource()
+ {
++    if (auto sa30 = std::atomic_load(&sa30_)) {
++        sa30->cancel();
++    }
+     StopThread();
+     if (avCodecContext_ != nullptr) {
+-        avcodec_close(avCodecContext_.get());
++        if (panther_) { panther_.reset(); } else { avcodec_close(avCodecContext_.get()); }
+         ResetContext();
+     }
+     ReleaseBuffers();
+@@ -819,6 +890,13 @@
+ void FCodec::OnSurfaceBufferAvailable(SurfaceBufferInfo &bufInfo)
+ {
+     CHECK_AND_RETURN_LOG(bufInfo.buf != nullptr, "Surface buffer is nullptr!");
++    auto sa30 = std::atomic_load(&sa30_);
++    for (const auto &old : retiring_) {
++        if (old->released(bufInfo.buf, bufInfo.fence)) return;
++    }
++    if (sa30 && sa30->released(bufInfo.buf, bufInfo.fence)) {
++        return;
++    }
+     uint32_t bufIdx = static_cast<uint32_t>(buffers_[INDEX_OUTPUT].size());
+     if (seqNumToFbufMap_.count(bufInfo.seqNum) == 0) {
+         AVCODEC_LOGI("surface buffer %{public}u not in map", bufInfo.seqNum);
+@@ -843,6 +921,9 @@
+         return;
+     }
+     std::shared_ptr<FSurfaceMemory> surfaceMemory = buffers_[INDEX_OUTPUT][bufIdx]->sMemory_;
++    if (codecName_ == "OMX.Exynos.AVC.Decoder" && fDecInfo_.processName == "com.wathinst.ohbili") {
++        AVCODEC_LOGI("SA30V RETURN id=%{public}d slot=%{public}u seq=%{public}u", instanceId_, bufIdx, bufInfo.seqNum);
++    }
+     surfaceMemory->SetSurfaceBuffer(bufInfo.buf, Owner::OWNED_BY_CODEC, bufInfo.fence);
+     buffers_[INDEX_OUTPUT][bufIdx]->format_ = sInfo_.requestConfig.format;
+     buffers_[INDEX_OUTPUT][bufIdx]->usage_ = sInfo_.requestConfig.usage,
+@@ -1028,6 +1109,10 @@
+         buffers_[INDEX_OUTPUT].emplace_back(buf);
+     }
+     uint32_t outputBufferNum = static_cast<uint32_t>(buffers_[INDEX_OUTPUT].size());
++    if (codecName_ == "OMX.Exynos.AVC.Decoder" && fDecInfo_.processName == "com.wathinst.ohbili") {
++        AVCODEC_LOGI("SA30V POOL id=%{public}d count=%{public}u in=%{public}u",
++            instanceId_, outputBufferNum, static_cast<unsigned>(buffers_[INDEX_INPUT].size()));
++    }
+     CHECK_AND_RETURN_RET_LOG(outputBufferNum == outputBufferCnt_, AVCS_ERR_UNKNOWN,
+                              "Only alloc %{public}u buffers, less %{public}u", outputBufferNum, outputBufferCnt_);
+     return AVCS_ERR_OK;
+@@ -1196,6 +1281,9 @@
+ 
+ void FCodec::ReleaseBuffers()
+ {
++    if (auto sa30 = std::atomic_load(&sa30_)) {
++        sa30->cancel();
++    }
+     ResetData();
+     if (!isBufferAllocated_) {
+         return;
+@@ -1245,6 +1333,13 @@
+ 
+     inputBuffer->owner_ = Owner::OWNED_BY_CODEC;
+     std::shared_ptr<AVBuffer> &inputAVBuffer = inputBuffer->avBuffer_;
++    if (codecName_ == "OMX.Exynos.AVC.Decoder" && fDecInfo_.processName == "com.wathinst.ohbili") {
++        AVCODEC_LOGI("SA30V IN id=%{public}d slot=%{public}u pts=%{public}lld size=%{public}d "
++            "offset=%{public}d flags=%{public}u eos=%{public}d", instanceId_, index,
++            static_cast<long long>(inputAVBuffer->pts_), inputAVBuffer->memory_->GetSize(),
++            inputAVBuffer->memory_->GetOffset(), static_cast<unsigned>(inputAVBuffer->flag_),
++            !!(inputAVBuffer->flag_ & AVCODEC_BUFFER_FLAG_EOS));
++    }
+     if (synIndex_) {
+         const std::shared_ptr<AVBuffer> &curAVBuffer = buffers_[INDEX_INPUT][synIndex_.value()]->avBuffer_;
+         int32_t curAVBufferSize = curAVBuffer->memory_->GetSize();
+@@ -1286,6 +1381,47 @@
+ void FCodec::SendFrame()
+ {
+     CHECK_AND_RETURN_LOG_LIMIT(state_ != State::STOPPING && state_ != State::FLUSHING, LOG_FREQUENCE, "Invalid state");
++    auto sa30 = std::atomic_load(&sa30_);
++    if (state_ == State::RUNNING && panther_ && sa30 && sa30->delayed()) {
++        int rc = sa30->pump([&](const uint8_t *data, uint32_t size, int64_t pts) {
++            std::lock_guard<std::mutex> guard(syncMutex_);
++            return panther_->device.send(data, size, pts);
++        });
++        if (rc < 0) {
++            state_ = State::ERROR;
++            callback_->OnError(AVCODEC_ERROR_EXTEND_START, AVCS_ERR_UNKNOWN);
++            return;
++        }
++        if (rc) recvCv_.notify_one();
++        if (isSendEos_ || inputAvailQue_->Size() == 0u) {
++            std::this_thread::sleep_for(std::chrono::milliseconds(DEFAULT_TRY_DECODE_TIME));
++            return;
++        }
++        uint32_t slot = inputAvailQue_->Front();
++        if (state_ != State::RUNNING || slot >= buffers_[INDEX_INPUT].size()) return;
++        const auto &input = buffers_[INDEX_INPUT][slot];
++        const auto &au = input->avBuffer_;
++        auto memory = au->memory_;
++        bool eos = (au->flag_ & AVCODEC_BUFFER_FLAG_EOS) != 0;
++        auto size = memory->GetSize();
++        if (memory->GetOffset() != 0 || size < 0 || size > memory->GetCapacity() ||
++            (eos && size != 0) || (!eos && (!size || !memory->GetAddr() || size > (4 << 20)))) {
++            state_ = State::ERROR;
++            callback_->OnError(AVCODEC_ERROR_EXTEND_START, AVCS_ERR_UNKNOWN);
++            return;
++        }
++        if (!sa30->store(eos ? nullptr : memory->GetAddr(), size, au->pts_, au->flag_, eos)) {
++            std::this_thread::sleep_for(std::chrono::milliseconds(DEFAULT_TRY_DECODE_TIME));
++            return;
++        }
++        AVCODEC_LOGI("SA30A queued slot=%{public}u pts=%{public}lld eos=%{public}d", slot,
++            static_cast<long long>(au->pts_), eos);
++        inputAvailQue_->Pop();
++        isSendEos_ = eos;
++        input->owner_ = Owner::OWNED_BY_USER;
++        callback_->OnInputBufferAvailable(slot, au);
++        return;
++    }
+     if (state_ != State::RUNNING || isSendEos_ || inputAvailQue_->Size() == 0u) {
+         std::this_thread::sleep_for(std::chrono::milliseconds(DEFAULT_TRY_DECODE_TIME));
+         return;
+@@ -1308,7 +1444,12 @@
+         avPacket_->pts = inputAVBuffer->pts_;
+     }
+     std::unique_lock<std::mutex> sLock(syncMutex_);
+-    int ret = avcodec_send_packet(avCodecContext_.get(), avPacket_.get());
++    int ret = panther_ ? panther_->device.send(avPacket_->data, avPacket_->size, avPacket_->pts) : avcodec_send_packet(avCodecContext_.get(), avPacket_.get());
++    if (ret == 0 && sa30 && panther_) {
++        sa30->record(panther_->device.issuedCookie(), avPacket_->data, avPacket_->size, avPacket_->pts,
++            inputAVBuffer->flag_, (inputAVBuffer->flag_ & AVCODEC_BUFFER_FLAG_EOS) != 0, width_, height_);
++        panther_->device.compareFrames = sa30->captures(0);
++    }
+     sLock.unlock();
+     if (ret == 0 || ret == AVERROR_INVALIDDATA) {
+         EXPECT_AND_LOGD(ret == AVERROR_INVALIDDATA, "ffmpeg ret = %{public}s", AVStrError(ret).c_str());
+@@ -1387,7 +1528,7 @@
+         }
+         if (ret == AVERROR_EOF) {
+             std::unique_lock<std::mutex> sLock(syncMutex_);
+-            avcodec_flush_buffers(avCodecContext_.get());
++            if (!panther_) { avcodec_flush_buffers(avCodecContext_.get()); }
+             sLock.unlock();
+         } else {
+             if (isSendWait_) {
+@@ -1395,6 +1536,12 @@
+                 isSendWait_ = false;
+                 sendCv_.notify_one();
+             }
++        }
++        if (codecName_ == "OMX.Exynos.AVC.Decoder" && fDecInfo_.processName == "com.wathinst.ohbili") {
++            AVCODEC_LOGI("SA30V OUT id=%{public}d slot=%{public}u pts=%{public}lld size=%{public}d "
++                "flags=%{public}u eos=%{public}d", instanceId_, index,
++                static_cast<long long>(frameBuffer->avBuffer_->pts_), frameBuffer->avBuffer_->memory_->GetSize(),
++                static_cast<unsigned>(frameBuffer->avBuffer_->flag_), ret == AVERROR_EOF);
+         }
+         callback_->OnOutputBufferAvailable(index,
+                                            sInfo_.surface ? outAVBuffer4Surface_[index] : frameBuffer->avBuffer_);
+@@ -1540,7 +1687,7 @@
+     }
+     CHECK_AND_RETURN_LOG(state_ == State::RUNNING, "Not in running state");
+     std::unique_lock<std::mutex> sLock(syncMutex_);
+-    int ret = avcodec_receive_frame(avCodecContext_.get(), cachedFrame_.get());
++    int ret = panther_ ? panther_->Receive(cachedFrame_.get()) : avcodec_receive_frame(avCodecContext_.get(), cachedFrame_.get());
+     sLock.unlock();
+     int32_t status = AVCS_ERR_OK;
+     auto index = codecAvailQue_->Front();
+@@ -1550,6 +1697,8 @@
+         if (DecodedFrameProcess(index) == AVCS_ERR_OK) {
+             CHECK_AND_RETURN_LOG(state_ == State::RUNNING, "Not in running state");
+             frameBuffer = buffers_[INDEX_OUTPUT][index];
++            frameBuffer->cookie = panther_ ? panther_->device.verifiedCookie : 0;
++            frameBuffer->digest = panther_ ? panther_->device.frameDigest : 0;
+             status = FillFrameBuffer(frameBuffer);
+         } else {
+             CHECK_AND_RETURN_LOG(state_ == State::RUNNING, "Not in running state");
+@@ -1560,9 +1709,38 @@
+         frameBuffer->avBuffer_->flag_ = AVCODEC_BUFFER_FLAG_NONE;
+     } else if (ret == AVERROR_EOF) {
+         AVCODEC_LOGI("Receive eos");
++        frameBuffer->cookie = 0;
+         frameBuffer->avBuffer_->flag_ = AVCODEC_BUFFER_FLAG_EOS;
+         frameBuffer->avBuffer_->memory_->SetSize(0);
+-        state_ = State::EOS;
++        // Only park the decoder receive task. The client can still render/free
++        // all outstanding slots, and the Surface worker continues polling.
++        auto partner = std::atomic_load(&sa30_);
++        if (partner && partner->accept()) {
++            AVCODEC_LOGI("SA30B hold EOS codec=%{public}d", instanceId_);
++            bool sealed = false;
++            int64_t elapsed = 0;
++            auto last = VideoPool::MonoUs();
++            while (state_ == State::RUNNING && partner->accept() && !partner->endReady()) {
++                if (!sealed) {
++                    std::lock_guard<std::mutex> guard(outputMutex_);
++                    sealed = true;
++                    for (const auto &slot : buffers_[INDEX_OUTPUT]) {
++                        if (slot && slot->owner_ == Owner::OWNED_BY_USER) sealed = false;
++                    }
++                    if (sealed) partner->requestEnd();
++                }
++                auto now = VideoPool::MonoUs();
++                if (!partner->endPaused()) elapsed += now - last;
++                last = now;
++                if (elapsed >= 30000000) break;
++                std::this_thread::sleep_for(std::chrono::milliseconds(5));
++            }
++            if (state_ != State::RUNNING || partner->retired() || std::atomic_load(&sa30_) != partner) return;
++            AVCODEC_LOGI("SA30B release EOS codec=%{public}d drained=%{public}d waited_us=%{public}lld",
++                instanceId_, static_cast<int>(partner->endReady()), static_cast<long long>(elapsed));
++        }
++        State expected = State::RUNNING;
++        if (!state_.compare_exchange_strong(expected, State::EOS)) return;
+     } else if (ret == AVERROR(EAGAIN)) {
+         std::unique_lock<std::mutex> sendLock(sendMutex_);
+         if (isSendWait_ || isSendEos_) {
+@@ -1571,7 +1749,7 @@
+         }
+         sendLock.unlock();
+         std::unique_lock<std::mutex> recvLock(recvMutex_);
+-        recvCv_.wait_for(recvLock, std::chrono::milliseconds(DEFAULT_DECODE_WAIT_TIME));
++        recvCv_.wait_for(recvLock, std::chrono::milliseconds(panther_ ? 2 : DEFAULT_DECODE_WAIT_TIME));
+         return;
+     } else {
+         AVCODEC_LOGE("Cannot recv frame from codec: ffmpeg ret = %{public}s", AVStrError(ret).c_str());
+@@ -1591,6 +1769,13 @@
+     std::shared_ptr<FBuffer> frameBuffer = buffers_[INDEX_OUTPUT][index];
+     oLock.unlock();
+     if (frameBuffer->owner_ == Owner::OWNED_BY_USER) {
++        if (codecName_ == "OMX.Exynos.AVC.Decoder" && fDecInfo_.processName == "com.wathinst.ohbili") {
++            AVCODEC_LOGI("SA30V FREE id=%{public}d slot=%{public}u", instanceId_, index);
++        }
++        auto sa30 = std::atomic_load(&sa30_);
++        if (sa30 && sa30->captures(frameBuffer->cookie) && !(frameBuffer->avBuffer_->flag_ & AVCODEC_BUFFER_FLAG_EOS)) {
++            sa30->decision(frameBuffer->cookie, frameBuffer->digest, frameBuffer->avBuffer_->pts_, false, -1, nullptr);
++        }
+         frameBuffer->owner_ = Owner::OWNED_BY_CODEC;
+         codecAvailQue_->Push(index);
+         return AVCS_ERR_OK;
+@@ -1656,6 +1841,11 @@
+     if (res != OHOS::SurfaceError::SURFACE_ERROR_OK) {
+         AVCODEC_LOGW("Failed to update surface memory: %{public}d", res);
+         return AVCS_ERR_UNKNOWN;
++    }
++    if (codecName_ == "OMX.Exynos.AVC.Decoder" && fDecInfo_.processName == "com.wathinst.ohbili") {
++        AVCODEC_LOGI("SA30V SUBMIT id=%{public}d slot=%{public}u seq=%{public}u pts=%{public}lld desired=%{public}lld",
++            instanceId_, index, surfaceBuffer->GetSeqNum(), static_cast<long long>(flushConfig.timestamp),
++            static_cast<long long>(flushConfig.desiredPresentTimestamp));
+     }
+     surfaceMemory->owner = Owner::OWNED_BY_SURFACE;
+     {
+@@ -1681,7 +1871,31 @@
+     CHECK_AND_RETURN_RET_LOGW(size > 0, AVCS_ERR_OK, "buf(%{public}u) size=%{public}d", index, size);
+     if (frameBuffer->owner_ == Owner::OWNED_BY_USER) {
+         std::shared_ptr<FSurfaceMemory> surfaceMemory = frameBuffer->sMemory_;
++        auto sa30 = std::atomic_load(&sa30_);
++        if (sa30 && sa30->captures(frameBuffer->cookie)) {
++            auto b = surfaceMemory->GetSurfaceBuffer();
++            if (!b) return AVCS_ERR_UNKNOWN;
++            if (surfaceMemory->isAttached) {
++                std::lock_guard<std::mutex> guard(outputMutex_);
++                if (Detach(b) != AVCS_ERR_OK) return AVCS_ERR_UNKNOWN;
++                surfaceMemory->isAttached = false;
++            }
++            int64_t desired = -1;
++            auto &out = outAVBuffer4Surface_[index];
++            if (out->meta_->Find(FMTKey::VIDEO_DECODER_DESIRED_PRESENT_TIMESTAMP) != out->meta_->end()) {
++                out->meta_->Get<FMTKey::VIDEO_DECODER_DESIRED_PRESENT_TIMESTAMP>(desired);
++                out->meta_->Remove(FMTKey::VIDEO_DECODER_DESIRED_PRESENT_TIMESTAMP);
++            }
++            sa30->decision(frameBuffer->cookie, frameBuffer->digest, frameBuffer->avBuffer_->pts_, true, desired, b);
++            frameBuffer->owner_ = Owner::OWNED_BY_CODEC;
++            codecAvailQue_->Push(index);
++            return AVCS_ERR_OK;
++        }
++        if (sa30 && sa30->accept() && AllocateReplacement(index, frameBuffer)) {
++            return AVCS_ERR_OK;
++        }
+         int32_t ret = FlushSurfaceMemory(surfaceMemory, index);
++        if (sa30 && ret == AVCS_ERR_OK) sa30->submitted();
+         EXPECT_AND_LOGW(ret != AVCS_ERR_OK, "Flush surface memory(index=%{public}u) failed: %{public}d", index, ret);
+         frameBuffer->owner_ = Owner::OWNED_BY_SURFACE;
+         AVCODEC_LOGD("Render output buffer with index, index=%{public}u", index);
+@@ -1690,6 +1904,52 @@
+         AVCODEC_LOGE("Failed to render outbuf(%{public}u), owner=%{public}d", index, frameBuffer->owner_.load());
+         return AVCS_ERR_INVALID_VAL;
+     }
++}
++
++bool FCodec::AllocateReplacement(uint32_t index, const std::shared_ptr<FBuffer> &frameBuffer)
++{
++    auto partner = std::atomic_load(&sa30_);
++    if (!partner || !partner->accept()) return false;
++    auto fresh = std::make_shared<FSurfaceMemory>(&sInfo_, fDecInfo_);
++    {
++        std::lock_guard<std::mutex> sLock(surfaceMutex_);
++        if (fresh->AllocSurfaceBuffer(frameBuffer->width_, frameBuffer->height_) != AVCS_ERR_OK) return false;
++    }
++    auto replacement = fresh->GetSurfaceBuffer();
++    auto av = AVBuffer::CreateAVBuffer(replacement);
++    if (!av || !av->memory_) return false;
++    std::unique_lock<std::mutex> oLock(outputMutex_);
++    auto oldMemory = frameBuffer->sMemory_;
++    auto old = oldMemory->GetSurfaceBuffer();
++    if (!old || old->GetUsage() & BUFFER_USAGE_PROTECTED ||
++        old->GetFormat() != replacement->GetFormat() || old->GetStride() != replacement->GetStride() ||
++        old->GetWidth() != replacement->GetWidth() || old->GetHeight() != replacement->GetHeight()) return false;
++    if (oldMemory->isAttached) {
++        if (Detach(old) != AVCS_ERR_OK) return false;
++        oldMemory->isAttached = false;
++    }
++    seqNumToFbufMap_.erase(old->GetSeqNum());
++    int64_t desired = -1;
++    auto &out = outAVBuffer4Surface_[index];
++    if (out->meta_->Find(FMTKey::VIDEO_DECODER_DESIRED_PRESENT_TIMESTAMP) != out->meta_->end()) {
++        out->meta_->Get<FMTKey::VIDEO_DECODER_DESIRED_PRESENT_TIMESTAMP>(desired);
++    }
++    if (!partner->enqueue(out->pts_, desired, old)) {
++        seqNumToFbufMap_[old->GetSeqNum()] = index;
++        return false;
++    }
++    if (desired != -1) out->meta_->Remove(FMTKey::VIDEO_DECODER_DESIRED_PRESENT_TIMESTAMP);
++    {
++        std::lock_guard<std::mutex> mLock(renderBufferMapMutex_);
++        renderSurfaceBufferMap_.erase(index);
++    }
++    frameBuffer->sMemory_ = fresh;
++    frameBuffer->avBuffer_ = av;
++    seqNumToFbufMap_[replacement->GetSeqNum()] = index;
++    frameBuffer->owner_ = Owner::OWNED_BY_CODEC;
++    oLock.unlock();
++    codecAvailQue_->Push(index);
++    return true;
+ }
+ 
+ int32_t FCodec::ReplaceOutputSurfaceWhenRunning(sptr<Surface> newSurface)
+@@ -1702,6 +1962,9 @@
+     AVCODEC_LOGI("Begin to switch surface %{public}" PRIu64 " -> %{public}" PRIu64 ".", oldId, newId);
+     if (oldId == newId) {
+         return AVCS_ERR_OK;
++    }
++    if (auto sa30 = std::atomic_load(&sa30_)) {
++        sa30->cancel();
+     }
+     int32_t ret = RegisterListenerToSurface(newSurface);
+     CHECK_AND_RETURN_RET_LOG(ret == GSERROR_OK, ret,

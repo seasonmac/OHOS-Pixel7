@@ -1,0 +1,28 @@
+--- a/device/qemu/common/virt_full/hardware/display/src/display_device/drm_connector.h
++++ b/device/qemu/common/virt_full/hardware/display/src/display_device/drm_connector.h
+@@ -15,6 +15,7 @@
+ 
+ #ifndef DRM_CONNECTOR_H
+ #define DRM_CONNECTOR_H
++#include <mutex>
+ #include <string>
+ #include <unordered_map>
+ #include <vector>
+@@ -99,6 +100,7 @@
+     int32_t GetModeFromId(int32_t id, DrmMode &mode);
+     uint64_t GetDpmsState() const
+     {
++        std::lock_guard<std::mutex> lock(panelLock_);
+         return mDpmsState;
+     }
+     int32_t SetDpmsState(uint64_t dmps);
+@@ -127,6 +129,9 @@
+     std::string mName;
+     drmModeConnection mConnectState;
+     uint32_t mPropDpmsId = DRM_INVALID_ID;
++    friend class HdiDrmComposition;
++    mutable std::mutex panelLock_;
++    bool explicitlyOff_ = false;
+     uint64_t mDpmsState = 0;
+     uint32_t mPropCrtcId = DRM_INVALID_ID;
+     uint32_t mPropBrightnessId = DRM_INVALID_ID;

@@ -1,0 +1,16 @@
+# fstab.panther — Pixel 7 (panther) OpenHarmony 7.0 bring-up
+# 分区契约: ohos7-pack-wt/docs/layout-panther.md §3 (Lane C, 已定稿)。
+#   system_a / vendor_a : super 动态分区 (by-name 带 _a 后缀, 活动槽位 a)
+#   userdata            : 物理分区 (无槽位), F2FS
+# 挂载点说明: 契约以分区角色名 "/system" 指代 system_a; OHOS init 实际把 system 镜像
+#   挂到 /usr 并 SwitchRoot 进入 (init_firststage.c; 与 device/board/hihope/rk3568/cfg/
+#   fstab.rk3568、device/qemu/common/virt_full/cfg/fstab.virt 一致)。system.img 根是完整
+#   rootfs (bin->system/bin、init、etc、lib 符号链接 + system/ 目录), 故必须挂 /usr。
+# dm-linear 前置: super 动态分区的 by-name 节点须在首阶段 required 挂载前建立。
+#   wait 标志 (WaitForFile, WAIT_MAX_SECOND) 是预留的就绪等待钩子; dm-linear 映射本身
+#   由启动链 (pack/first-boot lane) 建立 — 见 docs/boot-fix-panther.md「dm-linear 前置步骤」
+#   (待真机验证项)。
+#<src>                          <mnt_point> <type> <mnt_flags and options>      <fs_mgr_flags>
+/dev/block/by-name/system_a     /usr        ext4   ro,barrier=1                 wait,required
+/dev/block/by-name/vendor_a     /vendor     ext4   ro,barrier=1                 wait,required
+/dev/block/by-name/userdata /data f2fs discard,noatime,nosuid,nodev wait

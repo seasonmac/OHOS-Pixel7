@@ -1,0 +1,16 @@
+{
+  "adapterNum": 1,
+  "adapters": [
+    {
+      "name": "primary",
+      "portnum": 1,
+      "port": [
+        {
+          "dir": "PORT_OUT",
+          "id": 0,
+          "name": "AOP"
+        }
+      ]
+    }
+  ]
+}

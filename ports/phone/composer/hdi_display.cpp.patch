@@ -1,0 +1,27 @@
+--- a/device/qemu/common/virt_full/hardware/display/src/display_device/hdi_display.cpp
++++ b/device/qemu/common/virt_full/hardware/display/src/display_device/hdi_display.cpp
+@@ -187,15 +187,21 @@
+         }
+         mChangeLayers.push_back(layer);
+     }
+-    *needFlushFb = true;
++    *needFlushFb = !(layers.size()==1 && layers[0]->GetDeviceSelect()==COMPOSITION_DEVICE);
+     return DISPLAY_SUCCESS;
+ }
+ 
+ int32_t HdiDisplay::Commit(int32_t *fence)
+ {
+     DISPLAY_LOGD();
+-    mComposer->Commit(false);
+-    *fence = dup(mClientLayer->GetReleaseFenceFd());
++    int status=mComposer->Commit(false);
++    if(status!=DISPLAY_SUCCESS){*fence=-1;return status;}
++    auto submitted=mClientLayer.get();
++    if(mLayers.size()==1 && (*mLayers.begin())->GetDeviceSelect()==COMPOSITION_DEVICE){
++        submitted=*mLayers.begin();
++    }
++    int release=submitted->GetReleaseFenceFd();
++    *fence = release>=0 ? dup(release) : -1;
+     DISPLAY_LOGD("the release fence is %{public}d", *fence);
+     return DISPLAY_SUCCESS;
+ }

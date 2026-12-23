@@ -1,0 +1,56 @@
+<?xml version='1.0' encoding='utf-8'?>
+<audioPolicyConfiguration version="1.0">
+    <adapters>
+        <adapter name="primary" supportSelectScene="0">
+            <pipes>
+                <pipe name="primary_output" role="output">
+                    <paProp lib="libmodule-hdi-sink.z.so" role="sink" fixed_latency="1" render_in_idle_state="0" moduleName="Speaker" />
+                    <streamProps>
+                        <streamProp format="s16le" sampleRates="48000" channelLayout="CH_LAYOUT_STEREO" bufferSize="3840" supportDevices="Speaker_Out" />
+                    </streamProps>
+                    <attributes>
+                        <attribute name="preload" value="true" />
+                    <attribute name="flag" value="AUDIO_OUTPUT_FLAG_NORMAL" /></attributes>
+                </pipe>
+                </pipes>
+            <devices>
+                <device name="Speaker_Out" type="DEVICE_TYPE_SPEAKER" pin="PIN_OUT_SPEAKER" role="output" supportPipes="primary_output" />
+                </devices>
+        </adapter>
+        </adapters>
+    <volumeGroups>
+        <groups>
+            <group name="volume_group">
+                <sink name="primary_out" />
+            </group>
+        </groups>
+    </volumeGroups>
+    <interruptGroups>
+        <groups>
+            <group name="interrupt_group">
+                <sink name="primary_out" />
+            </group>
+        </groups>
+    </interruptGroups>
+    <globalConfigs>
+        <defaultOutput adapter="primary" pipe="primary_output" device="Speaker" />
+        <commonConfigs>
+            <attribute name="updateRouteSupport" value="false" />
+        </commonConfigs>
+        <paConfigs>
+            
+            <attribute name="audioLatency" value="90" />
+            
+            <attribute name="sinkLatency" value="40" />
+        </paConfigs>
+        <maxConcurrentInstances>
+            <output>
+                <attribute name="normal" flag="AUDIO_FLAG_NORMAL" value="128" />
+            </output>
+            
+            <input>
+                <attribute name="normal" flag="AUDIO_FLAG_NORMAL" value="16" />
+            </input>
+        </maxConcurrentInstances>
+    </globalConfigs>
+</audioPolicyConfiguration>

@@ -1,0 +1,38 @@
+--- a/foundation/graphic/graphic_2d/rosen/modules/render_service/composer/composer_service/pipeline/rs_render_composer.cpp
++++ b/foundation/graphic/graphic_2d/rosen/modules/render_service/composer/composer_service/pipeline/rs_render_composer.cpp
+@@ -860,7 +860,12 @@
+     std::shared_ptr<RSSurfaceOhos> rsSurface = nullptr;
+ #if (defined RS_ENABLE_GL) && (defined RS_ENABLE_EGLIMAGE)
+     if (RSSystemProperties::GetGpuApiType() == GpuApiType::OPENGL) {
+-        rsSurface = std::make_shared<RSSurfaceOhosGl>(surface);
++        auto context = uniRenderEngine_ ? uniRenderEngine_->GetRenderContext() : nullptr;
++        if (context && context->GetDrGPUContext()) {
++            rsSurface = std::make_shared<RSSurfaceOhosGl>(surface);
++        } else {
++            rsSurface = std::make_shared<RSSurfaceOhosRaster>(surface);
++        }
+     }
+ #endif
+ #if (defined RS_ENABLE_VK)
+@@ -940,7 +945,8 @@
+ #endif
+ 
+     RS_LOGD_IF(DEBUG_COMPOSER, "RsDebug Redraw flush frame buffer start");
+-    bool forceCPU = RSBaseRenderEngine::NeedForceCPU(layers);
++    auto context = uniRenderEngine_->GetRenderContext();
++    bool forceCPU = !context || !context->GetDrGPUContext() || RSBaseRenderEngine::NeedForceCPU(layers);
+     std::shared_ptr<Drawing::ColorSpace> drawingColorSpace = nullptr;
+ #ifdef USE_VIDEO_PROCESSING_ENGINE
+     GraphicColorGamut colorGamut = ComputeTargetColorGamut(layers);
+@@ -998,9 +1004,9 @@
+ #endif
+ 
+ #ifdef USE_VIDEO_PROCESSING_ENGINE
+-    uniRenderEngine_->DrawLayers(*canvas, layers, false, composerScreenInfo_, colorGamut, output);
++    uniRenderEngine_->DrawLayers(*canvas, layers, forceCPU, composerScreenInfo_, colorGamut, output);
+ #else
+-    uniRenderEngine_->DrawLayers(*canvas, layers, false, composerScreenInfo_, output);
++    uniRenderEngine_->DrawLayers(*canvas, layers, forceCPU, composerScreenInfo_, output);
+ #endif
+     RedrawScreenRCD(*canvas, layers, Vector2f(composerScreenInfo_.GetRogWidthRatio(),
+         composerScreenInfo_.GetRogHeightRatio()));

@@ -1,0 +1,10 @@
+--- a/foundation/graphic/graphic_2d/rosen/modules/render_service_base/src/platform/ohos/backend/rs_surface_frame_ohos_raster.h
++++ b/foundation/graphic/graphic_2d/rosen/modules/render_service_base/src/platform/ohos/backend/rs_surface_frame_ohos_raster.h
+@@ -47,6 +47,7 @@
+     int32_t GetReleaseFence() const;
+     void SetReleaseFence(const int32_t& fence);
+     friend class RSSurfaceOhosRaster;
++    friend struct NativeFrame;
+ private:
+     sptr<SurfaceBuffer> buffer_;
+     int32_t releaseFence_ = -1;

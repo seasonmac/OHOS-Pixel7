@@ -1,0 +1,22 @@
+--- a/foundation/multimedia/av_codec/services/engine/codec/video/fcodec/include/fcodec.h
++++ b/foundation/multimedia/av_codec/services/engine/codec/video/fcodec/include/fcodec.h
+@@ -74,6 +74,8 @@
+     int32_t Initialize();
+     struct FBuffer {
+     public:
++        int64_t cookie = 0;
++        uint64_t digest = 0;
+         FBuffer() = default;
+         ~FBuffer() = default;
+         std::shared_ptr<AVBuffer> avBuffer_ = nullptr;
+@@ -173,6 +175,10 @@
+     int32_t instanceId_ = -1;
+     std::string decName_;
+     std::string codecName_;
++    std::shared_ptr<class MfcAdapter> panther_;
++    std::shared_ptr<class Sa30Producer> sa30_;
++    std::vector<std::shared_ptr<class Sa30Producer>> retiring_;
++    bool AllocateReplacement(uint32_t index, const std::shared_ptr<FBuffer> &frameBuffer);
+     std::atomic<State> state_ = State::UNINITIALIZED;
+     Format format_;
+     int32_t width_ = 0;

@@ -1,0 +1,38 @@
+--- a/foundation/multimedia/av_codec/services/engine/codec/video/fcodec/fcodec_capability_register.cpp
++++ b/foundation/multimedia/av_codec/services/engine/codec/video/fcodec/fcodec_capability_register.cpp
+@@ -14,6 +14,7 @@
+  */
+ 
+ #include "fcodec.h"
++#include <unistd.h>
+ #include "avcodec_codec_name.h"
+ #include "fcodec_surport_codec.h"
+ 
+@@ -486,6 +487,18 @@
+     for (uint32_t i = 0; i < SUPPORT_VCODEC_NUM; ++i) {
+         CapabilityData capsData;
+         GetCapabilityData(capsData, i);
++        if (capsData.codecName == AVCodecCodecName::VIDEO_DECODER_AVC_NAME &&
++            access("/dev/video6", R_OK | W_OK) == 0 && access("/dev/dma_heap/system-uncached", R_OK | W_OK) == 0) {
++            auto mfc = capsData;
++            mfc.codecName = "OMX.Exynos.AVC.Decoder";
++            mfc.isVendor = true;
++            mfc.maxInstance = 1;
++            mfc.width.maxVal = 3840;
++            mfc.height.maxVal = 2160;
++            mfc.frameRate.maxVal = 60;
++            capaArray.emplace_back(mfc);
++            GetAvcCapProf(capaArray);
++        }
+         capaArray.emplace_back(capsData);
+         if (capsData.mimeType == "video/mpeg2") {
+             GetMpeg2CapProf(capaArray);
+@@ -529,7 +542,7 @@
+ static ResolutionRange GetResolutionRange(const std::string &codecName)
+ {
+     ResolutionRange range = {2, 4096, 2, 4096};
+-    if (codecName == AVCodecCodecName::VIDEO_DECODER_AVC_NAME) {
++    if (codecName == AVCodecCodecName::VIDEO_DECODER_AVC_NAME || codecName == "OMX.Exynos.AVC.Decoder") {
+         range = {2, 5120, 2, 5120}; // H.264/AVC: [2, 5120] x [2, 5120]
+     } else if (codecName == AVCodecCodecName::VIDEO_DECODER_H263_NAME) {
+         range = {20, 2048, 20, 1152}; // H.263: [20, 2048] x [20, 1152]

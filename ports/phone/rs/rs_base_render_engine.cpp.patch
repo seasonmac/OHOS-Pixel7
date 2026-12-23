@@ -1,0 +1,69 @@
+--- a/foundation/graphic/graphic_2d/rosen/modules/render_service/composer/composer_service/external_depend/engine/rs_base_render_engine.cpp
++++ b/foundation/graphic/graphic_2d/rosen/modules/render_service/composer/composer_service/external_depend/engine/rs_base_render_engine.cpp
+@@ -66,8 +66,8 @@
+ #endif
+ #endif
+ 
+-namespace OHOS {
+-namespace Rosen {
++#include "video.h"
++namespace OHOS { namespace Rosen {
+ constexpr float DEFAULT_DISPLAY_NIT = 500.0f;
+ constexpr float HALF_PIXEL_OFFSET = 0.5f;
+ 
+@@ -290,7 +290,7 @@
+     }
+     auto bufferUsage = config.usage;
+ #if (defined(RS_ENABLE_GL) || defined(RS_ENABLE_VK)) && (defined RS_ENABLE_EGLIMAGE)
+-    if (forceCPU) {
++    if (forceCPU || !renderContext_ || !renderContext_->GetDrGPUContext()) {
+         bufferUsage |= BUFFER_USAGE_CPU_WRITE;
+     }
+ #else
+@@ -313,6 +313,9 @@
+         std::static_pointer_cast<RSSurfaceOhosVulkan>(rsSurface)->SetSkContext(skContext_);
+     }
+ #endif
++    if (!renderContext_ || !renderContext_->GetDrGPUContext()) {
++        useAFBC = false;
++    }
+     auto surfaceFrame = rsSurface->RequestFrame(config.width, config.height, 0, useAFBC,
+         frameContextConfig.isProtected);
+     RS_OPTIONAL_TRACE_END();
+@@ -337,7 +340,7 @@
+     std::shared_ptr<RSSurfaceOhos> rsSurface = nullptr;
+ #if (defined RS_ENABLE_GL) && (defined RS_ENABLE_EGLIMAGE)
+     if (RSSystemProperties::GetGpuApiType() == GpuApiType::OPENGL) {
+-        if (forceCPU) {
++        if (forceCPU || !renderContext_ || !renderContext_->GetDrGPUContext()) {
+             rsSurface = std::make_shared<RSSurfaceOhosRaster>(targetSurface);
+         } else {
+             rsSurface = std::make_shared<RSSurfaceOhosGl>(targetSurface);
+@@ -369,7 +372,7 @@
+     std::shared_ptr<RSSurfaceOhos> rsSurface = nullptr;
+ #if (defined RS_ENABLE_GL) && (defined RS_ENABLE_EGLIMAGE)
+     if (RSSystemProperties::GetGpuApiType() == GpuApiType::OPENGL) {
+-        if (forceCPU) {
++        if (forceCPU || !renderContext_ || !renderContext_->GetDrGPUContext()) {
+             rsSurface = std::make_shared<RSSurfaceOhosRaster>(targetSurface);
+         } else {
+             rsSurface = std::make_shared<RSSurfaceOhosGl>(targetSurface);
+@@ -777,7 +780,7 @@
+     const bool linearVideo = params.buffer &&
+         (params.buffer->GetFormat() == GRAPHIC_PIXEL_FMT_YCBCR_420_SP ||
+         params.buffer->GetFormat() == GRAPHIC_PIXEL_FMT_YCRCB_420_SP);
+-    if (params.buffer && (!canvas.GetGPUContext() || linearVideo)) {
++    if (params.buffer && (nativeDrawing || !canvas.GetGPUContext() || linearVideo)) {
+         if ((params.buffer->GetUsage() & BUFFER_USAGE_PROTECTED) != 0) {
+             return;
+         }
+@@ -787,6 +790,9 @@
+             RS_LOGE("Raster buffer acquire fence wait failed");
+             return;
+         }
++        if (linearVideo && DrawPantherVideo(canvas,params)) return;
++        if (!linearVideo && DrawPantherTexture(canvas,params)) return;
++        if (nativeDrawing) ++pantherMetrics.bitmap;
+         DrawBuffer(canvas, params);
+         return;
+     }

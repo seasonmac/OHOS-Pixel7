@@ -8,7 +8,14 @@ root=P('../..')
 env=dict(os.environ)
 env['PATH']=str((root/'prebuilts/python/linux-x86/current/bin').resolve())+':'+env['PATH']
 def verify(p,digest):
- assert hashlib.sha256(P(p).read_bytes()).hexdigest()==digest,p
+ allowed = {digest}
+ if os.environ.get('PANTHER_SOURCE_PROFILE') == 'phone24':
+  fresh = {'thirdparty/skia/libskia_canvaskit.z.so':'4f325e6041412c37e5321ef8f763260b8f515958d932f52fe0b56eb35d9ce86b',
+           'graphic/graphic_2d/libEGL.so':'2862e93d2006cc4254cb747074cb7bac8fc5b76700192bd4c3c7110ea33e4f85'}
+  if str(p) in fresh:
+   allowed = {fresh[str(p)]}
+ if hashlib.sha256(P(p).read_bytes()).hexdigest() not in allowed:
+  raise ValueError('unexpected build input: '+str(p))
 files={}
 cc=P("obj/foundation/graphic/graphic_2d/frameworks/opengl_wrapper/EGL.ninja").read_text()
 src=root/"foundation/graphic/graphic_2d/frameworks/opengl_wrapper/src/EGL/egl_wrapper_loader.cpp"

@@ -1,0 +1,72 @@
+--- a/device/qemu/common/virt_full/hardware/display/src/display_device/hdi_drm_layer.cpp
++++ b/device/qemu/common/virt_full/hardware/display/src/display_device/hdi_drm_layer.cpp
+@@ -16,6 +16,9 @@
+ #include "hdi_drm_layer.h"
+ #include <cinttypes>
+ #include <cerrno>
++#include <sys/stat.h>
++#include <fcntl.h>
++#include <unistd.h>
+ #include "display_log.h"
+ #include "drm_device.h"
+ 
+@@ -44,7 +47,7 @@
+     pitches[0] = hdl.GetStride();
+     gemHandles[0] = mGemHandle;
+     offsets[0] = 0;
+-    ret = drmModeAddFB2(drmFd, hdl.GetWight(), hdl.GetHeight(), DRM_FORMAT_XRGB8888, gemHandles, pitches, offsets, &mFdId, 0);
++    ret = drmModeAddFB2(drmFd, hdl.GetWight(), hdl.GetHeight(), mDrmFormat, gemHandles, pitches, offsets, &mFdId, 0);
+     DISPLAY_LOGD("mGemHandle %{public}d  mFdId %{public}d", mGemHandle, mFdId);
+     DISPLAY_LOGD("w: %{public}d  h: %{public}d mDrmFormat : %{public}d gemHandles: %{public}d pitches: %{public}d "
+         "offsets: %{public}d",
+@@ -76,13 +79,45 @@
+     return (mGemHandle != INVALID_DRM_ID) && (mFdId != INVALID_DRM_ID);
+ }
+ 
++HdiDrmLayer::Scanout127::~Scanout127()
++{
++    gem.reset();
++    if (pin >= 0) close(pin);
++}
++
+ DrmGemBuffer *HdiDrmLayer::GetGemBuffer()
+ {
+-    DISPLAY_LOGD();
+-    std::unique_ptr<DrmGemBuffer> ptr = std::make_unique<DrmGemBuffer>(DrmDevice::GetDrmFd(), *GetCurrentBuffer());
+-    mLastBuffer = std::move(mCurrentBuffer);
+-    mCurrentBuffer = std::move(ptr);
+-    return mCurrentBuffer.get();
++    auto &buf = *GetCurrentBuffer();
++    const int drm = DrmDevice::GetDrmFd();
++    struct stat st {};
++    // Limit reuse to the native unprotected linear panel queue. Pin the dma-buf,
++    // since the numeric fd may be reused for a different frame.
++    bool eligible = buf.GetWight() == 1088 && buf.GetHeight() == 2400 &&
++        buf.GetFormat() == PIXEL_FMT_RGBA_8888 && buf.GetStride() == 4352 &&
++        !(buf.mHandle.usage & HBM_USE_PROTECTED) &&
++        fstat(buf.GetFb(), &st) == 0 && st.st_ino && st.st_size >= 4352 * 2400;
++    if (eligible) {
++        for (unsigned i = 0; i < 4; ++i) {
++            auto& item = recent127_[i];
++            if (item && item->pin >= 0 && item->drm == drm &&
++                item->dev == st.st_dev && item->ino == st.st_ino) {
++                for (unsigned j = i; j > 0; --j) recent127_[j].swap(recent127_[j-1]);
++                return recent127_[0]->gem.get();
++            }
++        }
++    }
++    auto entry = std::make_unique<Scanout127>();
++    entry->gem = std::make_unique<DrmGemBuffer>(drm, buf);
++    if (!entry->gem->IsValid()) return nullptr;
++    if (eligible) {
++        entry->pin = fcntl(buf.GetFb(), F_DUPFD_CLOEXEC, 3);
++        entry->drm = drm;
++        entry->dev = st.st_dev;
++        entry->ino = st.st_ino;
++    }
++    for (unsigned i = 3; i > 0; --i) recent127_[i] = std::move(recent127_[i-1]);
++    recent127_[0] = std::move(entry);
++    return recent127_[0]->gem.get();
+ }
+ } // namespace OHOS
+ } // namespace HDI

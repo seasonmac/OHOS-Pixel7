@@ -1,0 +1,71 @@
+--- a/foundation/graphic/graphic_2d/rosen/modules/render_service/core/drawable/rs_screen_render_node_drawable.cpp
++++ b/foundation/graphic/graphic_2d/rosen/modules/render_service/core/drawable/rs_screen_render_node_drawable.cpp
+@@ -1,3 +1,4 @@
++#include "metrics.h"
+ /*
+  * Copyright (c) 2025 Huawei Device Co., Ltd.
+  * Licensed under the Apache License, Version 2.0 (the "License");
+@@ -97,6 +98,7 @@
+ #include "primitive/primitive_adapter.h"
+ #endif
+ 
++#include "native.h"
+ namespace OHOS::Rosen::DrawableV2 {
+ namespace {
+ constexpr const char* CLEAR_GPU_CACHE = "ClearGpuCache";
+@@ -595,6 +597,14 @@
+     // for regional projection, since buffer-copying is used, frame still need to be updated for mirror.
+     isRenderSkipIfScreenOff_ = uniParam->GetPowerOffRenderController().GetScreenRenderSkipped(params->GetScreenId()) &&
+         !(params->HasMirrorScreen() && MultiScreenParam::IsForceRenderForMirror());
++    // The connector shutdown can block the composer for several vsyncs.
++    // Only defer main-panel work during the synchronous HDI power-off call.
++    if (params->GetScreenId() == 0 && pantherPanelPowerOff.load() != 0 &&
++        !params->HasMirrorScreen() && !params->IsMirrorScreen() && !params->IsActiveRectChanged() &&
++        !screenProperty.GetDisablePowerOffRenderControl() && RSSystemProperties::GetSkipDisplayIfScreenOffEnabled()) {
++        RS_TRACE_NAME("PantherVK panel powering off");
++        isRenderSkipIfScreenOff_ = true;
++    }
+     if (isRenderSkipIfScreenOff_ && !params->IsActiveRectChanged()) {
+         SetDrawSkipType(DrawSkipType::RENDER_SKIP_IF_SCREEN_OFF);
+         return;
+@@ -812,7 +822,12 @@
+     RSHpaeManager::GetInstance().CheckHpaeBlur(
+         isHdrOn, params->GetNewPixelFormat(), params->GetNewColorSpace(), isHebc, GetId());
+ #endif
+-    RSUniRenderThread::Instance().WaitUntilScreenNodeBufferReleased(*this);
++    {
++        RS_TRACE_NAME("PantherVK screen buffer release wait");
++        if (!RSUniRenderThread::Instance().WaitUntilScreenNodeBufferReleased(*this)) {
++            RS_TRACE_NAME("PantherVK screen release unavailable");
++        }
++    }
+     auto renderFrame = RequestFrame(*params, processor);
+     if (renderFrame == nullptr || renderFrame->GetFrame() == nullptr) {
+         SetDrawSkipType(DrawSkipType::REQUEST_FRAME_FAIL);
+@@ -862,6 +877,16 @@
+     RSFrameStabilityManager::GetInstance().RecordCurrentFrameDirty(
+         paramScreenId, refreshRects, screenInfo.width * screenInfo.height);
+ 
++    NativeFrame nativeFrame;
++    ++pantherMetrics.frames;
++    if (!isHdrOn) {
++        ComposerScreenInfo targetInfo;
++        RSComposerClient::ConvertScreenInfo(screenInfo, targetInfo);
++        auto targetConfig = RSBaseRenderUtil::GetFrameBufferRequestConfig(
++            targetInfo, false, params->GetNewColorSpace(), params->GetNewPixelFormat());
++        nativeFrame.Bind(renderFrame->GetFrame().get(),drSurface,targetConfig.width,targetConfig.height);
++    }
++    if (!nativeFrame.finish) ++pantherMetrics.fallback;
+     curCanvas_ = std::make_shared<RSPaintFilterCanvas>(drSurface.get());
+     if (!curCanvas_) {
+         SetDrawSkipType(DrawSkipType::CANVAS_NULL);
+@@ -1027,8 +1052,7 @@
+ #ifdef USE_PRIMITIVE
+     primListAdapter->PrimDrawSuspend();
+ #endif
+-    renderFrame->Flush();
+-    bufferGuard.SetAcquireFence(renderFrame->GetAcquireFence());
++    bufferGuard.SetAcquireFence(nativeFrame.Present(*renderFrame));
+     RS_TRACE_END();
+ 
+ #ifdef SUBTREE_PARALLEL_ENABLE

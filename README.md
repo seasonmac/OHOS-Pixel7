@@ -1,6 +1,7 @@
 # OHOS-Pixel7
 
-[当前真机状态与移植待办](docs/port-status.md)
+[当前真机状态与移植待办](docs/port-status.md) · [P0 源码构建与整包检查](docs/p0-source.md)
+
 Google Pixel 7（panther）的 OpenHarmony 7.0 移植仓库。默认完整构建使用真机对应的 6.1.162 内核和经过校验的本地系统基线。整包仅供开发验证，未通过整机启动验收。以本页为准，[旧复现记录](docs/reproduction.md) 中的 Kleaf 开发包流程已停用。
 
 ## 准备工作区

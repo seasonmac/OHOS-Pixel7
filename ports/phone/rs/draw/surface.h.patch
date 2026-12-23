@@ -1,0 +1,10 @@
+--- a/foundation/graphic/graphic_2d/rosen/modules/2d_graphics/include/draw/surface.h
++++ b/foundation/graphic/graphic_2d/rosen/modules/2d_graphics/include/draw/surface.h
+@@ -74,6 +74,7 @@
+ 
+ class DRAWING_API Surface {
+     friend class SkiaSurface;
++    friend struct PantherSurface;
+     friend class SkiaImage;
+     friend class DDGRSurface;
+     friend class DDGRImage;

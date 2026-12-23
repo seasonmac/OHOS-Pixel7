@@ -1,0 +1,63 @@
+--- a/foundation/graphic/graphic_2d/rosen/modules/render_service/core/feature/capture/rs_surface_capture_task_parallel.cpp
++++ b/foundation/graphic/graphic_2d/rosen/modules/render_service/core/feature/capture/rs_surface_capture_task_parallel.cpp
+@@ -52,6 +52,7 @@
+ #include "transaction/rs_client_to_render_connection.h"
+ #include "transaction/rs_client_to_service_connection.h"
+ 
++#include "capture.h"
+ namespace OHOS {
+ namespace Rosen {
+ namespace {
+@@ -276,6 +277,9 @@
+         return false;
+     }
+ 
++    PantherCapture capture;
++    if (!captureConfig_.isHdrCapture && !captureParam.isFreeze) capture.Prepare(surface,
++        !captureConfig_.windowSync && !captureConfig_.useDma);
+     RSPaintFilterCanvas canvas(surface.get());
+     canvas.Scale(captureConfig_.scaleX, captureConfig_.scaleY);
+     canvas.SetDisableFilterCache(true);
+@@ -332,6 +336,42 @@
+         return false;
+     }
+     RSUniRenderThread::ResetCaptureParam();
++    if (capture.buffer) {
++        // Keep Ganesh operations on RSUniRenderThread. Only the synchronization
++        // file, plain buffer, CPU pixel map and callback cross the thread boundary.
++        int fd=-1;
++        {
++            RS_TRACE_NAME("PantherVK capture submit");
++            if (capture.submit(&fd)!=0) {
++                ++pantherMetrics.captureFailed;
++                return false;
++            }
++        }
++        sptr<SyncFence> fence=fd>=0?sptr<SyncFence>(new SyncFence(fd)):SyncFence::InvalidFence();
++        bufferGuard.SetAcquireFence(fence);
++        std::shared_ptr<Media::PixelMap> map(std::move(pixelMap_));
++        RSBackgroundThread::Instance().PostTask([map, output=capture.buffer, fence, callback, id=nodeId_,
++            config=captureConfig_, angle=finalRotationAngle_, error=errorCode_]() mutable {
++            RS_TRACE_NAME("PantherVK capture completion");
++            if (!PantherCapture::Read(output,fence,*map)) {
++                ++pantherMetrics.captureFailed;
++                RS_LOGE("PantherVK async capture failed");
++                callback->OnSurfaceCapture(id,config,nullptr,error);
++                return;
++            }
++            if (angle) map->rotate(angle);
++            RSBaseRenderUtil::WritePixelMapToPng(*map);
++            ++pantherMetrics.asyncCaptures;
++            ++pantherMetrics.captures;
++            callback->OnSurfaceCapture(id,config,map.get(),error);
++        });
++        return true;
++    }
++    if (!capture.Copy(*pixelMap_)) {
++        RS_LOGE("PantherVK capture readback failed");
++        return false;
++    }
++
+ 
+ #if (defined(RS_ENABLE_GL) || defined(RS_ENABLE_VK)) && \
+     (defined(RS_ENABLE_EGLIMAGE) && defined(RS_ENABLE_UNI_RENDER))

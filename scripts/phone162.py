@@ -265,7 +265,7 @@ def versions(elf):
     raise ValueError('missing symbol CRC table')
 
 
-def check_installed(src, out, k):
+def check_drivers(out, k):
     modules = dict(READER['modules'](READER['ramdisk'](out/'init_boot.img')))
     pixel_reclaim.verify_layout(modules['vh_sched.ko'], modules['pixel_stat_mm.ko'])
     require(len(modules) == 81, 'early modules')
@@ -289,6 +289,11 @@ def check_installed(src, out, k):
         info[name] = dict(source='vendor' if name in vendor else 'init_boot',
                           sha256=SHA(data).hexdigest(), imports=len(imports),
                           vermagic=re.search(rb'vermagic=([^ ]+)', data)[1].decode())
+    return info
+
+
+def check_installed(src, out, k):
+    info = check_drivers(out, k)
     files = {}
     validated = read_hashes(BASE/'phone162-system.sha256')
     for part, paths in {
@@ -329,8 +334,11 @@ def check_installed(src, out, k):
     return dict(drivers=info, files=files)
 
 
-def build(src, k, out):
+def build(src, k, out, p0=None, roots=None, comparison=None):
     expected = read_hashes(BASE/'phone162.sha256')
+    if roots is not None:
+        for image in ('system.img','vendor.img'):
+            del expected[image]
     for name, h in expected.items():
         require(digest(src/name) == h, 'unrecognized input '+name)
     kernel = check_kernel(k, expected)
@@ -341,9 +349,26 @@ def build(src, k, out):
             shutil.copyfile(src/name, out/name)
             require(digest(out/name) == h, name)
     boot_images(src, out, (k/'Image.lz4').read_bytes(), geo['cmdline_fragment'])
-    for part in ('system','vendor'):
-        filesystem(src, out, part, k/'rfkill.ko')
-    report = check_installed(src, out, k)
+    if roots is None:
+        for part in ('system','vendor'):
+            filesystem(src, out, part, k/'rfkill.ko')
+        report = check_installed(src, out, k)
+    else:
+        from collections import Counter
+        import p0_filesystem
+        records = p0_filesystem.assemble(out, *roots, k/'rfkill.ko', comparison=comparison)
+        report = dict(drivers=check_drivers(out, k), layout=digest(p0_filesystem.LAYOUT),
+                      origins=Counter(v['origin'] for v in records.values()),
+                      matches=Counter(v['status'] for v in records.values()),
+                      provenance='provenance.json', device_tested=False, comparison_only=comparison is not None)
+    if p0 is not None:
+        import phone_p0
+        report['reference_files_before_overlay'] = report.pop('files')
+        report['p0'] = phone_p0.assemble(out, k/'rfkill.ko', p0, read_hashes(BASE/'phone-p0.sha256'))
+        report['files'] = {name: value for name, value in report['reference_files_before_overlay'].items()}
+        for name, value in report['p0']['overlay'].items():
+            key = 'system:/'+name if name.startswith('system/') else 'vendor:'+name[6:]
+            report['files'][key] = value
     super_image(out, data, geo)
     report.update(product='panther', kernel=VERSION, kernel_artifacts=kernel,
                   port_commit=tool('git', '-C', ROOT, 'rev-parse', 'HEAD').decode().strip(),
@@ -360,14 +385,20 @@ def main():
     parser.add_argument('--build-id', required=True)
     parser.add_argument('--inputs', type=Path, default=ROOT/'.build/inputs/phone162')
     parser.add_argument('--kernel-artifacts', type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--p0-reference', type=Path)
+    mode.add_argument('--p0-files', nargs=3, type=Path, metavar=('PACKAGES','COMPONENTS','PINNED'))
+    parser.add_argument('--p0-comparison', type=Path)
     args = parser.parse_args()
+    if args.p0_comparison and not args.p0_files:
+        parser.error('--p0-comparison requires --p0-files')
     require(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9._-]*', args.build_id), 'invalid build id')
     src = args.inputs.resolve()
     require((src/'lp.bin').is_file(), 'prepare private phone162 inputs first')
     dest = ROOT/'out'/args.build_id
     dest.mkdir(parents=True, exist_ok=False)
     k = args.kernel_artifacts
-    if not k and (ROOT/'.build/inputs/phone162-kernel').is_dir():
+    if not k and not args.p0_files and args.p0_reference is None and (ROOT/'.build/inputs/phone162-kernel').is_dir():
         k = ROOT/'.build/inputs/phone162-kernel'
     if not k:
         with (dest/'kernel.log').open('w') as log:
@@ -376,7 +407,8 @@ def main():
     with tempfile.TemporaryDirectory(dir=dest) as tmp:
         out = Path(tmp)/'images'
         out.mkdir()
-        build(src, k.resolve(), out)
+        build(src, k.resolve(), out, args.p0_reference.resolve() if args.p0_reference else None,
+              [p.resolve() for p in args.p0_files] if args.p0_files else None, args.p0_comparison)
         out.rename(dest/'images')
     print('Verified 6.1.162 development images', dest/'images')
 

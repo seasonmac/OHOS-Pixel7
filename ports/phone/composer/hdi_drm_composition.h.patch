@@ -1,0 +1,11 @@
+--- a/device/qemu/common/virt_full/hardware/display/src/display_device/hdi_drm_composition.h
++++ b/device/qemu/common/virt_full/hardware/display/src/display_device/hdi_drm_composition.h
+@@ -45,6 +45,8 @@
+ };
+ 
+ class HdiDrmComposition : public HdiComposition {
++    int64_t lastScanoutNs126_ = 0;
++
+ public:
+     HdiDrmComposition(const std::shared_ptr<DrmConnector> &connector,
+                                       const std::shared_ptr<DrmCrtc> &crtc,

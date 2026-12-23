@@ -1,0 +1,51 @@
+--- a/foundation/graphic/graphic_2d/rosen/modules/render_service/core/pipeline/main_thread/rs_main_thread.cpp
++++ b/foundation/graphic/graphic_2d/rosen/modules/render_service/core/pipeline/main_thread/rs_main_thread.cpp
+@@ -756,18 +756,17 @@
+         int cacheLimitsTimes = 3;
+         auto gpuContext = isUniRender_? GetRenderEngine()->GetRenderContext()->GetDrGPUContext() :
+             renderEngine_->GetRenderContext()->GetDrGPUContext();
+-        if (gpuContext == nullptr) {
+-            RS_LOGE("Init gpuContext is nullptr!");
+-            return;
+-        }
+-        int32_t maxResources = 0;
+-        size_t maxResourcesSize = 0;
+-        gpuContext->GetResourceCacheLimits(&maxResources, &maxResourcesSize);
+-        if (maxResourcesSize > 0) {
+-            gpuContext->SetResourceCacheLimits(cacheLimitsTimes * maxResources, cacheLimitsTimes *
+-                std::fmin(maxResourcesSize, DEFAULT_SKIA_CACHE_SIZE));
+-        } else {
+-            gpuContext->SetResourceCacheLimits(DEFAULT_SKIA_CACHE_COUNT, DEFAULT_SKIA_CACHE_SIZE);
++        // Cache tuning is optional. HGM and HWC must still initialize before vsync.
++        if (gpuContext != nullptr) {
++            int32_t maxResources = 0;
++            size_t maxResourcesSize = 0;
++            gpuContext->GetResourceCacheLimits(&maxResources, &maxResourcesSize);
++            if (maxResourcesSize > 0) {
++                gpuContext->SetResourceCacheLimits(cacheLimitsTimes * maxResources, cacheLimitsTimes *
++                    std::fmin(maxResourcesSize, DEFAULT_SKIA_CACHE_SIZE));
++            } else {
++                gpuContext->SetResourceCacheLimits(DEFAULT_SKIA_CACHE_COUNT, DEFAULT_SKIA_CACHE_SIZE);
++            }
+         }
+     }
+ #endif // RS_ENABLE_GL
+@@ -4062,6 +4061,18 @@
+     RS_PROFILER_PATCH_TIME(curTime_);
+     requestNextVsyncNum_ = 0;
+     vsyncId_ = frameCount;
++    // Only request callbacks. Normal damage tracking decides whether there is a frame.
++    static thread_local int64_t previous123 = 0;
++    static thread_local int remaining123 = 0;
++    if (isUniRender_ && previous123 > 0 && onVsyncStartTimeSteady - previous123 > 100 && remaining123 == 0) {
++        remaining123 = OHOS::system::GetIntParameter<int>("debug.panther.burst", 2, 0, 5);
++    }
++    previous123 = onVsyncStartTimeSteady;
++    if (remaining123 > 0) {
++        RS_TRACE_NAME_FMT("PantherBurst remaining=%d", remaining123);
++        --remaining123;
++        RequestNextVSync("PantherBurst");
++    }
+     if (isUniRender_) {
+ #ifdef RS_ENABLE_GPU
+         MergeToEffectiveTransactionDataMap(cachedTransactionDataMap_);

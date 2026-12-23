@@ -1,0 +1,26 @@
+--- a/foundation/graphic/graphic_2d/rosen/modules/render_service/core/drawable/rs_surface_render_node_drawable.cpp
++++ b/foundation/graphic/graphic_2d/rosen/modules/render_service/core/drawable/rs_surface_render_node_drawable.cpp
+@@ -86,6 +86,8 @@
+ constexpr int MAX_RELEASE_FRAME = 10;
+ constexpr int32_t MAX_VISIBLE_REGION_INFO = 150;
+ }
++
++namespace OHOS::Rosen { extern thread_local bool pantherRecentFrame; }
+ namespace OHOS::Rosen::DrawableV2 {
+ RSSurfaceRenderNodeDrawable::Registrar RSSurfaceRenderNodeDrawable::instance_;
+ RSSurfaceRenderNodeDrawable::ProtectiveSolidRegistrar RSSurfaceRenderNodeDrawable::protectiveSolidInstance_;
+@@ -1746,6 +1748,14 @@
+ #ifdef RS_ENABLE_GPU
+     RSTagTracker tagTracker(canvas.GetGPUContext(), RSTagTracker::SOURCETYPE::SOURCE_DRAWSELFDRAWINGNODEBUFFER);
+ #endif
++    // Mesa web surfaces cannot be imported as GPU textures by the CPU recording canvas.
++    if ((GetName() == "RosenWeb" || GetName() == "RosenWebPopup") && params.buffer &&
++        !canvas.GetGPUContext() && !(params.buffer->GetUsage() & BUFFER_USAGE_PROTECTED)) {
++        if (!params.acquireFence || !params.acquireFence->IsValid() || params.acquireFence->Wait(32) == 0) {
++            params.useCPU = true;
++            RS_LOGD("Panther143 web CPU format=%{public}d", params.buffer->GetFormat());
++        }
++    }
+     auto bgColor = surfaceParams.GetBackgroundColor();
+     if (surfaceParams.GetHardwareEnabled() && surfaceParams.GetIsHwcEnabledBySolidLayer()) {
+         bgColor = surfaceParams.GetSolidLayerColor();

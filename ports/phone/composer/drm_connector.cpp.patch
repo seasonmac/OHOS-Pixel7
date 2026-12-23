@@ -1,0 +1,139 @@
+--- a/device/qemu/common/virt_full/hardware/display/src/display_device/drm_connector.cpp
++++ b/device/qemu/common/virt_full/hardware/display/src/display_device/drm_connector.cpp
+@@ -66,6 +66,10 @@
+             mode->hdisplay, mode->vdisplay, mode->vrefresh, mode->type);
+         if ((mPreferenceId == INVALID_MODE_ID) && (mode->type & DRM_MODE_TYPE_PREFERRED)) {
+             DISPLAY_LOGD("set it to prefernce id %{public}d", i);
++            mPreferenceId = i;
++        }
++        if (c.connector_type == DRM_MODE_CONNECTOR_DSI && mode->hdisplay == 1080 &&
++            mode->vdisplay == 2400 && mode->vrefresh == 90) {
+             mPreferenceId = i;
+         }
+         mModes.emplace(i, DrmMode { *mode, i });
+@@ -96,63 +100,57 @@
+     return DISPLAY_SUCCESS;
+ }
+ 
++namespace {
++constexpr auto PANEL = "/sys/class/backlight/panel0-backlight/brightness";
++constexpr uint32_t PANEL_MAX = 4095; // panther max_brightness
++constexpr uint32_t HDI_MAX = 255;
++}
++
+ int32_t DrmConnector::GetBrightness(uint32_t &level)
+ {
+-    if (mPropBrightnessId == DRM_INVALID_ID) {
+-        DISPLAY_LOGE("the prop id of brightness is invalid");
+-        //return DISPLAY_NOT_SUPPORT;
+-    }
+-    level = mBrightnessLevel;
+- 
++    int fd = open(PANEL, O_RDONLY | O_CLOEXEC);
++    if (fd < 0) {
++        DISPLAY_LOGE("open panther brightness: %{public}d", errno);
++        return DISPLAY_FAILURE;
++    }
++    char value[16] = {};
++    ssize_t n = read(fd, value, sizeof(value) - 1);
++    close(fd);
++    unsigned int raw = 0;
++    if (n <= 0 || sscanf_s(value, "%u", &raw) != 1 || raw > PANEL_MAX) {
++        return DISPLAY_FAILURE;
++    }
++    level = (raw * HDI_MAX + PANEL_MAX / 2) / PANEL_MAX;
+     return DISPLAY_SUCCESS;
+ }
+ 
+ int32_t DrmConnector::SetBrightness(uint32_t level)
+ {
+-    DISPLAY_LOGD("DrmConnector::SetBrightness set %{public}d", level);
+-    static int32_t blFd = 0;
+-    int32_t ret = 0;
+-    int bytes = 0;
+-    char buffer[10];
+-    int32_t light_level;
+-
+-    if (blFd <= 0) {
+-        blFd = open("/sys/class/backlight/backlight/brightness", O_RDWR);
+-        if (blFd < 0) {
+-            DISPLAY_LOGE("DrmConnector::SetBrightness open file error %{public}s", strerror(errno));
+-            return DISPLAY_FAILURE;
+-        }
+-    }
+-    if (level < 0) {
+-        DISPLAY_LOGE("DrmConnector::SetBrightness write error");
+-        return DISPLAY_FAILURE;
+-    }
+-    ret = memset_s(buffer, sizeof(buffer), 0, sizeof(buffer));
+-    if (ret < 0) {
+-        DISPLAY_LOGE("DrmConnector::SetBrightness memset_s error");
+-        return DISPLAY_FAILURE;
+-    }
+-    light_level = ceil((level / 28));
+-    if (light_level > 7) {
+-        light_level = 7;
+-    }
+-    else if (light_level < 1) {
+-         light_level = 1;
+-    }
+-    bytes = sprintf_s(buffer, sizeof(buffer), "%d", light_level);
+-    if (bytes < 0) {
+-        DISPLAY_LOGE("DrmConnector::SetBrightness sprintf_s error");
+-        return DISPLAY_FAILURE;
+-    }
+-    ret = write(blFd, buffer, bytes);
+-    if (ret < 0) {
+-        DISPLAY_LOGE("DrmConnector::SetBrightness write error");
+-        return DISPLAY_FAILURE;
+-    }
+-
++    if (level > HDI_MAX) {
++        DISPLAY_LOGE("invalid brightness %{public}u", level);
++        return DISPLAY_FAILURE;
++    }
++    char value[16];
++    int len = sprintf_s(value, sizeof(value), "%u\n", (level * PANEL_MAX + HDI_MAX / 2) / HDI_MAX);
++    if (len <= 0) {
++        return DISPLAY_FAILURE;
++    }
++    int fd = open(PANEL, O_WRONLY | O_CLOEXEC);
++    if (fd < 0) {
++        DISPLAY_LOGE("open panther brightness: %{public}d", errno);
++        return DISPLAY_FAILURE;
++    }
++    ssize_t n;
++    do {
++        n = write(fd, value, len);
++    } while (n < 0 && errno == EINTR);
++    int error = errno;
++    close(fd);
++    if (n != len) {
++        DISPLAY_LOGE("write panther brightness: %{public}d", n < 0 ? error : EIO);
++        return DISPLAY_FAILURE;
++    }
+     mBrightnessLevel = level;
+-    DISPLAY_LOGD("DrmConnector::SetBrightness exit !!!!");
+-
+     return DISPLAY_SUCCESS;
+ }
+ 
+@@ -358,8 +356,18 @@
+ int32_t DrmConnector::SetDpmsState(uint64_t dmps)
+ {
+     DISPLAY_LOGD("dmps %{public}" PRIu64 "", dmps);
++    std::lock_guard<std::mutex> lock(panelLock_);
++    // Exynos self-refresh reports legacy DPMS_OFF while the panel is lit.
++    // Exit self-refresh before asking legacy DRM to blank the panel.
++    if (dmps == DRM_MODE_DPMS_OFF && mDpmsState == DRM_MODE_DPMS_ON) {
++        int wake = drmModeConnectorSetProperty(mDrmFdPtr->GetFd(), mId,
++            mPropDpmsId, DRM_MODE_DPMS_ON);
++        DISPLAY_CHK_RETURN((wake != 0), DISPLAY_FAILURE,
++            DISPLAY_LOGE("cannot exit panel self refresh"));
++    }
+     int ret = drmModeConnectorSetProperty(mDrmFdPtr->GetFd(), mId, mPropDpmsId, dmps);
+     DISPLAY_CHK_RETURN((ret != 0), DISPLAY_FAILURE, DISPLAY_LOGE("can not set dpms"));
++    explicitlyOff_ = dmps == DRM_MODE_DPMS_OFF;
+     mDpmsState = dmps;
+     return DISPLAY_SUCCESS;
+ }

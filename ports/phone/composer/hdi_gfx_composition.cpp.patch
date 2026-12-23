@@ -1,0 +1,30 @@
+--- a/device/qemu/common/virt_full/hardware/display/src/display_device/hdi_gfx_composition.cpp
++++ b/device/qemu/common/virt_full/hardware/display/src/display_device/hdi_gfx_composition.cpp
+@@ -109,6 +109,27 @@
+     CompositionType defaultCompType = UseCompositionClient(layers) ? COMPOSITION_CLIENT : COMPOSITION_DEVICE;
+     mClientLayer = &clientLayer;
+     mCompLayers.clear();
++    if (layers.size() == 1 && layers[0] != nullptr) {
++        auto layer = layers[0];
++        auto buf = layer->GetCurrentBuffer();
++        auto dst = layer->GetLayerDisplayRect();
++        auto src = layer->GetLayerCrop();
++        auto alpha = layer->GetAlpha();
++        if (buf && buf->GetFb() >= 0 && buf->GetWight() == 1088 && buf->GetHeight() == 2400 &&
++            buf->GetStride() == 4352 && buf->GetFormat() == PIXEL_FMT_RGBA_8888 &&
++            !(buf->mHandle.usage & HBM_USE_PROTECTED) && (layer->GetTransFormType() == ROTATE_NONE || layer->GetTransFormType() == ROTATE_BUTT) &&
++            dst.x == 0 && dst.y == 0 && dst.w == 1080 && dst.h == 2400 &&
++            src.x == 0 && src.y == 0 && (src.w == 1080 || src.w == 1088) && src.h == 2400 &&
++            (!alpha.enGlobalAlpha || alpha.gAlpha == 255)) {
++            layer->SetDeviceSelect(COMPOSITION_DEVICE);
++            return DISPLAY_SUCCESS;
++        }
++        static unsigned int seen = 0;
++        if (buf && ++seen % 120 == 1) {
++            DISPLAY_LOGE("PantherClient w=%{public}d fmt=%{public}d tr=%{public}d dst=%{public}dx%{public}d src=%{public}dx%{public}d",
++                buf->GetWight(), buf->GetFormat(), layer->GetTransFormType(), dst.w,dst.h,src.w,src.h);
++        }
++    }
+     for (auto &layer : layers) {
+         if (!CanHandle(*layer)) {
+             continue;

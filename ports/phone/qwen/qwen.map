@@ -1,0 +1,8 @@
+{
+    global:
+        sa30_qwen_run;
+        sa30_qwen_run_paced;
+        sa30_qwen_check_tls;
+    local:
+        *;
+};

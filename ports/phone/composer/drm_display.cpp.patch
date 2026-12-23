@@ -1,0 +1,23 @@
+--- a/device/qemu/common/virt_full/hardware/display/src/display_device/drm_display.cpp
++++ b/device/qemu/common/virt_full/hardware/display/src/display_device/drm_display.cpp
+@@ -94,6 +94,10 @@
+ 
+ int32_t DrmDisplay::SetDisplayMode(uint32_t modeId)
+ {
++    DrmMode mode;
++    if (mConnector->GetModeFromId(modeId, mode) != DISPLAY_SUCCESS) {
++        return DISPLAY_PARAM_ERR;
++    }
+     return mCrtc->SetActivieMode(modeId);
+ }
+ 
+@@ -110,8 +114,7 @@
+     int ret = ConvertToDrmPowerState(status, drmPowerState);
+     DISPLAY_CHK_RETURN((ret != DISPLAY_SUCCESS), DISPLAY_PARAM_ERR,
+         DISPLAY_LOGE("unknown power status %{public}d", status));
+-    mConnector->SetDpmsState(drmPowerState);
+-    return DISPLAY_SUCCESS;
++    return mConnector->SetDpmsState(drmPowerState);
+ }
+ 
+ int32_t DrmDisplay::ConvertToHdiPowerState(uint32_t drmPowerState, DispPowerStatus &hdiPowerState)

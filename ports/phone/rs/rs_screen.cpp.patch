@@ -1,0 +1,25 @@
+--- a/foundation/graphic/graphic_2d/rosen/modules/render_service/screen_manager/rs_screen.cpp
++++ b/foundation/graphic/graphic_2d/rosen/modules/render_service/screen_manager/rs_screen.cpp
+@@ -1,3 +1,4 @@
++#include "metrics.h"
+ /*
+  * Copyright (c) 2021-2022 Huawei Device Co., Ltd.
+  * Licensed under the Apache License, Version 2.0 (the "License");
+@@ -562,7 +563,16 @@
+     HILOG_COMM_WARN("[UL_POWER]RSScreen_%{public}" PRIu64 " SetPowerStatus: %{public}u.", id, powerStatus);
+     RS_TRACE_NAME_FMT("[UL_POWER]Screen_%llu SetPowerStatus %u", id, powerStatus);
+     hasLogBackLightAfterPowerStatusChanged_ = false;
+-    if (hdiScreen_->SetScreenPowerStatus(static_cast<GraphicDispPowerStatus>(powerStatus)) < 0) {
++    const bool panelOff = id == 0 &&
++        static_cast<GraphicDispPowerStatus>(powerStatus) == GraphicDispPowerStatus::GRAPHIC_POWER_STATUS_OFF;
++    if (panelOff) {
++        ++pantherPanelPowerOff;
++    }
++    const auto result = hdiScreen_->SetScreenPowerStatus(static_cast<GraphicDispPowerStatus>(powerStatus));
++    if (panelOff) {
++        --pantherPanelPowerOff;
++    }
++    if (result < 0) {
+         HILOG_COMM_WARN("[UL_POWER] SetPowerStatus failed to set power status");
+         UPDATE_PROPERTY(PowerStatus, ScreenPowerStatus::INVALID_POWER_STATUS);
+         return StatusCode::HDI_ERROR;

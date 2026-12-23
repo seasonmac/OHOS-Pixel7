@@ -1,0 +1,152 @@
+{
+  "audio/renderer_in_server.cpp": [
+    "foundation/multimedia/audio_framework/services/audio_service/server/src/renderer_in_server.cpp",
+    "982d875be248fe25eb01e8011500aaa3ab13d79ac935671d39b6dacd08866631",
+    "d00efbc34f4db2ec4e3958f6a368418484054b50dda5331f3aa20690e4a33cae"
+  ],
+  "composer/drm_connector.cpp": [
+    "device/qemu/common/virt_full/hardware/display/src/display_device/drm_connector.cpp",
+    "7c190b2ff1e7061b9332934da5590bb97e51ff6a9b42b1399f22956ed5a1f57e",
+    "ae48f59234cb165e9b5891697338a4cb597760ee3692904e1c06ca6d8faf0bfb"
+  ],
+  "composer/drm_connector.h": [
+    "device/qemu/common/virt_full/hardware/display/src/display_device/drm_connector.h",
+    "4710ba9d9362c812f0d3681dc2f6e5c2d6c31b563d6e75ca306decd1a6f1e580",
+    "740edfe1da3a2c7f83f103b34d0f75f507d9b6e62aa3035ea288a7e2facb3fe4"
+  ],
+  "composer/drm_crtc.cpp": [
+    "device/qemu/common/virt_full/hardware/display/src/display_device/drm_crtc.cpp",
+    "1936ad7fd08ff617f7a4a2631345638479039f8369653a6a41630bce4f3b52de",
+    "f6b48b1802a56ff9171c046575294d1c5d288e1075ae34292b67fc08696e2994"
+  ],
+  "composer/drm_device.cpp": [
+    "device/qemu/common/virt_full/hardware/display/src/display_device/drm_device.cpp",
+    "6fcf3197722e4d46be91e1936b0b01f8f978186c63f0d1ff0cfd51ca7372c421",
+    "bdadafc638bbac35d81bf1092f8f3285072befa9d7156559640a7ba5157b863b"
+  ],
+  "composer/drm_display.cpp": [
+    "device/qemu/common/virt_full/hardware/display/src/display_device/drm_display.cpp",
+    "22a95d508dbe315850e8c4d7e0910b535f72752b9a5ce10ebd867c845873d2e1",
+    "6a6d59ccffdb5efa73244b5da41277900313bd0f8b2e6112e2df6406206da1fc"
+  ],
+  "composer/drm_vsync_worker.cpp": [
+    "device/qemu/common/virt_full/hardware/display/src/display_device/drm_vsync_worker.cpp",
+    "2d0af96b7220dd8e7877a4554cdaa842ebf82a792538d03d3bf4054127f4fed5",
+    "02f0ad12c7a7dd65ab0b844853a3f724ceab962beac74533be0242af84836c74"
+  ],
+  "composer/hdi_display.cpp": [
+    "device/qemu/common/virt_full/hardware/display/src/display_device/hdi_display.cpp",
+    "ad07bba99d101180100749191c97bca2027c4661546fca94903afd9d8e41cc10",
+    "66a762e6f16d222a047ded22f6d36351059132a6107784b6eeae571d52fc6bbb"
+  ],
+  "composer/hdi_drm_composition.cpp": [
+    "device/qemu/common/virt_full/hardware/display/src/display_device/hdi_drm_composition.cpp",
+    "865f8d4920ee73ad1fd4adaad93f6d8bfd8da52748465c74ceab28092fe06d89",
+    "7fec99391ff7fb8caf4c581ea7d2c51244b8a4b40fe590c69f9299c758dd4b33"
+  ],
+  "composer/hdi_drm_composition.h": [
+    "device/qemu/common/virt_full/hardware/display/src/display_device/hdi_drm_composition.h",
+    "b374bc410e6096e9d558b78883ecce7fc412a4d194c0e231239a1e5b8b3d0d0e",
+    "5adb093d043c259406bd519a7f63ea6f4f6c8fdefdbd28e1ea31be901fa138ff"
+  ],
+  "composer/hdi_drm_layer.cpp": [
+    "device/qemu/common/virt_full/hardware/display/src/display_device/hdi_drm_layer.cpp",
+    "d189c5ceaf318945127d594f2b43a9b515ef0b78a912ec41f5359d724f292ab4",
+    "c7107f57ad5414910ad422a5e6590fa4259a4285c96d3768754eecea695dbc7f"
+  ],
+  "composer/hdi_drm_layer.h": [
+    "device/qemu/common/virt_full/hardware/display/src/display_device/hdi_drm_layer.h",
+    "f5d5bbfddd3e93590b00bf3702aaaa50aaff76fd5876bd0e3d46a49351dcd4e3",
+    "241539406f029cc3ba70b889e932b0babe7d4062265e7fb4fbfa349d6f849c71"
+  ],
+  "composer/hdi_gfx_composition.cpp": [
+    "device/qemu/common/virt_full/hardware/display/src/display_device/hdi_gfx_composition.cpp",
+    "be04b06a26369a7f1a3718a56c5d55ee38c0ca577ebb6ae917313f12e9c58ae0",
+    "ade5731f8c9f8b161b4b5d09f64f7b405ccc7d48d43fd5b17d62495fe7275052"
+  ],
+  "composer/hdi_layer.cpp": [
+    "device/qemu/common/virt_full/hardware/display/src/display_device/hdi_layer.cpp",
+    "652c25c309964e36dcc8adf48b5175eeb76a521917d4302b6d2fa183ee53b2d4",
+    "ea6d5a80fd846cf44376bcce02ef8ede49f1ef2f884b8c4311747fc445f7ab55"
+  ],
+  "fcodec/fcodec.cpp": [
+    "foundation/multimedia/av_codec/services/engine/codec/video/fcodec/fcodec.cpp",
+    "93402f0a54dc25b82e5b0eddc677b562045c2597cde9b7ea1435b553e3d2acb6",
+    "334b9be839d7c2a0f5fb123b7607d1506af8a2cf9e8c70a13ea4252cc3189c13"
+  ],
+  "fcodec/fcodec.h": [
+    "foundation/multimedia/av_codec/services/engine/codec/video/fcodec/include/fcodec.h",
+    "54cbc061392db1e2a7373470a1f7bb677287330f28861fca7369073012f37e33",
+    "2d205036052b06a21bf10da78eb7bb0fcc7ac9ed759a6e252c1f9ab2ad78f100"
+  ],
+  "fcodec/fcodec_capability_register.cpp": [
+    "foundation/multimedia/av_codec/services/engine/codec/video/fcodec/fcodec_capability_register.cpp",
+    "b9f3b49dfa96121b518cb023247cf62be2c0d54070f89c57004c5747164cda92",
+    "b964658b7e8794d3244cdbd864e9dc1517d993fe74f474f0ce999a75fa0387cc"
+  ],
+  "rs/draw/surface.h": [
+    "foundation/graphic/graphic_2d/rosen/modules/2d_graphics/include/draw/surface.h",
+    "95955c49d1ba4dd5866d3e09de8f2462c8068b01926cd7bf83f335ab00ead85a",
+    "9f72f5befbdcb06be5a18d2c26a217873e27f1064b0441024241551c35c26f18"
+  ],
+  "rs/platform/ohos/backend/rs_surface_frame_ohos_raster.h": [
+    "foundation/graphic/graphic_2d/rosen/modules/render_service_base/src/platform/ohos/backend/rs_surface_frame_ohos_raster.h",
+    "e591810adc52daa85d9ae215485d2d3cea8708bef537123e324d432c53cbc0b6",
+    "e3e6f5296c472d344bfdffddae742894eca8cf1b48bcb2f9335ee02ba7c2135f"
+  ],
+  "rs/rs_base_render_engine.cpp": [
+    "foundation/graphic/graphic_2d/rosen/modules/render_service/composer/composer_service/external_depend/engine/rs_base_render_engine.cpp",
+    "05bab53ead14d12886d7a73213979ce8a418fc5303cffdfe1cc40e1353144d60",
+    "8b5bc52df48d139657e5b1c03ce4005836ab3590c2a3c7b7cc11ba03cf6d0a17"
+  ],
+  "rs/rs_main_thread.cpp": [
+    "foundation/graphic/graphic_2d/rosen/modules/render_service/core/pipeline/main_thread/rs_main_thread.cpp",
+    "f17b882d3096e38ab6480f467bcc18038004e929014ec610c673864b31224547",
+    "b56bf6c5372ed4afcdd7ec7b949cc7ea69a32f93bd28007666b1d4d8bb2b951e"
+  ],
+  "rs/rs_render_composer.cpp": [
+    "foundation/graphic/graphic_2d/rosen/modules/render_service/composer/composer_service/pipeline/rs_render_composer.cpp",
+    "1d12b56cf6f4cf38598cc6c9e7e1d1a549d38050bc0d297cb6a16b8c4893b8c5",
+    "98e9fc40164f07332a83cea968b89444da60b34afb778f17b7deb10bc9d49994"
+  ],
+  "rs/rs_screen.cpp": [
+    "foundation/graphic/graphic_2d/rosen/modules/render_service/screen_manager/rs_screen.cpp",
+    "5ed83109b24adc4b158a1570c0c20baf2c50432117bcff7f035c6b4b320cd58f",
+    "0fbc33355ab1f3940388c30cd11d7d5001f99ae1c7fa2cb380db3c2163e89366"
+  ],
+  "rs/rs_screen_render_node_drawable.cpp": [
+    "foundation/graphic/graphic_2d/rosen/modules/render_service/core/drawable/rs_screen_render_node_drawable.cpp",
+    "c147fa3d2812ed71015099da98dfa240624f16f487c44f7be3b26a936930b509",
+    "a6724dacb8ada17fe0857985cf281a3aabf0407f9727619146f8ada6443ae75c"
+  ],
+  "rs/rs_service_dumper.cpp": [
+    "foundation/graphic/graphic_2d/rosen/modules/render_service/main/render_server/dfx/rs_service_dumper.cpp",
+    "b065e6a9a57d7e3e86afcebde0e8cbc0868a371e2d5df7d4b546f3acf6315ce5",
+    "855fa7102309ae6b60c9c6bdcc567def5c40c5f803bafed64e9917ef62592e48"
+  ],
+  "rs/rs_surface_capture_task_parallel.cpp": [
+    "foundation/graphic/graphic_2d/rosen/modules/render_service/core/feature/capture/rs_surface_capture_task_parallel.cpp",
+    "c8cb6ffb38764082d38efecf8b8d61aefac94194ccfa683cad899d60c5942448",
+    "6c1319e6221aff7695bce53a70c362382ce3ebb0904bae8ecb4a6a940658efc1"
+  ],
+  "rs/rs_surface_render_node_drawable.cpp": [
+    "foundation/graphic/graphic_2d/rosen/modules/render_service/core/drawable/rs_surface_render_node_drawable.cpp",
+    "35a7ec3971ac1d17ed7d46fb4ad22e375dc640aef9637ffedc6e729c9126dbed",
+    "bdb97f1cc46e166b75e7be2d3de8ee1680e863eeb329295b0f9e27b33ae49456"
+  ],
+  "rs/rs_uifirst_manager.cpp": [
+    "foundation/graphic/graphic_2d/rosen/modules/render_service/core/feature/uifirst/rs_uifirst_manager.cpp",
+    "ca2ff74e253d3cba75abe4d6195648c727b32e69fa3db616e9019df9f10ec619",
+    "147374b8a5a9217c9bb21183572945ea9e2123037a5095c915d4dc06f0137407"
+  ],
+  "slider/slider_pattern.cpp": [
+    "foundation/arkui/ace_engine/frameworks/core/components_ng/pattern/slider/slider_pattern.cpp",
+    "80afbf9160f6c641b51573c46afc48508b787970aec2331f4438bf077657fa3f",
+    "4df7d58579cd7d5e837389012ed433c654f008434a4ff035296a4146c1395318"
+  ],
+  "allocator/display_gralloc_gbm.cpp": [
+    "device/qemu/common/virt_full/hardware/display/src/display_gralloc/display_gralloc_gbm.cpp",
+    "ec2d5404688e38779580462fcfc518708e9b213b54844f0e0df21b3ceaef6ae2",
+    "f284e5c89f57088ee4f6937f3d72243e5baa853e483332ef6c49a8c1dfb4a9da"
+  ]
+}

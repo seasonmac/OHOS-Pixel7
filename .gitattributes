@@ -1,3 +1,7 @@
 *.patch -text
 *.sh text eol=lf
 *.patch whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof
+
+# Device configuration is SHA-256 pinned, including original line endings.
+ports/phone/config/** -text whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof
+ports/phone/gpu-etc/** -text

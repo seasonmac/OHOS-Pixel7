@@ -1,0 +1,99 @@
+--- a/common/src/main/ets/default/manager/WindowManager.ts
++++ b/common/src/main/ets/default/manager/WindowManager.ts
+@@ -31,6 +31,13 @@
+ class WindowManager {
+   private mDisplayData: display.Display | null = null;
+ 
++  // Only these two optional windows are owned exclusively by this manager.
++  private formWindows: Map<string, window.Window> = new Map<string, window.Window>();
++
++  private isFormWindow(name: string): boolean {
++    return name === this.FORM_MANAGER_WINDOW_NAME || name === this.FORM_SERVICE_WINDOW_NAME;
++  }
++
+   private static subscriber: commonEventMgr.CommonEventSubscriber;
+ 
+   private static eventCallback: AsyncCallback<commonEventMgr.CommonEventData>;
+@@ -177,6 +184,14 @@
+     try {
+       window.createWindow(cfg)
+         .then((win: window.Window) => {
++          if (this.isFormWindow(name)) {
++            this.formWindows.set(name, win);
++            win.on('windowEvent', (event: window.WindowEventType) => {
++              if (event === window.WindowEventType.WINDOW_DESTROYED && this.formWindows.get(name) === win) {
++                this.formWindows.delete(name);
++              }
++            });
++          }
+           win.setPreferredOrientation(window.Orientation.AUTO_ROTATION_RESTRICTED);
+           win.setUIContent(loadContent)
+             .then(() => {
+@@ -196,7 +211,9 @@
+                 }
+                 // there is a low probability that white flashes when no delay because of setBackgroundColor is asynchronous
+                 setTimeout(() => {
+-                  isShow && this.showWindow(name);
++                  if (isShow && (!this.isFormWindow(name) || this.formWindows.get(name) === win)) {
++                    this.showWindow(name);
++                  }
+                 }, StyleConstants.WINDOW_SHOW_DELAY)
+               });
+             }, (err: BusinessError) => {
+@@ -213,6 +230,17 @@
+   }
+ 
+   createWindowIfAbsent(context: common.ServiceExtensionContext, name: string, windowType: number, loadContent: string): void {
++    if (this.isFormWindow(name)) {
++      const form = this.formWindows.get(name);
++      if (form) {
++        form.showWindow().catch((error: BusinessError) => {
++          Log.showError(TAG, `showWindow ${name} failed: ${error.code}`);
++        });
++      } else {
++        this.createWindow(context, name, windowType, loadContent, true);
++      }
++      return;
++    }
+     Log.showDebug(TAG, `create, name ${name}`);
+     try {
+       let win: window.Window = window.findWindow(name);
+@@ -284,6 +312,24 @@
+   }
+ 
+   destroyWindow(name: string, callback?: Function): void {
++    if (this.isFormWindow(name)) {
++      const form = this.formWindows.get(name);
++      if (!form) {
++        return;
++      }
++      this.formWindows.delete(name);
++      form.destroyWindow().then(() => {
++        if (callback) {
++          callback(form);
++        }
++      }, (error: BusinessError) => {
++        if (error.code !== 1300002 && !this.formWindows.has(name)) {
++          this.formWindows.set(name, form);
++        }
++        Log.showError(TAG, `destroyWindow ${name} failed: ${error.code}`);
++      });
++      return;
++    }
+     Log.showDebug(TAG, `destroyWindow, name ${name}`);
+     this.findWindow(name, (win) => {
+       Log.showDebug(TAG, `hideWindow, findWindow callback name: ${name}`);
+--- a/product/phone/src/main/ets/MainAbility/MainAbility.ts
++++ b/product/phone/src/main/ets/MainAbility/MainAbility.ts
+@@ -177,8 +177,9 @@
+     }
+     if (startId !== 1) {
+       windowManager.minimizeAllApps();
+-    }
+-    windowManager.hideWindow(windowManager.RECENT_WINDOW_NAME);
++      // The first request creates RecentView asynchronously with isShow=false.
++      windowManager.hideWindow(windowManager.RECENT_WINDOW_NAME);
++    }
+     localEventManager.sendLocalEventSticky(EventConstants.EVENT_OPEN_FOLDER_TO_CLOSE, null);
+   }
+ 

@@ -4,6 +4,10 @@
 
 ## 当前真机
 
+已在 Pixel 7 A 槽刷入 [P0 混合对照包](p0-source.md#真机刷写验证)，保留用户数据。系统启动到锁屏，HDC 可用，四个分区与构建清单一致。仍有 321 项使用历史对照文件，136 项依赖固定输入，详见[待处理清单](p0-outstanding.csv)。
+
+## 刷写前的基线
+
 本次通过 HDC 只读检查。硬件标识为 panther，槽位 A，OpenHarmony 7.0.0.39，内核 6.1.162-android14-11-panther-ohos61。PID 1 为 init，bootevent.boot.completed 为 true，Shell 可执行命令。Wi-Fi 已连接，蓝牙和 BLE 已启用。SELinux 为 Permissive。仅观察到一次运行状态，未关机、刷写或恢复设备。
 
 RenderService 已加载 panther ICD、Mali 和 Vulkan 库。[图形清单](../performance/panther/native-vk/tested.sha256) 的 12 项 SHA-256 与手机全部一致。此前的[原生图形实测](../performance/panther/native-vk/VALIDATION.md)覆盖 EGL 窗口、视频播放、桌面切换和任务截图，三轮切换中 460 次屏幕刷新均匹配 GPU 提交，RenderFrame P95 为 24.26 ms。该数值衡量绘制跨度，不能直接换算成帧率。
@@ -12,7 +16,7 @@ RenderService 已加载 panther ICD、Mali 和 Vulkan 库。[图形清单](../pe
 
 - [补丁序列](../patches/series)已收录 0069 至 0076，覆盖窗口显示 ID、锁屏手势、媒体库空批次与析构、可选配置、输入法、Wi-Fi 权限脱敏和任务截图。当前没有逐项证明这些补丁都已进入在用系统。
 - [桌面切换](../performance/panther/switch/README.md)记录早期工作进程方案。[原生图形](../performance/panther/native-vk/README.md)对应当前设备。集成时优先采用原生路径，避免直接叠加两套 RenderService 改动。
-- [系统服务](../scripts/panther-services/README.md)、[内核](../scripts/panther-kernel/README.md)和[显示诊断](../scripts/hilog-fix/README.md)保留历史增量构建步骤，依赖当时的编译目录。当前整包按 [phone162](phone162.md) 构建，复用私有 system 和 vendor 基线，独立编译的组件不会自动进入镜像。
+- [系统服务](../scripts/panther-services/README.md)、[内核](../scripts/panther-kernel/README.md)和[显示诊断](../scripts/hilog-fix/README.md)保留历史增量构建步骤，依赖当时的编译目录。历史整包按 [phone162](phone162.md) 构建，复用私有 system 和 vendor 基线，独立编译的组件不会自动进入镜像。
 
 ## 按优先级验收
 
@@ -25,6 +29,6 @@ RenderService 已加载 panther ICD、Mali 和 Vulkan 库。[图形清单](../pe
 |P1|外设逐项实测|覆盖蓝牙配对和音频、扬声器和麦克风、屏幕旋转与传感器、相机预览拍摄、蜂窝通话与数据、GNSS、NFC、指纹。分别标明通过、失败或未测，服务已启动只能作为初步证据。|
 |P2|图形与应用体验|复测浏览器 WebGL、视频音画同步、切换长帧和截图延迟，覆盖 HDR、非线性缓冲区及受保护内容，检查安全窗口不会泄露图像。|
 
-## 本轮离线检查
+## P0 集成前的离线检查
 
 Mac 上 56 项基础 Python 测试和 17 项原生图形测试通过。新增脚本通过语法检查，新增补丁可解析，序列与目录的 78 个补丁文件一致。Mac 的入口、工作区、暂存及采集模拟套件未全部通过，环境缺少 sha256sum、flock 等工具。构建机已有的 874ed7a 版本通过前三项和 47 个采集模拟用例。新增代码尚需在 Linux 上完整构建和回归。

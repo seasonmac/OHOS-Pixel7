@@ -14,7 +14,12 @@ pulse() { hilog -x -T DevProbe |grep " $pid .*pulse " |tail -2; }
 before=$(pulse)
 f=/sys/bus/i2c/devices/8-0043/default/vibe_state
 test "$(cat "$f")" = 0
-uitest uiInput click 540 630 &
+case "${mode:-pulse}" in
+    pulse) x=540 ;;
+    cancel) x=840 ;;
+    *) exit 2 ;;
+esac
+uitest uiInput click "$x" 630 &
 child=$!
 last=-1
 for i in $(seq 1 220); do

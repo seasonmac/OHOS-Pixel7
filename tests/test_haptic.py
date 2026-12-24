@@ -19,3 +19,13 @@ class HapticTest(unittest.TestCase):
                 check(GOOD.replace(bad, ''))
         with self.assertRaises(ValueError):
             check(GOOD.replace('1.28', '1.48'))
+
+    def test_cancellation_needs_early_stop(self):
+        cancelled = GOOD.replace('160 ms', '800 ms').replace('accepted', 'cancelled')
+        self.assertEqual(check(cancelled, cancel=True), 160)
+        with self.assertRaises(ValueError):
+            check(cancelled.replace('1.28', '1.92'), cancel=True)
+        with self.assertRaises(ValueError):
+            check(cancelled)
+        with self.assertRaises(ValueError):
+            check(GOOD, cancel=True)

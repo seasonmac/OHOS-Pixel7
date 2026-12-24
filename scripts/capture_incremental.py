@@ -55,8 +55,14 @@ def permission(raw):
 
 def build(current, lp, artifacts, driver, expected, dest):
     require_hash(driver, expected)
+    changes = [(POLICY, policy, 'vendor_etc_file'), (PORTS, ports, 'vendor_etc_file'),
+               (RULES, permission, 'system_file'), (DRIVER, lambda _: driver.read_bytes(), 'vendor_lib_file')]
+    assemble(current, lp, artifacts, dest, R2, changes, 'capture.json')
+
+
+def assemble(current, lp, artifacts, dest, hashes, changes, manifest):
     check_kernel(artifacts, read_hashes(BASE/'phone162.sha256'))
-    for name, sha in R2.items():
+    for name, sha in hashes.items():
         require_hash(current/name if name != 'lp.bin' else lp, sha)
     require(not dest.exists() and not dest.is_symlink(), 'output exists')
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
@@ -65,13 +71,12 @@ def build(current, lp, artifacts, driver, expected, dest):
         out.mkdir()
         for name in [p+'.img' for p in PARTS] + ['init_boot.img']:
             shutil.copyfile(current/name, out/name)
-            require_hash(out/name, R2[name])
+            require_hash(out/name, hashes[name])
         entries = {}
-        for path, transform, label in [(POLICY, policy, 'vendor_etc_file'), (PORTS, ports, 'vendor_etc_file'),
-                                       (RULES, permission, 'system_file'), (DRIVER, None, 'vendor_lib_file')]:
+        for path, transform, label in changes:
             part = path.split('/')[1]
             old = tool('debugfs', '-R', 'cat '+inside(part, path), out/(part+'.img'))
-            new = driver.read_bytes() if path == DRIVER else transform(old)
+            new = transform(old)
             target = work/path[1:]
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(new)
@@ -79,7 +84,8 @@ def build(current, lp, artifacts, driver, expected, dest):
                                  label='u:object_r:'+label+':s0', before=SHA(old).hexdigest())
         for part in ('system','vendor'):
             img = out/(part+'.img')
-            install(img, part, work, entries)
+            if any(path.startswith('/'+part+'/') for path in entries):
+                install(img, part, work, entries)
             tool('e2fsck', '-fn', img)
             for path, item in entries.items():
                 if not path.startswith('/'+part+'/'):
@@ -94,7 +100,7 @@ def build(current, lp, artifacts, driver, expected, dest):
         blob = lp.read_bytes()
         super_image(out, blob, geometry(blob))
         (out/'SHA256SUMS').write_text(''.join(digest(f)+'  '+f.name+'\n' for f in sorted(out.glob('*.img'))))
-        (out/'capture.json').write_text(json.dumps(dict(entries=entries, device_tested=False), indent=2))
+        (out/manifest).write_text(json.dumps(dict(entries=entries, device_tested=False), indent=2))
         out.rename(dest)
 
 

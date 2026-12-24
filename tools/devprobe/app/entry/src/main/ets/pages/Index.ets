@@ -85,6 +85,23 @@ struct Index {
     }
   }
 
+  private async cancelPulse(): Promise<void> {
+    hilog.info(0x1200, 'DevProbe', 'pulse request 800 ms')
+    try {
+      await vibrator.startVibration({ type: 'time', duration: 800 }, { usage: 'touch' })
+      setTimeout(async () => {
+        try {
+          await vibrator.stopVibration()
+          hilog.info(0x1200, 'DevProbe', 'pulse cancelled')
+        } catch (err) {
+          hilog.error(0x1200, 'DevProbe', 'pulse stop error %{public}s', JSON.stringify(err))
+        }
+      }, 160)
+    } catch (err) {
+      hilog.error(0x1200, 'DevProbe', 'pulse error %{public}s', JSON.stringify(err))
+    }
+  }
+
   private async pulse(): Promise<void> {
     hilog.info(0x1200, 'DevProbe', 'pulse request 160 ms')
     try {
@@ -115,8 +132,12 @@ struct Index {
 
   build() {
     Column({ space: 26 }) {
-      Text('DevProbe · Vibrate 160 ms').fontSize(23).fontColor('#F2FAFF')
-        .id('probePulse').onClick(() => { this.pulse() })
+      Row({ space: 16 }) {
+        Text('DevProbe · Vibrate').fontSize(21).fontColor('#F2FAFF')
+          .id('probePulse').onClick(() => { this.pulse() })
+        Text('Cancel test').fontSize(18).fontColor('#7AEBCD')
+          .id('probeCancel').onClick(() => { this.cancelPulse() })
+      }.height(29)
       if (this.web) {
         Web({ src: $rawfile('webgl.html'), controller: this.browser })
           .width('100%').height(128)

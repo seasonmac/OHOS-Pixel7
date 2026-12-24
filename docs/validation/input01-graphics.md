@@ -75,3 +75,29 @@ pantah-stock 的 samsung/panel/panel-samsung-drv.c 对未知版本使用 PANEL_R
 panel-samsung-s6e3fc3-p10.c 中 change_frequency 按目标频率发 0x60 和 0xF7，
 此处无版本判断。尚不能区分面板自身限制、初始化差异或信号传递问题。
 保留原驱动，未尝试改写面板寄存器。下步需要同面板原厂驱动的 TE 对照或该版本面板时序资料。
+
+## snap02 面板工作频率对照
+
+2026-12-25，Pixel 7，OHOS 7.0.0.39，6.1.162，snap02，启动 4ea5132e。亮屏后 DRM state 显示 1080x2400x90，像素时钟 252747 kHz，面板 time_in_state 的 90 档累计时间随之增长。该计时反映驱动状态，无法证明实际刷新频率。
+
+对照沿用原来的 90、60、90 测试。实验在中间的 60 档额外将 op_hz 从 90 切至 60，再恢复到 90。两次写入之间等待 0.5 秒并回读。只适用于 sdc-s6e3fc3-p10 且原始 op_hz 为 90 的机器。panel-samsung-drv.c 的 exynos_panel_set_op_hz 跳过同值设置。根据 panel-samsung-s6e3fc3-p10.c，实际切换会分别调用 NS60 和 HS60 命令集，然后由普通切档请求 90。没有直接发送寄存器命令，也没有强制调用 HS90 命令集。dmesg 中 240.401207 和 240.910179 秒分别记录 set op_hz at 60 和 90。
+
+|组别|请求 Hz|GPIO IRQ/s|TE/s|
+|---|---:|---:|---:|
+|对照|90|59.90|60.39|
+|对照|60|60.10|60.10|
+|对照|90|60.00|60.00|
+|实验|90|61.17|60.19|
+|实验|60|60.87|59.90|
+|实验|90|60.10|59.62|
+
+所有窗口内帧完成计数不变，DSIM hs_clock 均为 1102。两组都未达到 90 Hz。工作频率往返未解决问题，不加入开机流程。尚不能确定版本 0x1c 面板是否接受 90 Hz 时序。退出后 refresh_rate 和 op_hz 均为 90，error_count_te 为 0，已恢复休眠。
+
+以下操作会短暂切档并亮屏。测试时初始状态为休眠，结束后手动恢复。原始记录保留在 out/p2-snap/rate。
+
+```sh
+sh tools/graphics/irq.sh "$SERIAL" > control.log
+sh tools/graphics/irq.sh "$SERIAL" --cycle-op > cycle.log
+python3 tools/graphics/irq.py control.log cycle.log
+hdc -t "$SERIAL" shell power-shell suspend
+```

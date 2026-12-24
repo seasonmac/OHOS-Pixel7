@@ -42,5 +42,28 @@ def analyze(raw):
     return result
 
 
+def compare(control, cycle):
+    results = [analyze(raw) for raw in (control, cycle)]
+    if re.search(r'^OP ', control, re.M) or re.findall(r'^OP .*$', cycle, re.M) != [
+            'OP 60 at 60', 'OP 90 at 60']:
+        raise ValueError('missing or unexpected operating rate transition')
+    sequence = ('activeMode: 1080x2400, refreshRate=60\nOP 60 at 60\n'
+                'OP 90 at 60\nBEGIN 60 90 ')
+    if sequence not in cycle:
+        raise ValueError('transition outside 60 Hz window')
+    boots = set()
+    for raw in (control, cycle):
+        boots.update(re.findall(r'^[a-f0-9-]{36}$', raw, re.M))
+        if '\nsdc-s6e3fc3-p10\n' not in raw or not raw.rstrip().endswith(
+                'activeMode: 1080x2400, refreshRate=90'):
+            raise ValueError('panel or final mode')
+    if len(boots) != 1 or len({row['hs_clock'] for rows in results for row in rows}) != 1:
+        raise ValueError('different boot or DSIM clock')
+    return dict(control=results[0], cycle=results[1])
+
+
 if __name__ == '__main__':
-    print(json.dumps(analyze(Path(sys.argv[1]).read_text()), indent=2))
+    logs = [Path(arg).read_text() for arg in sys.argv[1:]]
+    if len(logs) not in (1, 2):
+        raise SystemExit('usage: irq.py CONTROL [CYCLE]')
+    print(json.dumps(analyze(logs[0]) if len(logs) == 1 else compare(*logs), indent=2))

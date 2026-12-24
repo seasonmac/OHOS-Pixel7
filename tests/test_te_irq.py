@@ -28,3 +28,14 @@ class IrqTest(unittest.TestCase):
                          ('01234567', '98765432'), ('60 20', '90 20')]:
             with self.subTest(old=old), self.assertRaises(ValueError):
                 analyze(trace().replace(old, new, 1))
+
+    def test_operating_rate_pair(self):
+        from tools.graphics.irq import compare
+        mode = 'activeMode: 1080x2400, refreshRate='
+        control = ('screen\nsdc-s6e3fc3-p10\n' + trace() + mode + '90\n')
+        cycle = control.replace('BEGIN 60', mode + '60\nOP 60 at 60\nOP 90 at 60\nBEGIN 60')
+        self.assertFalse(compare(control, cycle)['cycle'][2]['matched'])
+        for old, new in [('OP 60', 'OP 90'), ('1102', '1103'), ('01234567', '98765432'),
+                         ('refreshRate=60', 'refreshRate=90'), ('refreshRate=90', 'refreshRate=60')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                compare(control, cycle.replace(old, new))

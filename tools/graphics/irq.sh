@@ -2,6 +2,11 @@
 set -eu
 cd "$(dirname "$0")/../.."
 target=${1:?pass panther serial}
+case ${2:-} in
+    '') cycle=0 ;;
+    --cycle-op) cycle=1 ;;
+    *) exit 2 ;;
+esac
 remote() { hdc -t "$target" shell "$1"; }
 test "$(remote 'param get ohos.boot.hardware' | tr -d '[:space:]')" = panther
 dir=$(remote 'umask 077; mktemp -d /data/local/tmp/cadence.XXXXXX' | tr -d '\r')
@@ -16,5 +21,6 @@ for app in mode; do
     remote "sha256sum $dir/$app" | grep -q "^$hash "
 done
 run=$(cat tools/graphics/irq-device.sh)
-remote "dir=$dir
+remote "cycle=$cycle
+dir=$dir
 $run"

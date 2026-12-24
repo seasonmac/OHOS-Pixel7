@@ -16,7 +16,7 @@
 | OTG、相机、GNSS | 待测 | 外设读写、前后摄像头拍照和录像回放、室外定位及连续轨迹 |
 | 蜂窝、通话短信、NFC、指纹 | 待测 | 准备测试 SIM、获准的测试号码及标签，验证数据与通信、读卡、用户本人录入和解锁 |
 | Mali、EGL、OpenGL ES、Vulkan、WebGL | [GLES 离屏绘制、Vulkan 计算、ArkWeb 回读通过](validation/development-1224.md#p2-原生渲染与-arkweb) | [ArkWeb 四向旋转和切换后回读通过](validation/rotation01.md)，[optical02 离屏与计算回归通过](validation/optical01.md#p2-回归)，[Vulkan 图形管线和交换链三轮通过](validation/vulkan-present.md)，验证绘制中重建、独立浏览器、息屏恢复、HDR 上屏和 GPU 错误 |
-| 桌面、切换与截图 | [input01 热切换 8/8 获焦，两种任务截图更新通过，90 档 TE 仅 60.25 Hz](validation/input01-graphics.md)，[snap02 横屏全屏截图尺寸与边界通过](validation/snapshot.md) | 固定亮度、刷新率、滑动路径与应用组合，测量启动、首帧、截图延迟、帧时间和内存 |
+| 桌面、切换与截图 | [input01 热切换 8/8 获焦，两种任务截图更新通过，90 档 TE 仅 60.25 Hz，snap02 切换面板工作频率后仍约 60 Hz](validation/input01-graphics.md)，[snap02 横屏全屏截图尺寸与边界通过](validation/snapshot.md) | 固定亮度、刷新率、滑动路径与应用组合，测量启动、首帧、截图延迟、帧时间和内存 |
 | OHBili、视频与 SA30 | [DevProbe 1080p30 H.264 MFC 硬解与前后台通过](validation/video-mfc.md)，[OHBili 二次渲染版横屏裁切修复已离线验证](validation/ohbili-fit.md)，主版和 SA30 待验 | 固定片源及网络，确认硬解路径、音画偏差、HDR、不同缓冲格式、翻译输出，持续播放并切换前后台 |
 
 ## 性能对照记录

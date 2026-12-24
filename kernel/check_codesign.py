@@ -1,10 +1,11 @@
-"""Compile-only OHOS code_sign compatibility check on a disposable panther GKI."""
+"""Offline OHOS code_sign compile and optional kernel link on a private panther GKI copy."""
+import argparse
+from contextlib import nullcontext
 import hashlib
 import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 
 
@@ -224,13 +225,26 @@ def prepare(src, linux):
     data = (old / parser).read_text()
     start = data.index("\tcase OID_ownerid:")
     owner = data[start:data.index("#endif", start)]
-    replace(src / parser, "\tcase OID_msSpOpusInfo:", owner + "\tcase OID_msSpOpusInfo:")
+    # Keep the GKI enum OID unchanged. Only the private PKCS#7 parser needs
+    # the OHOS owner attribute. DER value octets for 1.3.6.1.4.1.2011.2.376.1.4.1.
+    registry = (old / "include/linux/oid_registry.h").read_text()
+    if not any("OID_ownerid," in line and "/* 1.3.6.1.4.1.2011.2.376.1.4.1 */" in line
+               for line in registry.splitlines()):
+        raise ValueError("unexpected owner attribute")
+    replace(src / parser, "enum OID\tlast_oid;", "bool last_ownerid;\n\tenum OID\tlast_oid;")
+    replace(src / parser, "ctx->last_oid = look_up_OID(value, vlen);", """static const u8 owner_oid[] = {
+		0x2b, 0x06, 0x01, 0x04, 0x01, 0x8f, 0x5b, 0x02, 0x82, 0x78, 0x01, 0x04, 0x01
+	};
+	ctx->last_oid = look_up_OID(value, vlen);
+	ctx->last_ownerid = vlen == sizeof(owner_oid) && !memcmp(value, owner_oid, vlen);
+	if (ctx->last_ownerid)
+		return 0;""")
+    anchor = "switch (ctx->last_oid) {\n\tcase OID_contentType:"
+    replace(src / parser, anchor, owner.replace("\tcase OID_ownerid:", "if (ctx->last_ownerid) {")
+            + "\t}\n\t" + anchor)
     replace(src / parser.with_suffix(".h"), "\tconst void\t*authattrs;",
             "\tconst void\t*authattrs;\n#define sinfo_has_owner_identifier 6\n"
             "\tconst char *ownerid;\n\tunsigned ownerid_len;")
-    oid, = [line for line in (old / "include/linux/oid_registry.h").read_text().splitlines()
-            if "OID_ownerid," in line]
-    replace(inc / "oid_registry.h", "\tOID__NR\n", oid + "\n\tOID__NR\n")
     private = src / "fs/verity/fsverity_private.h"
     replace(private, "#define pr_fmt(fmt)", "#undef pr_fmt\n#define pr_fmt(fmt)")
     replace(private, "struct fsverity_info {", "#include <linux/xpm_types.h>\n"
@@ -254,14 +268,14 @@ def prepare(src, linux):
 	}
 
 	""" + anchor)
-    # Only build individual targets. Never link this probe into a phone image.
+    # The optional full link checks GKI compatibility. No device image is packaged.
     with (src / "fs/Makefile").open("a") as out:
         out.write("\nobj-y += code_sign/\n")
     with (src / "fs/verity/Makefile").open("a") as out:
         out.write("\nccflags-y += -I$(srctree)/fs/verity\n")
 
 
-def main(gki, ohos):
+def main(gki, ohos, link_dir=None):
     config = (gki / "obj/.config").read_bytes()
     if hashlib.sha256(config).hexdigest() != "36aa8309f75e5ae47792268c44d3c087b30c5dc4ffca1add64480fe11c64ec05":
         raise ValueError("expected panther.config from the 6.1.162 build")
@@ -275,7 +289,11 @@ def main(gki, ohos):
                       HOSTCFLAGS=f"-I{kt}/include", LIBRARY_PATH=f"{kt}/lib64",
                       HOSTLDFLAGS=f"-L{kt}/lib64 -Wl,-rpath,{kt}/lib64")
     linux = ohos / "kernel/linux"
-    with tempfile.TemporaryDirectory(prefix="cs-check-", dir=Path.cwd()) as tmp:
+    if link_dir is not None:
+        link_dir.mkdir(mode=0o700)
+    workspace = (nullcontext(link_dir) if link_dir is not None else
+                 tempfile.TemporaryDirectory(prefix="cs-check-", dir=Path.cwd()))
+    with workspace as tmp:
         work = Path(tmp)
         print(work, flush=True)
         src = work / "src"
@@ -305,10 +323,24 @@ def main(gki, ohos):
             if not (obj / f"fs/code_sign/{name}.o").stat().st_size:
                 raise ValueError(name)
         link_objects(obj)
-        print("PASS compile and partial link only. App ID and activation support not established.")
+        if link_dir is None:
+            print("PASS compile and partial link only. App ID and activation support not established.")
+            return
+        print("Linking experimental kernel and modules for compatibility checks", flush=True)
+        subprocess.run(make + ["CONFIG_SECURITY_CODE_SIGN=y", "Image.lz4", "modules"], check=True)
+        if (obj / "include/config/kernel.release").read_bytes() != (gki / "obj/include/config/kernel.release").read_bytes():
+            raise ValueError("kernel release changed")
+        if (obj / "Module.symvers").read_bytes() != (gki / "obj/Module.symvers").read_bytes():
+            raise ValueError("module symbol table changed")
+        if (obj / ".config").read_bytes() != config:
+            raise ValueError("kernel configuration changed")
+        print("PASS kernel link and symbol table comparison only. Not for flashing.")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        sys.exit("usage: check_codesign.py GKI_WORK_DIR OHOS_ROOT")
-    main(*(Path(arg).resolve() for arg in sys.argv[1:]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("gki", type=Path)
+    parser.add_argument("ohos", type=Path)
+    parser.add_argument("--link-dir", type=Path, help="new private directory for full kernel link")
+    args = parser.parse_args()
+    main(args.gki.resolve(), args.ohos.resolve(), args.link_dir.absolute() if args.link_dir else None)

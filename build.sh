@@ -13,6 +13,7 @@ export PATH="$HOME/bin:$PATH"
 die() { echo "$*" >&2; exit 2; }
 while (($#)); do
   case "$1" in
+    --sync-developer-mode) phone_args+=("$1"); shift ;;
     --p0-files) phone_args+=("$1" "${2:?}" "${3:?}" "${4:?}"); shift 4 ;;
     --inputs|--kernel-artifacts|--p0-reference|--p0-comparison|--dev-rs-sha256) phone_args+=("$1" "${2:?}"); shift 2 ;;
     --source) source_set=1; source_dir=${2:?}; shift 2 ;;
@@ -21,7 +22,7 @@ while (($#)); do
     --kernel-id) kid=${2:?}; shift 2 ;;
     --gn-only) flags+=(--gn-only); shift ;;
     -h|--help)
-      echo "Usage: ./build.sh [--source ../openharmony-7.0] [--build-id ID] [--gn-only | --all [--inputs DIR] [--kernel-artifacts DIR] [--p0-reference DIR | --p0-files PACKAGES COMPONENTS PINNED [--p0-comparison DIR] [--dev-rs-sha256 SHA256]]]"
+      echo "Usage: ./build.sh [--source ../openharmony-7.0] [--build-id ID] [--gn-only | --all [--sync-developer-mode] [--inputs DIR] [--kernel-artifacts DIR] [--p0-reference DIR | --p0-files PACKAGES COMPONENTS PINNED [--p0-comparison DIR] [--dev-rs-sha256 SHA256]]]"
       echo "No arguments: --all. Use pinned phone162 inputs. See README.md."
       exit 0 ;;
     *) die "Unknown option: $1" ;;

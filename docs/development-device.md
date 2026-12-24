@@ -52,7 +52,7 @@ python3 kernel/check_codesign.py .build/gki.oaYXM64b .build/p0-1223/clean/.build
 | 证书接口 | OHOS ARM64 C++ 与 GKI 添加、删除命令均为 64 字节，编号 0x40406b01 和 0x40406b02。前 32 字节布局一致。用户态从偏移 32 开始携带 app_id 和长度，驱动仍为预留字段 |
 | 文件接口 | OHOS 6.6 预置头、SDK 和 GKI 均为 128 字节，命令 0x408066c8。tree_offset 从 96 开始。预置头将 80 至 95 字节保留，SDK 与内核在其中定义页类型信息 |
 | 编译 | 六个组件通过，包括证书设备、ioctl、证书链、描述符、ELF 读取和开发者状态读取。同步编译 F2FS、fs-verity、PKCS#7 及 SELinux |
-| 局部链接 | ld.lld -r 合并 16 个 ARM64 对象。llvm-nm 核对 F2FS 的两种入口、ELF 对 kernel_read 及描述符启用函数的引用、开发者状态读取、原始签名校验与四个 OHOS 处理函数。未链接 vmlinux 或运行驱动 |
+| 局部链接 | ld.lld -r 合并 16 个 ARM64 对象。llvm-nm 核对 F2FS 的两种入口、ELF 对 kernel_read 及描述符启用函数的引用、开发者状态读取、原始签名校验与四个 OHOS 处理函数。此步骤未链接 vmlinux 或运行驱动 |
 
 `services/key_enable/src/profile_utils.rs` 的普通 debug 分支传入 Developer
 类型 0x103，链长上限 3。若 profile 缺少 app-identifier，传入空字符串。
@@ -60,12 +60,35 @@ python3 kernel/check_codesign.py .build/gki.oaYXM64b .build/p0-1223/clean/.build
 这些是源码路径，实际设备请求内容未抓取。补齐 ELF 的短读错误返回，
 修正扩展描述符返回 1 时被误拒绝的问题，保留 GKI 的哈希请求与签名校验。
 
+### 2026-12-24 内核链接及启动配置
+
+在构建机运行上面的命令并追加 `--link-dir NEW_PRIVATE_DIRECTORY`，目录必须不存在。
+输出包含构建生成的私有模块签名密钥，保留在服务器私有目录，不提交。
+日志在 `.build/p1-codesign.vHky7iSx/{link01,link02}.log`。
+
+- link01 完成链接，但 public_key_verify_signature 与 look_up_OID 的符号 CRC 变化。
+  将 OHOS ownerid OID 识别移入 PKCS#7 私有解析上下文，保持 GKI 公共枚举不变。
+- link02 编译 Image.lz4 与 modules 成功，kernel.release、.config 和
+  8,737 行 Module.symvers 与 6.1.162 基线逐字节相同。符号表 SHA-256 为
+  `ed35cfb11930c8bf01b0fd050050545ec9c92dbc6c8e127ec6a91b858a4f5312`。
+  System.map 包含 code_sign_init、code_sign_ioctl、get_developer_mode_state、
+  fsverity_ioctl_enable_code_sign 和 elf_file_enable_fs_verity。未刷写。
+- 完整镜像构建可选 `./build.sh --all --sync-developer-mode`。读取最终 vendor.img
+  的 /etc/init.panther.cfg 中唯一的 boot 设置，按 true 或 false 生成
+  buildvariant=user 和 developer_mode=1 或 0。默认不修改启动参数。
+  原始真机 /proc/cmdline 没有以上参数，用户态设置为 true。
+- 本机 `out/p1-live/boot-readback/` 的 A 槽原始 boot 和 vbmeta 回读 SHA-256
+  与手机一致。用 `out/p1-rs/r1/candidate/vendor.img` 配置和回读副本调用
+  bind_developer_mode，AVB 描述符复检通过，内核负载、init_boot 描述符不变。
+  生成的 boot SHA-256 为 `46125834bfcf19d6191c804e836369b41db2bca6a291f4085a08d325575a6d61`。
+  这次离线测试使用在机内核，未与 link02 合包。未重新构建整套镜像。
+
 仍需解决以下问题才能进入真机调试验证。
 
 - 探测分支保留整文件长度检查，文件内携带 Merkle 树的部分签名仍受阻。
   在支持部分文件前需要同步验证映射范围和尾部数据处理。
 - 已编入 DSMM 参数读取逻辑，未启用完整 XPM。当前命令行缺少 buildvariant，
-  该读取逻辑会报告关闭。核对启动参数和用户态配置来源、应用 ID 及证书激活需求。
-- 核对 SELinux 和节点权限，完成默认构建之外的候选镜像链接、符号和配套模块检查。
+  该读取逻辑会报告关闭。后续需验证实机启动参数生效、应用 ID 及证书激活需求。
+- 核对 SELinux 和节点权限，完成配套 rfkill 签名、候选镜像组装与驱动加载检查。
   确认回退路径后用设备签名 DevProbe 验证安装、启动、命中断点、继续运行、
   卸载和重启复测。

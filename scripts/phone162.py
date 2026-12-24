@@ -122,6 +122,46 @@ def boot_images(src, out, kernel, fragment):
     (out/'vbmeta.img').write_bytes(vb)
 
 
+def developer_cmdline(header, config):
+    """Match DSMM user-mode selection to the vendor boot job, never to host state."""
+    key = 'const.security.developermode.state'
+    jobs = json.loads(config)['jobs']
+    settings = [(job['name'], cmd.split()) for job in jobs for cmd in job.get('cmds', [])
+                if cmd.split()[:2] == ['setparam', key]]
+    require(len(settings) == 1 and settings[0][0] == 'boot', 'ambiguous developer setting')
+    fields = settings[0][1]
+    require(len(fields) == 3 and fields[2] in ('true', 'false'), 'invalid developer setting')
+    require(len(header) == 1536, 'boot v4 command line size')
+    cmd = header.rstrip(b'\0')
+    require(b'\0' not in cmd and b'hardware=panther' in cmd.split(), 'unexpected boot cmdline')
+    # DSMM uses substring searches, so also refuse prefixed/duplicate options.
+    require(b'buildvariant=' not in cmd and b'developer_mode=' not in cmd and b'--' not in cmd.split(),
+            'conflicting kernel parameters')
+    state = fields[2] == 'true'
+    cmd += b' buildvariant=user developer_mode=' + (b'1' if state else b'0')
+    require(len(cmd) < len(header), 'boot cmdline overflow')
+    return cmd.ljust(len(header), b'\0'), state
+
+
+def bind_developer_mode(boot, vbmeta, config):
+    size, desc = avb(boot, 'boot')
+    require(struct.unpack_from('<I', boot, 40)[0] == 4, 'expected boot v4')
+    require(vbmeta[:4] == b'AVB0' and vbmeta[28:32] == bytes(4) and
+            struct.unpack_from('>QQ', vbmeta, 96) == (0, 408) and
+            vbmeta[256:256+len(desc)] == desc and len(desc) == 200,
+            'expected paired phone162 boot and vbmeta')
+    updated = bytearray(boot)
+    updated[44:1580], state = developer_cmdline(boot[44:1580], config)
+    # The existing boot descriptor was verified above. Preserve kernel, salt,
+    # partition geometry and init_boot descriptor byte for byte.
+    salt = size + 256 + 132 + len('boot')
+    updated[salt+32:salt+64] = SHA(updated[salt:salt+32]+updated[:size]).digest()
+    _, new_desc = avb(updated, 'boot')
+    paired = bytearray(vbmeta)
+    paired[256:256+len(desc)] = new_desc
+    return updated, paired, state
+
+
 def geometry(data):
     require(len(data) == 405504 and data[4096:8192] == data[8192:12288], 'geometry copies')
     require(len({data[i:i+65536] for i in range(12288, len(data), 65536)}) == 1, 'LP slots')
@@ -334,7 +374,7 @@ def check_installed(src, out, k):
     return dict(drivers=info, files=files)
 
 
-def build(src, k, out, p0=None, roots=None, comparison=None, dev_rs_sha256=None):
+def build(src, k, out, p0=None, roots=None, comparison=None, dev_rs_sha256=None, sync_developer_mode=False):
     expected = read_hashes(BASE/'phone162.sha256')
     if roots is not None:
         for image in ('system.img','vendor.img'):
@@ -370,6 +410,13 @@ def build(src, k, out, p0=None, roots=None, comparison=None, dev_rs_sha256=None)
         for name, value in report['p0']['overlay'].items():
             key = 'system:/'+name if name.startswith('system/') else 'vendor:'+name[6:]
             report['files'][key] = value
+    if sync_developer_mode:
+        cfg = tool('debugfs', '-R', 'cat /etc/init.panther.cfg', out/'vendor.img')
+        boot, vbmeta, state = bind_developer_mode((out/'boot.img').read_bytes(),
+                                                 (out/'vbmeta.img').read_bytes(), cfg)
+        (out/'boot.img').write_bytes(boot)
+        (out/'vbmeta.img').write_bytes(vbmeta)
+        report['dsmm'] = dict(buildvariant='user', developer_mode=state, config_sha256=SHA(cfg).hexdigest())
     super_image(out, data, geo)
     report.update(product='panther', kernel=VERSION, kernel_artifacts=kernel,
                   port_commit=tool('git', '-C', ROOT, 'rev-parse', 'HEAD').decode().strip(),
@@ -391,6 +438,8 @@ def main():
     mode.add_argument('--p0-files', nargs=3, type=Path, metavar=('PACKAGES','COMPONENTS','PINNED'))
     parser.add_argument('--p0-comparison', type=Path)
     parser.add_argument('--dev-rs-sha256', help='Use a specific rebuilt RenderService in development images')
+    parser.add_argument('--sync-developer-mode', action='store_true',
+                        help='Match kernel DSMM to the generated vendor boot configuration')
     args = parser.parse_args()
     if args.dev_rs_sha256 is not None and not args.p0_files:
         parser.error('--dev-rs-sha256 requires --p0-files')
@@ -413,7 +462,7 @@ def main():
         out.mkdir()
         build(src, k.resolve(), out, args.p0_reference.resolve() if args.p0_reference else None,
               [p.resolve() for p in args.p0_files] if args.p0_files else None, args.p0_comparison,
-              args.dev_rs_sha256)
+              args.dev_rs_sha256, args.sync_developer_mode)
         out.rename(dest/'images')
     print('Verified 6.1.162 development images', dest/'images')
 

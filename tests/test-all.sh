@@ -19,3 +19,5 @@ if ./build.sh --all --gn-only >log 2>&1; then exit 1; fi
 if ./build.sh --all --build-id ../outside >log 2>&1; then exit 1; fi
 if "$root/build.sh" --all --inputs "$tmp/missing" --build-id negative >log 2>&1; then exit 1; fi
 grep -q 'private phone162 inputs' log
+./build.sh --all --build-id dsmm --sync-developer-mode >trace
+printf '%s\n' --build-id dsmm --sync-developer-mode |cmp - trace

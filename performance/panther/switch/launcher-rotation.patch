@@ -1,0 +1,32 @@
+--- a/feature/gesturenavigation/src/main/ets/default/common/GestureNavigationExecutors.ts
++++ b/feature/gesturenavigation/src/main/ets/default/common/GestureNavigationExecutors.ts
+@@ -13,6 +13,7 @@
+  * limitations under the License.
+  */
+ 
++import display from '@ohos.display';
+ import Input from '@ohos.multimodalInput.inputEventClient';
+ import touchEvent from '@ohos.multimodalInput.touchEvent';
+ import {
+@@ -74,6 +75,21 @@
+     if (event.touches.length !== 1 || !event.actionTime || !event.action) {
+       return false;
+     }
++    // The launcher can stay in portrait while the foreground window rotates.
++    // Snapshot logical bounds once per gesture so MOVE and UP use the same frame.
++    if (event.action === touchEvent.Action.DOWN) {
++      try {
++        const current = display.getDefaultDisplaySync();
++        if (!current || current.width <= 0 || current.height <= 0) {
++          return false;
++        }
++        this.setScreenWidth(current.width);
++        this.setScreenHeight(current.height);
++      } catch (error) {
++        Log.showError(TAG, 'Cannot read display bounds for gesture');
++        return false;
++      }
++    }
+     const startXPosition = event.touches[0].screenX;
+     const startYPosition = event.touches[0].screenY;
+     if (event.action === touchEvent.Action.DOWN && this.isSpecifiesRegion(startXPosition, startYPosition)) {

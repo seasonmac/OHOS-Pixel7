@@ -67,3 +67,17 @@ Pixel 7 当前模式字段显示 90 Hz，但实测 TE 每秒约 60 次。模式�
 按上面的 SDK 测试分发签名流程安装并启动。点 WebGL，内嵌 ArkWeb 从包内加载 webgl.html。两个独立 canvas 分别创建 WebGL 1、2 上下文，拒绝有重大性能限制的路径。每个上下文绘制 8 帧，红绿通道取像素坐标，蓝色随帧变化，逐像素比对。查看当前 PID 的 DevProbeGL 日志，需看到两种 API 均有 PASS 及 Mali-G710。该页面不请求网络或新权限。
 
 息屏再唤醒，确认 DevProbe 有焦点，必要时重新 aa start 并记录。点 Close WebGL 再点 WebGL，两轮。仅保留本次同一 PID 对应的 6 条日志。关闭 WebGL 后可继续 Motion test。此项覆盖 Web 组件销毁重建，未测独立浏览器和保留原上下文的恢复。
+
+## 四向旋转和 ArkWeb 恢复
+
+先核对仅安装了本次测试包，使用 VPR 3、1080×2400 竖屏。Rotate 每次请求
+横屏、倒竖屏、反向横屏、竖屏中的下一个方向。打开 WebGL 后，
+Input test 每次点击都会在原上下文上分别重绘 WebGL 1 和 2 的八帧并校验所有像素。
+以下命令会停止并重启测试应用，中途回到桌面，再次启动同一应用。
+
+```sh
+hdc -t "$SERIAL" shell "$(cat tools/graphics/rotation-device.sh)" > "$OUT/rotation.log"
+python3 tools/graphics/rotation.py "$OUT/rotation.log"
+```
+
+此测试用系统注入点击。物理触摸、转动机身后的方向识别及实际面板像素需要单独验证。

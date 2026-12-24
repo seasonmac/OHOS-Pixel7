@@ -49,3 +49,25 @@ python3 compare.py cold/fps warm/fps
 本次验证的库 SHA-256 为 `fda3948d154d7f573a652af1c2e31e7c8d4c399bed1d5ab3a73a08e25659a197`。增量链接的基线为上轮定制库 `8932365fcdbb76c9d4c0f3795c5378eb4c6eae0e108f4753a2b4ac2782e196de`，仅替换 rs_surface_capture_task_parallel.o。源码补丁不会改动私有 system.img 的已打包内容。
 
 两张卡片均刷新后追加 4 轮。修复后合计 7 轮、975 个 RenderFrame，缓存清理 15 次，最大 2.68 ms；PostAndWait 最大 188.86 ms，RenderFrame P95 为 59.09 ms、最大 196.65 ms。未复现原有 400 ms 以上的清理停顿，仍有超帧预算的绘制，尤其是图片负载较大的切换。
+
+## 横屏手势修复
+
+使用 applications/standard/launcher 的 f75dfb6bf7276e942793b75e7a9081bbcd015843
+和同一 OHOS 编译树生成的接口声明。构建机上分别执行
+
+```sh
+git -C applications/standard/launcher archive --format=tar.gz f75dfb6bf7276e942793b75e7a9081bbcd015843 > "$WORK/l.tgz"
+tar -C out/panther/obj/interface -czf "$WORK/obj.tgz" api sdk-js/ets_component
+```
+
+将这两份归档复制到 Mac，使用本地 SDK 20、DevEco Studio 和已核验的 haptic01
+系统 Launcher.hap。脚本在独立临时目录复制 SDK，合入系统 API 和两个组件声明，
+使用内置 Hvigor 插件，按顺序应用 launcher.patch 和 launcher-rotation.patch，
+编译 release，校验前后签名、证书、profile 和 HAP 内容。
+
+```sh
+bash performance/panther/switch/build-launcher.sh "$WORK/l.tgz" "$WORK/obj.tgz" "$WORK/before.hap"
+```
+
+首行打印的目录中 after.hap 是候选签名包。签名包摘要可能变化，复编应核对
+ets/modules.abc 摘要和证书。打包脚本固定本次实测 HAP 摘要，更新前必须复核。

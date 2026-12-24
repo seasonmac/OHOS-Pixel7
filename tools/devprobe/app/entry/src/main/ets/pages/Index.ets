@@ -1,3 +1,4 @@
+import window from '@ohos.window'
 import vibrator from '@ohos.vibrator'
 import webview from '@ohos.web.webview'
 import sensor from '@ohos.sensor'
@@ -8,6 +9,8 @@ import hilog from '@ohos.hilog'
 struct Index {
   private browser: webview.WebviewController = new webview.WebviewController()
   @State web: boolean = false
+  @State wide: boolean = false
+  private turn: number = 0
   @State taps: number = 0
 
   @State phase: number = 0
@@ -112,6 +115,23 @@ struct Index {
     }
   }
 
+  private async rotateWindow(): Promise<void> {
+    const modes: window.Orientation[] = [window.Orientation.LANDSCAPE, window.Orientation.PORTRAIT_INVERTED,
+      window.Orientation.LANDSCAPE_INVERTED, window.Orientation.PORTRAIT]
+    const context = this.getUIContext().getHostContext()
+    if (!context) {
+      return
+    }
+    try {
+      const win = await window.getLastWindow(context)
+      await win.setPreferredOrientation(modes[this.turn])
+      hilog.info(0x1200, 'DevProbe', 'requested orientation=%{public}d', modes[this.turn])
+      this.turn = (this.turn + 1) % modes.length
+    } catch (err) {
+      hilog.error(0x1200, 'DevProbe', 'rotation error %{public}s', JSON.stringify(err))
+    }
+  }
+
   private sweep(): void {
     if (this.running) {
       return
@@ -131,13 +151,13 @@ struct Index {
   }
 
   build() {
-    Column({ space: 26 }) {
+    Column({ space: this.wide ? 12 : 26 }) {
       Row({ space: 16 }) {
         Text('DevProbe · Vibrate').fontSize(21).fontColor('#F2FAFF')
           .id('probePulse').onClick(() => { this.pulse() })
         Text('Cancel test').fontSize(18).fontColor('#7AEBCD')
           .id('probeCancel').onClick(() => { this.cancelPulse() })
-      }.height(29)
+      }.height(29).visibility(this.wide ? Visibility.None : Visibility.Visible)
       if (this.web) {
         Web({ src: $rawfile('webgl.html'), controller: this.browser })
           .width('100%').height(128)
@@ -153,18 +173,34 @@ struct Index {
           Circle().width(18).height(18).fill('#7AEBCD')
         }.width(128).height(128).rotate({ angle: this.phase })
       }
-      Button(this.web ? 'Close WebGL' : 'WebGL').id('probeWeb')
-        .enabled(!this.running).onClick(() => { this.web = !this.web })
+      Stack() {
+        Button(this.web ? 'Close WebGL' : 'WebGL').id('probeWeb')
+          .enabled(!this.running).onClick(() => { this.web = !this.web })
+        Button('Rotate').id('probeRotate').fontSize(14).width(84)
+          .align(Alignment.Center).position({ right: 8, y: 0 })
+          .enabled(!this.running).onClick(() => { this.rotateWindow() })
+      }.width('100%').height(40)
       Button('10 s · Motion test').id('probeMotion')
+        .visibility(this.wide ? Visibility.None : Visibility.Visible)
         .enabled(!this.running && !this.web).onClick(() => this.sweep())
       Button('Input test · ' + this.taps).id('probeTap').backgroundColor('#7AEBCD')
         .fontColor('#102638').onClick(() => {
           this.taps++
+          if (this.web) {
+            this.browser.runJavaScript('window.verifyResume(' + this.taps + ')').catch(() => {
+              hilog.error(0x1200, 'DevProbe', 'resume script failed')
+            })
+          }
           hilog.info(0x1200, 'DevProbe', 'tap=%{public}d', this.taps)
         })
-      Button(this.gyroStatus).id('probeGyro').onClick(() => this.gyro())
+      Button(this.gyroStatus).id('probeGyro')
+        .visibility(this.wide ? Visibility.None : Visibility.Visible).onClick(() => this.gyro())
     }.width('100%').height('100%').justifyContent(FlexAlign.Center)
       .backgroundColor('#102638')
+      .onAreaChange((_old: Area, area: Area) => {
+        this.wide = Number(area.width) > Number(area.height)
+        hilog.info(0x1200, 'DevProbe', 'area %{public}d x %{public}d', Number(area.width), Number(area.height))
+      })
       .onAppear(() => hilog.info(0x1200, 'DevProbe', 'page ready'))
   }
 }

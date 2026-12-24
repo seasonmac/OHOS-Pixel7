@@ -11,11 +11,11 @@
 | HDC 应用开发 | [r2 真机通过，含重启和卸载重装](validation/debug-r2.md) | 运行 [DevProbe](../tools/devprobe/README.md)，验证安装、启动、触控、日志、断点、卸载 |
 | Wi-Fi 和热点 | [连续三次 ARP 检查通过，开关重连有一次慢恢复](validation/development-1224.md#p1-更新镜像后的-wi-fi-重连) | 定位重复驱动重启，验证 AP 掉线后视频恢复和热点客户端 |
 | 扬声器、麦克风、蓝牙和 BLE | [input01 已枚举 MIC，静音播放回归通过](validation/audio-input.md)，实际收音和可闻输出待测 | 录音回放，切换耳机和扬声器，验证音量、重连及 BLE 扫描和连接 |
-| 触控、按键、振动、传感器 | 四类传感器取得样本，软件点击通过，[HAP 定时振动、主动停止、重启及唤醒复测通过](validation/haptic-input01.md#haptic01-真机修复) | 点击和多指滑动，旋转和亮度响应，按键事件、预设振动及传感器读数变化 |
+| 触控、按键、振动、传感器 | 四类传感器取得样本，[四向旋转及横屏点击通过](validation/rotation01.md)，[HAP 定时振动、主动停止、重启及唤醒复测通过](validation/haptic-input01.md#haptic01-真机修复) | 点击和多指滑动，传感器自动旋转和亮度响应，按键事件、预设振动及传感器读数变化 |
 | 亮度、充电与唤醒 | 手动亮度及 5 轮息屏唤醒通过，[USB 满电读数一致](validation/development-1224.md#usb-满电读数)，[补充充电到满电已测](validation/development-1224.md#r2-usb-补充充电和充满切换)，深睡及插拔待测 | 记录插拔前后充电状态、电量和温度，循环息屏唤醒，复查 HDC、音频与网络 |
 | OTG、相机、GNSS | 待测 | 外设读写、前后摄像头拍照和录像回放、室外定位及连续轨迹 |
 | 蜂窝、通话短信、NFC、指纹 | 待测 | 准备测试 SIM、获准的测试号码及标签，验证数据与通信、读卡、用户本人录入和解锁 |
-| Mali、EGL、OpenGL ES、Vulkan、WebGL | [GLES 离屏绘制、Vulkan 计算、ArkWeb 回读通过](validation/development-1224.md#p2-原生渲染与-arkweb) | 验证 Vulkan 图形管线和交换链、独立浏览器、窗口恢复、HDR 上屏和 GPU 错误 |
+| Mali、EGL、OpenGL ES、Vulkan、WebGL | [GLES 离屏绘制、Vulkan 计算、ArkWeb 回读通过](validation/development-1224.md#p2-原生渲染与-arkweb) | [ArkWeb 四向旋转和切换后回读通过](validation/rotation01.md)，验证 Vulkan 图形管线和交换链、独立浏览器、息屏恢复、HDR 上屏和 GPU 错误 |
 | 桌面、切换与截图 | [input01 热切换 8/8 获焦，两种任务截图更新通过，90 档 TE 仅 60.25 Hz](validation/input01-graphics.md) | 固定亮度、刷新率、滑动路径与应用组合，测量启动、首帧、截图延迟、帧时间和内存 |
 | OHBili、视频与 SA30 | 待测 | 固定片源及网络，确认硬解路径、音画偏差、HDR、不同缓冲格式、翻译输出，持续播放并切换前后台 |
 

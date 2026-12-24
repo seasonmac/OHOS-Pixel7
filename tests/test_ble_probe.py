@@ -39,6 +39,14 @@ PANEL 2521 90
 '''.replace('301 301', f'30{n} 30{n}')
         raw += boot+'DONE\n'
         self.assertEqual([r['first'] for r in analyze(raw)], [340]*5)
+        from tools.graphics.launch_compare import compare
+        main = raw.replace('BLE initial permission=-1', 'page ready')
+        updated = main.replace(' 30', ' 40').replace('200000 kB', '180000 kB')
+        self.assertEqual(compare(main, updated)['rss'], (200000, 180000, -20000))
+        for bad_run in [main, updated.replace('2521', '2500'),
+                        updated.replace('01234567-', '11234567-'), raw]:
+            with self.assertRaises(ValueError):
+                compare(main, bad_run)
         for key, bad in [('id: 3', 'id: 4'), ('2521', '145'), ('FOCUS 301', 'FOCUS 400'),
                          ('Hot', 'Cold'), ('DONE', 'ERROR')]:
             with self.assertRaises(ValueError):

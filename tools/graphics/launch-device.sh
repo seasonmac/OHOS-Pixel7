@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Only for the installed standalone BLE DevProbe. Does not tap or request access.
+# Only for the installed default or standalone BLE DevProbe. Does not tap or request access.
 set -eu
 param get ohos.boot.hardware | grep -Eq '^panther *$'
 hidumper -s PowerManagerService -a '-s' |grep -q 'Current State: SLEEP'
@@ -44,7 +44,7 @@ for n in 1 2 3 4 5; do
     launch
     cold=$p
     window=$id
-    hilog -x -P "$p" |grep -E 'DevProbe: (load status=|BLE initial permission=)|ArkUi flush first frame messages' |tail -3
+    hilog -x -P "$p" |grep -E 'DevProbe: (load status=|page ready|BLE initial permission=)|ArkUi flush first frame messages' |tail -3
     hilog -x -P "$foundation" -T WMSStartupPage |grep -E "FirstFrameCallback come, id: $id$"|tail -1
     aa start -a com.ohos.launcher.MainAbility -b com.ohos.launcher |grep -q 'start ability successfully'
     sleep 1

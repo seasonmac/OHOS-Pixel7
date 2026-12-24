@@ -1,8 +1,8 @@
 """Separate aa -W process timing from the first WMS callback for the same window."""
+import argparse
 from datetime import datetime
 from pathlib import Path
 import re
-import sys
 
 
 def ms(start, end):
@@ -14,7 +14,8 @@ def ms(start, end):
     return value
 
 
-def analyze(raw):
+def analyze(raw, *, main=False):
+    marker = 'page ready' if main else 'BLE initial permission=-1'
     boots = re.findall(r'^[0-9a-f-]{36}$', raw, re.M)
     if len(boots) != 2 or boots[0] != boots[1] or '\nDONE\n' not in raw:
         raise ValueError('boot changed or incomplete run')
@@ -39,21 +40,26 @@ def analyze(raw):
         start, hot = matches('BEGIN (.*)')
         returned, hot_returned = matches('RETURN (.*)')
         load, = matches(r'(.{18}) +'+pid+r' +\d+ .*DevProbe: load status=0')
-        permission, = matches(r'(.{18}) +'+pid+r' +\d+ .*DevProbe: BLE initial permission=-1')
+        ready, = matches(r'(.{18}) +'+pid+r' +\d+ .*DevProbe: '+marker)
         flush, = matches(r'(.{18}) +'+pid+r' +\d+ .*ArkUi flush first frame messages[.]')
         first, = matches(r'(.{18}) +\d+ +\d+ .*WMSStartupPage: .*FirstFrameCallback come, id: '+window)
-        ms(start, load)
-        ms(load, permission)
-        ms(permission, flush)
+        load_ms = ms(start, load)
+        page_ms = ms(load, ready)
+        ms(ready, flush)
         ms(flush, first)
         ms(first, hot)
         cold_total, hot_total = map(int, matches(r'TotalTime: (\d+)'))
         rows.append(dict(cold=cold_total, hot=hot_total, returned=ms(start, returned),
                          hot_returned=ms(hot, hot_returned), flush=ms(start, flush),
-                         first=ms(start, first), rss=int(rss), hot_rss=int(hot_rss)))
+                         load=load_ms, page=page_ms, first=ms(start, first),
+                         rss=int(rss), hot_rss=int(hot_rss)))
     return rows
 
 
 if __name__ == '__main__':
-    for row in analyze(Path(sys.argv[1]).read_text()):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('log', type=Path)
+    parser.add_argument('--main', action='store_true', help='expect the default page instead of BLE')
+    args = parser.parse_args()
+    for row in analyze(args.log.read_text(), main=args.main):
         print(row)

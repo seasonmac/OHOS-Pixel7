@@ -1,14 +1,15 @@
 import { TouchPad } from './TouchPad'
 import window from '@ohos.window'
 import vibrator from '@ohos.vibrator'
-import webview from '@ohos.web.webview'
+import type webview from '@ohos.web.webview'
 import sensor from '@ohos.sensor'
 import hilog from '@ohos.hilog'
 
 @Entry
 @Component
 struct Index {
-  private browser: webview.WebviewController = new webview.WebviewController()
+  private browser?: webview.WebviewController
+  @State opening: boolean = false
   @State pad: boolean = false
   @State web: boolean = false
   @State wide: boolean = false
@@ -152,6 +153,26 @@ struct Index {
     })
   }
 
+  private async toggleWeb(): Promise<void> {
+    if (this.opening) {
+      return
+    }
+    if (this.browser) {
+      this.web = !this.web
+      return
+    }
+    this.opening = true
+    try {
+      const module = await import('@ohos.web.webview')
+      this.browser = new module.default.WebviewController()
+      this.web = true
+    } catch (err) {
+      hilog.error(0x1200, 'DevProbe', 'WebGL controller failed')
+    } finally {
+      this.opening = false
+    }
+  }
+
   build() {
     if (this.pad) {
       TouchPad({ visiblePad: $pad })
@@ -169,7 +190,7 @@ struct Index {
         Text('Cancel test').fontSize(18).fontColor('#7AEBCD')
           .id('probeCancel').onClick(() => { this.cancelPulse() })
       }.height(29).visibility(this.wide ? Visibility.None : Visibility.Visible)
-      if (this.web) {
+      if (this.web && this.browser) {
         Web({ src: $rawfile('webgl.html'), controller: this.browser })
           .width('100%').height(128)
           .onConsole((event) => {
@@ -192,18 +213,18 @@ struct Index {
       }
       Stack() {
         Button(this.web ? 'Close WebGL' : 'WebGL').id('probeWeb')
-          .enabled(!this.running).onClick(() => { this.web = !this.web })
+          .enabled(!this.running && !this.opening).onClick(() => { this.toggleWeb() })
         Button('Rotate').id('probeRotate').fontSize(14).width(84)
           .align(Alignment.Center).position({ right: 8, y: 0 })
           .enabled(!this.running).onClick(() => { this.rotateWindow() })
       }.width('100%').height(40)
       Button('10 s · Motion test').id('probeMotion')
         .visibility(this.wide ? Visibility.None : Visibility.Visible)
-        .enabled(!this.running && !this.web).onClick(() => this.sweep())
+        .enabled(!this.running && !this.web && !this.opening).onClick(() => this.sweep())
       Button('Input test · ' + this.taps).id('probeTap').backgroundColor('#7AEBCD')
         .fontColor('#102638').onClick(() => {
           this.taps++
-          if (this.web) {
+          if (this.web && this.browser) {
             this.browser.runJavaScript('window.verifyResume(' + this.taps + ')').catch(() => {
               hilog.error(0x1200, 'DevProbe', 'resume script failed')
             })

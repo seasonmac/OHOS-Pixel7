@@ -39,6 +39,7 @@ if [ "${CHECK_SCREENSHOT:-0}" = 1 ]; then
     test -n "$shotdir"
 fi
 check 0 1080 2400
+date "+WEB_BEGIN %m-%d %T.%3N"
 uitest uiInput click 540 1265
 sleep 3
 for angle in 1 2 3 0; do

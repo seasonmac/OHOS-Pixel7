@@ -1,15 +1,49 @@
 """Verify swapchain output and measure intervals between vkQueuePresentKHR returns."""
+from datetime import datetime
 import math
 from pathlib import Path
 import re
 from statistics import median
 import subprocess
-import sys
 
 
 def need(condition, label):
     if not condition:
         raise ValueError(label)
+
+
+def resume(text):
+    original, = re.findall(r'^original=(\d+)$', text, re.M)
+    pid, = re.findall(r'^pid=(\d+)$', text, re.M)
+    need(pid == original, 'process changed')
+    events = []
+    tail = []
+    released = False
+    for line in text.splitlines():
+        if '/DevLife: ' not in line and '/DevPresent: ' not in line:
+            continue
+        parts = line.split()
+        if parts[2] != pid:
+            continue
+        msg = line.split(': ', 1)[1]
+        msg = re.sub(r'^\[.*?\] ', '', msg)
+        if released:
+            tail.append(line)
+        if msg == 'released':
+            released = True
+        if msg.startswith('us['):
+            continue
+        stamp = datetime.strptime(parts[1], '%H:%M:%S.%f')
+        events.append((msg, stamp))
+    gpu = 'gpu=Mali-G710 target=1080x2292'
+    swap = 'swap=1080x2292 format=37 images=4'
+    start = ['show', gpu, swap, 'frame=1', 'frame=121']
+    need([msg for msg, _ in events[:-1]] == start + ['hide', 'released'] + start
+         and events[-1][0].startswith('presented=480 period='), 'unexpected surface lifecycle')
+    restored = events[len(start) + 2:]
+    elapsed = restored[3][1] - restored[0][1]
+    need(0 <= elapsed.total_seconds() < 10, 'invalid resume interval')
+    return '\n'.join(['pid=' + pid, *tail]), round(elapsed.total_seconds()*1000)
 
 
 def times(text):
@@ -52,11 +86,15 @@ def stats(values):
                 long_50ms=sum(v > 50000 for v in values))
 
 
-def main(paths):
+def main(paths, interrupted=False):
     combined = [[], []]
     for path in paths:
         log = (path/'render.log').read_text()
-        period, first, groups = times(log)
+        timeline = log
+        if interrupted:
+            timeline, ms = resume(log)
+            print(path.name, 'show_to_first_return_ms', ms)
+        period, first, groups = times(timeline)
         rss, = re.findall(r'^VmRSS:\s+(\d+) kB$', log, re.M)
         frame(subprocess.check_output(['ffmpeg', '-v', 'error', '-i', path/'frame.jpeg',
                                        '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-']))
@@ -68,4 +106,9 @@ def main(paths):
 
 
 if __name__ == '__main__':
-    main(map(Path, sys.argv[1:]))
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--resume', action='store_true')
+    parser.add_argument('paths', type=Path, nargs='+')
+    args = parser.parse_args()
+    main(args.paths, args.resume)

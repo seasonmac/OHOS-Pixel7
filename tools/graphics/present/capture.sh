@@ -3,10 +3,38 @@
 set -euo pipefail
 target=${1:?pass panther serial}
 out=${2:?new directory}
+mode=${3:-steady}
+[[ "$mode" = steady || "$mode" = resume || "$mode" = wake ]] || exit 2
 mkdir "$out"
 phone() { hdc -t "$target" shell "$1"; }
 test "$(phone 'param get ohos.boot.hardware'|tr -d '[:space:]')" = panther
-phone 'aa force-stop org.panther.devprobe; power-shell wakeup; sleep 1; cat /proc/sys/kernel/random/boot_id; aa start -b org.panther.devprobe -a EntryAbility --ps probe present; sleep 9; p=$(pidof org.panther.devprobe); echo pid=$p; test -n "$p" || exit 1; grep VmRSS /proc/$p/status; hilog -x -P "$p" -T DevPresent,DevProbe' > "$out/render.log"
+interrupt=''
+if [[ "$mode" != steady ]]; then
+    interrupt='sleep 2
+p=$(pidof org.panther.devprobe)
+test -n "$p" || exit 1
+hilog -x -P "$p" -T DevLife |grep -q "frame=121" || exit 1
+w=$(hidumper -s WindowManagerService -a "-a")
+id=$(echo "$w" |grep -E "^devprobe0 +0 +$p " |sed -E "s/^devprobe0 +0 +[0-9]+ +([0-9]+) .*/\\1/")
+test -n "$id" && echo "$w"|grep -qx "Focus window: $id" || exit 1
+echo original=$p'
+    if [[ "$mode" = wake ]]; then
+        interrupt+='
+power-shell suspend
+sleep 2
+power-shell wakeup
+sleep 1
+aa start -b org.panther.devprobe -a EntryAbility --ps probe present'
+    else
+        interrupt+='
+uitest uiInput keyEvent Home
+sleep 2
+aa start -b org.panther.devprobe -a EntryAbility --ps probe present'
+    fi
+fi
+phone 'aa force-stop org.panther.devprobe; power-shell wakeup; sleep 1; cat /proc/sys/kernel/random/boot_id; aa start -b org.panther.devprobe -a EntryAbility --ps probe present
+'"$interrupt"'
+sleep 9; p=$(pidof org.panther.devprobe); echo pid=$p; test -n "$p" || exit 1; grep VmRSS /proc/$p/status; hilog -x -P "$p" -T DevPresent,DevProbe,DevLife' > "$out/render.log"
 tail -4 "$out/render.log"
 grep -q 'presented=480' "$out/render.log"
 focused() {

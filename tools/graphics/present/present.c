@@ -303,6 +303,8 @@ static void *render(void *unused) {
                                 .pImageIndices = &i};
     CHECK(vkQueuePresentKHR(queue, &present));
     times[j] = now() - start;
+    if (j == 0 || j == 120)
+      OH_LOG_Print(LOG_APP, LOG_INFO, 0x1200, "DevLife", "frame=%{public}u", j + 1);
     CHECK(vkWaitForFences(d, 1, &fence, VK_TRUE, 2000000000ULL));
     CHECK(vkResetFences(d, 1, &fence));
   }
@@ -360,6 +362,7 @@ static void destroy(OH_NativeXComponent *c, void *w) {
   (void)c;
   (void)w;
   if (running) {
+    OH_LOG_Print(LOG_APP, LOG_INFO, 0x1200, "DevLife", "hide");
     pthread_mutex_lock(&lock);
     atomic_store(&stop, true);
     pthread_cond_signal(&finished);
@@ -370,6 +373,7 @@ static void destroy(OH_NativeXComponent *c, void *w) {
 }
 static void createSurface(OH_NativeXComponent *c, void *w) {
   destroy(c, w);
+  OH_LOG_Print(LOG_APP, LOG_INFO, 0x1200, "DevLife", "show");
   uint64_t width = 0, height = 0;
   if (OH_NativeXComponent_GetXComponentSize(c, w, &width, &height) != 0 ||
       !width || !height) {
@@ -382,6 +386,10 @@ static void createSurface(OH_NativeXComponent *c, void *w) {
   atomic_store(&stop, false);
   running = pthread_create(&thread, NULL, render, NULL) == 0;
 }
+static void showSurface(OH_NativeXComponent *c, void *w) {
+  if (!running)
+    createSurface(c, w);
+}
 static napi_value init(napi_env env, napi_value exports) {
   napi_value obj;
   void *ptr = NULL;
@@ -390,7 +398,9 @@ static napi_value init(napi_env env, napi_value exports) {
   if (napi_get_named_property(env, exports, OH_NATIVE_XCOMPONENT_OBJ, &obj) !=
           napi_ok ||
       napi_unwrap(env, obj, &ptr) != napi_ok || !ptr ||
-      OH_NativeXComponent_RegisterCallback(ptr, &cb) != 0)
+      OH_NativeXComponent_RegisterCallback(ptr, &cb) != 0 ||
+      OH_NativeXComponent_RegisterSurfaceHideCallback(ptr, destroy) != 0 ||
+      OH_NativeXComponent_RegisterSurfaceShowCallback(ptr, showSurface) != 0)
     LOG("registration failed");
   return exports;
 }

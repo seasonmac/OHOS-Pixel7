@@ -43,3 +43,38 @@ python3 tools/graphics/present/check.py out/p2-present/{a1,a2,a3}
 ```
 
 使用新的输出目录。每轮会停止本次安装的 DevProbe，唤醒并以参数 `--ps probe present` 启动，仅在测试窗口获焦时取图。实测在 a1 与 a2 之间另做一次息屏唤醒。结束后卸载本次安装的包。日志和截图仅保存在本地 out/p2-present，各轮为 render.log、frame.jpeg，单元测试见 tests.log。
+
+## fence01 绘制中切换和息屏
+
+2026-12-25，panther，OpenHarmony 7.0.0.39，内核 6.1.162，启动 bde5e630。DevProbe 在启动约两秒、已提交第 121 帧后离开前台。前后台组按 Home 后等两秒重新拉起。息屏组执行 suspend，等两秒 wakeup，再等一秒明确拉起同一 Ability。此前仅唤醒的一次试验未重新获焦，因此不把此组计为自动恢复或深度休眠验证。
+
+### 从日志到画面
+
+初版在 Present.ets 用 onPageHide 和 onPageShow 切换条件渲染，移除后重建 XComponent。两轮同一进程均有旧线程 released、新交换链及 480 次提交，但截图中心为黑色，未显示预期末帧。无中断对照通过。改成不同组件 ID 后仍失败一次，渲染树同时出现 vkSurface0Surface 和 vkSurface1Surface。没有足够证据把原因归到系统合成器。
+
+本次保留 XComponent，注册原生 SurfaceHide 和 SurfaceShow 回调，隐藏时停止并回收渲染线程，显示时在同一组件上重新创建 Vulkan 资源。只修改开发测试应用。校验程序检查进程号、线程释放日志、新交换链、480 帧时间序列和焦点内截图的五个像素块。中心白色只能证明采样时符合末帧图案，不能证明中间每帧都实际显示。
+
+### 复测
+
+沿用上文编译签名方法。安装后在仓库根目录执行以下命令，结束后卸载本次测试包。原始记录位于 out/p2-resume，r1、r2 为条件渲染，s1 为不中断对照，b/r1 为不同 ID，w1 为仅唤醒。c 目录为保留组件的版本。
+
+```bash
+out=out/p2-resume/c
+mkdir -p "$out"
+for n in 1 2 3; do
+    bash tools/graphics/present/capture.sh "$serial" "$out/r$n" resume
+    bash tools/graphics/present/capture.sh "$serial" "$out/w$n" wake
+done
+python3 tools/graphics/present/check.py --resume "$out"/r{1,2,3}
+python3 tools/graphics/present/check.py --resume "$out"/w{1,2,3}
+```
+
+### 数据
+
+| 路径 | 末帧检查 | 显示回调至首次提交返回 ms | RSS KiB | FIFO / 加 VSync 提交间隔 P95 ms | 超过 25 ms 次数 |
+|---|---|---|---|---|---|
+| 条件渲染，Home | 0/2 | 98、91 | 239220–239780 | 12.537 / 19.635 | 0 / 0 |
+| 保留组件，Home | 3/3 | 71、51、70 | 238760–238880 | 15.047 / 18.787 | 1 / 0 |
+| 保留组件，息屏后显式拉起 | 3/3 | 52、73、35 | 238564–238884 | 17.493 / 19.797 | 1 / 3 |
+
+每种提交策略在条件渲染组有 476 个间隔，另两组各 714 个。最长 40.789 ms。条件渲染计时起点为页面显示，保留组件为原生 Surface 显示，日志精度为毫秒。两种回调层级不同，且旧方案画面不正确，不能据此声称提速。各轮完成后的 RSS 为快照。六轮均在原进程重建后提交 480 帧，采样时像素通过。收尾 dmesg 筛选未见本轮 GPU reset，测试包已卸载并息屏。未重启复测。

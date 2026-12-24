@@ -1,5 +1,5 @@
 import unittest
-from tools.graphics.present.check import times, frame, stats
+from tools.graphics.present.check import times, frame, stats, resume
 
 
 class PresentTest(unittest.TestCase):
@@ -25,6 +25,22 @@ class PresentTest(unittest.TestCase):
                     text.replace('107999', '999999'), text.replace('presented=480', 'presented=479')]:
             with self.assertRaises(ValueError):
                 times(bad)
+
+    def test_resume_requires_same_process_and_new_surface(self):
+        start = ['show', 'gpu=Mali-G710 target=1080x2292',
+                 'swap=1080x2292 format=37 images=4', 'frame=1', 'frame=121']
+        events = start + ['hide', 'released'] + start + ['presented=480 period=16600000']
+        log = 'original=35\npid=35\n'
+        for i, event in enumerate(events):
+            tag = 'DevLife' if event in ('show', 'hide', 'frame=1', 'frame=121') else 'DevPresent'
+            log += f'date 12:01:00.{i:03d} 35 37 I A01200/{tag}: {event}\n'
+        tail, ms = resume(log)
+        self.assertEqual(ms, 3)
+        self.assertEqual(tail.count('gpu='), 1)
+        for bad in [log.replace('original=35', 'original=37'), log.replace('released', 'failed'),
+                    log.replace('hide', 'show'), log.replace('frame=121', 'frame=1')]:
+            with self.assertRaises(ValueError):
+                resume(bad)
 
     def test_black_or_stale_marker(self):
         data = bytearray(1080*2400*3)

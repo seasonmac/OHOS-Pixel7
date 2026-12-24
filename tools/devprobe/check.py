@@ -1,5 +1,6 @@
 """Check the debug HAP before doing any work on the device."""
 import json
+import os
 from pathlib import Path
 import sys
 import zipfile
@@ -8,6 +9,8 @@ BUNDLE = 'org.panther.devprobe'
 
 
 def check(path):
+    expected = (['ohos.permission.ACCESS_BLUETOOTH'] if os.environ.get('WITH_BLE') == '1'
+                else ['ohos.permission.GYROSCOPE', 'ohos.permission.VIBRATE'])
     with zipfile.ZipFile(path) as hap:
         names = hap.namelist()
         if len(names) != len(set(names)) or hap.testzip() is not None:
@@ -19,11 +22,11 @@ def check(path):
             raise ValueError('Expected DevProbe debug HAP')
         if app['compileSdkType'] != 'OpenHarmony' or app['targetAPIVersion'] != 23:
             raise ValueError('Unexpected SDK')
-        if module['mainElement'] != 'EntryAbility' or [x['name'] for x in module.get('requestPermissions', [])] != ['ohos.permission.GYROSCOPE', 'ohos.permission.VIBRATE']:
+        if module['mainElement'] != 'EntryAbility' or [x['name'] for x in module.get('requestPermissions', [])] != expected:
             raise ValueError('Unexpected ability or permissions')
         if not hap.read('ets/modules.abc') or not hap.read('ets/sourceMaps.map'):
             raise ValueError('Missing ArkTS code or source maps')
-    print(f'{BUNDLE}: debug, OpenHarmony API 23, gyroscope and vibration permissions')
+    print(f'{BUNDLE}: debug, OpenHarmony API 23, permissions {expected}')
 
 
 if __name__ == '__main__':

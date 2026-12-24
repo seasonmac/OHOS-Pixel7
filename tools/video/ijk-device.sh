@@ -11,7 +11,7 @@ test -n "$p" || exit 1
 focus() {
     w=$(hidumper -s WindowManagerService -a '-a'|grep -E 'Focus window:|^devprobe0 ')
     id=$(echo "$w"|grep -E "^devprobe0 +0 +$p " |sed -E 's/^devprobe0 +0 +[0-9]+ +([0-9]+) .*/\1/')
-    test -n "$id" && echo "$w"|grep -qx "Focus window: $id" || exit 1
+    test -n "$id" && echo "$w"|grep -Eq "^Focus window: $id *$" || exit 1
 }
 for n in 1 2 3; do
     focus
@@ -23,7 +23,9 @@ for n in 1 2 3; do
     if [ "$n" != 1 ]; then
         ./edge || ./edge || ./edge
     fi
-    snapshot_display -f "$PWD/$n.jpeg" |grep 'success:'
+    shot=$(snapshot_display -f "$PWD/$n.jpeg")
+    echo "$shot" |grep '^process: display'
+    echo "$shot" |grep '^success:'
     focus
     sleep 5
 done

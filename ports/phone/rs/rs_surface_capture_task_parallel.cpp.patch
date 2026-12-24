@@ -61,3 +61,23 @@
  
  #if (defined(RS_ENABLE_GL) || defined(RS_ENABLE_VK)) && \
      (defined(RS_ENABLE_EGLIMAGE) && defined(RS_ENABLE_UNI_RENDER))
+@@ -554,6 +594,19 @@
+     const Drawing::Rect& rect = captureConfig_.mainScreenRect;
+     float rectWidth = rect.GetWidth();
+     float rectHeight = rect.GetHeight();
++    // Panther legacy WM rotates the logical node about its centre while
++    // screenRotation stays zero. The node matrix already includes the
++    // centring offset in physical space. Undo only the rotation on readback.
++    const auto rotation = node->GetRotation();
++    if (screenNode->GetScreenId() == 0 && screenRotation_ == ScreenRotation::ROTATION_0 &&
++        screenCorrection_ == ScreenRotation::ROTATION_0 && rectWidth == 0 && rectHeight == 0 &&
++        (rotation == ScreenRotation::ROTATION_90 || rotation == ScreenRotation::ROTATION_180 ||
++        rotation == ScreenRotation::ROTATION_270)) {
++        boundsX_ = 0;
++        boundsY_ = 0;
++        screenRotation_ = rotation;
++        finalRotationAngle_ = CalPixelMapRotation();
++    }
+     if (rectWidth > 0 && rectHeight > 0 && rectWidth <= pixmapWidth && rectHeight <= pixmapHeight) {
+         pixmapWidth = floor(rectWidth);
+         pixmapHeight = floor(rectHeight);

@@ -34,3 +34,14 @@ class IjkTest(unittest.TestCase):
                          ('swap=481', 'swap=480'), ('Rotation: 1', 'Rotation: 0')]:
             with self.subTest(old=old), self.assertRaises(ValueError):
                 check(capture(True).replace(old, new), True)
+
+    def test_landscape_snapshot(self):
+        from tools.video.check_snapshot import edges
+        frame = bytearray(2400 * 1080 * 3)
+        for y in range(1080):
+            start = (2400 * y + 240) * 3
+            frame[start:start+5760] = b'\xff' * 5760
+        self.assertEqual(edges(frame), [800]*5)
+        for wrong in (frame[:-1], frame[660*3:] + frame[:660*3], b'\xff'*len(frame)):
+            with self.assertRaises(ValueError):
+                edges(wrong)

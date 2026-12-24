@@ -25,7 +25,19 @@ logs() {
     hilog -x -T DevProbe |grep " $pid " |grep -E 'tap=|requested orientation|DevProbeGL|area |error'
     hilog -x -T ClientMsgHandler | grep " $pid .*Operation canceled" || true
 }
-trap logs EXIT
+shotdir=
+cleanup() {
+    if [ -n "$shotdir" ]; then
+        rm -f "$shotdir/display.jpeg"
+        rmdir "$shotdir"
+    fi
+    logs
+}
+trap cleanup EXIT
+if [ "${CHECK_SCREENSHOT:-0}" = 1 ]; then
+    shotdir=$(mktemp -d /data/local/tmp/rotation.XXXXXXXX)
+    test -n "$shotdir"
+fi
 check 0 1080 2400
 uitest uiInput click 540 1265
 sleep 3
@@ -37,6 +49,11 @@ for angle in 1 2 3 0; do
     uitest uiInput click 120 "$fromY"
     sleep 1.5
     check "$angle" "$w" "$h"
+    if [ -n "$shotdir" ]; then
+        shot=$(snapshot_display -f "$shotdir/display.jpeg")
+        echo "$shot" |grep -E "^success: snapshot .*width: $w, height: $h$"
+        rm -f "$shotdir/display.jpeg"
+    fi
     uitest uiInput click "$x" "$y"
     sleep 0.6
 done

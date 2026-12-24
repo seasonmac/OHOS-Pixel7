@@ -7,7 +7,9 @@ export default class EntryAbility extends UIAbility {
   private page: string = 'pages/Index'
 
   onCreate(want: Want): void {
-    if (want.parameters?.probe === 'optical') {
+    if (want.parameters?.probe === 'optical' || want.parameters?.probe === 'strips' ||
+      want.parameters?.probe === 'mask') {
+      AppStorage.setOrCreate<string>('lightPattern', String(want.parameters?.probe))
       this.page = 'pages/Optical'
     } else if (want.parameters?.probe === 'present') {
       const format = want.parameters?.pixelFormat

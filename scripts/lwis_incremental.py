@@ -15,11 +15,11 @@ SNAP = dict(OPTICAL, **{
 CONFIG = '/vendor/etc/init/panther.cfg'
 
 
-def configure(old):
+def configure(old, names=MODULES):
     data = json.loads(old)
     job, = [j for j in data['jobs'] if j.get('name') == 'param:panther_performance_ready']
     require(job['condition'] == 'bootevent.boot.completed=true', 'boot trigger')
-    for name in MODULES:
+    for name in names:
         require(name.encode() not in old, 'already configured '+name)
         job['cmds'].append('insmod /vendor/modules/'+name)
     return (json.dumps(data, indent=2)+'\n').encode()

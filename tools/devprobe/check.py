@@ -11,6 +11,8 @@ BUNDLE = 'org.panther.devprobe'
 def check(path):
     expected = (['ohos.permission.ACCESS_BLUETOOTH'] if os.environ.get('WITH_BLE') == '1'
                 else ['ohos.permission.GYROSCOPE', 'ohos.permission.VIBRATE'])
+    if os.environ.get('PERIPHERAL_STATUS') == '1':
+        expected = ['ohos.permission.ACCESS_BIOMETRIC', 'ohos.permission.GET_NETWORK_INFO']
     with zipfile.ZipFile(path) as hap:
         names = hap.namelist()
         if len(names) != len(set(names)) or hap.testzip() is not None:

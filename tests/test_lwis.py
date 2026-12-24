@@ -24,3 +24,14 @@ class LwisTest(unittest.TestCase):
             lwis.configure(patched)
         with self.assertRaises(ValueError):
             lwis.configure(config.replace(b'completed=true', b'completed=false'))
+
+    def test_nfc_preserves_camera(self):
+        from nfc_incremental import NFC
+        camera = lwis.configure((ROOT/'ports/phone/config'/lwis.CONFIG[1:]).read_bytes())
+        patched = lwis.configure(camera, [NFC])
+        data = json.loads(patched)
+        job, = [x for x in data['jobs'] if x.get('condition') == 'bootevent.boot.completed=true']
+        self.assertEqual(job['cmds'].pop(), 'insmod /vendor/modules/st21nfc.ko')
+        self.assertEqual(data, json.loads(camera))
+        with self.assertRaises(ValueError):
+            lwis.configure(patched, [NFC])

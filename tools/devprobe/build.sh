@@ -10,6 +10,12 @@ export PATH="$studio/tools/node/bin:$JAVA_HOME/bin:$studio/tools/ohpm/bin:$PATH"
 work=$(mktemp -d /private/tmp/devprobe.XXXXXXXX)
 echo "$work"
 cp -R app "$work/"
+if [[ ${PERIPHERAL_STATUS:-0} == 1 ]]; then
+  [[ ${HAPTIC_PRESETS:-0} == 0 && ${CAMERA_LIST:-0} == 0 && ${WITH_BLE:-0} == 0 && ${WITH_VULKAN:-0} == 0 && -z ${VIDEO_CLIP:-} ]] || exit 2
+  sed -i '' -e 's/permission.GYROSCOPE/permission.ACCESS_BIOMETRIC/' \
+    -e 's/permission.VIBRATE/permission.GET_NETWORK_INFO/' "$work/app/entry/src/main/module.json5"
+  cp "$src/../peripherals/Index.ets" "$work/app/entry/src/main/ets/pages/"
+fi
 if [[ ${HAPTIC_PRESETS:-0} == 1 ]]; then
   [[ ${CAMERA_LIST:-0} == 0 && ${WITH_BLE:-0} == 0 && ${WITH_VULKAN:-0} == 0 && -z ${VIDEO_CLIP:-} ]] || exit 2
   cp "$src/../haptic/Index.ets" "$work/app/entry/src/main/ets/pages/"

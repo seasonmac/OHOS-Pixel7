@@ -1,0 +1,96 @@
+"""Use only in the temporary full project copy created by ohbili-build.sh."""
+import json
+from pathlib import Path
+import shutil
+import sys
+
+root, clip = map(Path, sys.argv[1:])
+if root.resolve().parent != Path('/private/tmp') or not root.name.startswith('ohbili-fit.'):
+    raise ValueError('expected temporary project')
+main = root/'entry/src/main'
+app = root/'AppScope/app.json5'
+data = json.loads(app.read_text())
+if data['app']['bundleName'] != 'com.wathinst.ohbili.secondaryrender':
+    raise ValueError('unexpected player')
+data['app']['bundleName'] = 'org.panther.devprobe'
+app.write_text(json.dumps(data))
+module = main/'module.json5'
+data = json.loads(module.read_text())
+probe = Path(__file__).resolve().parents[1]/'devprobe/app/entry/src/main/module.json5'
+data['module']['requestPermissions'] = json.loads(probe.read_text())['module']['requestPermissions']
+module.write_text(json.dumps(data))
+(main/'resources/rawfile').mkdir(exist_ok=True)
+shutil.copyfile(clip, main/'resources/rawfile/avc.mp4')
+(main/'resources/base/profile/main_pages.json').write_text('{"src":["pages/LocalVideo"]}')
+(main/'ets/entryability/EntryAbility.ets').write_text("""import UIAbility from '@ohos.app.ability.UIAbility'
+import window from '@ohos.window'
+import fs from '@ohos.file.fs'
+
+export default class EntryAbility extends UIAbility {
+  async onWindowStageCreate(stage: window.WindowStage): Promise<void> {
+    globalThis.windowStage = stage
+    globalThis.appContext = this.context
+    globalThis.resourceMana = this.context.resourceManager
+    globalThis.filesDir = this.context.filesDir
+    const bytes = await this.context.resourceManager.getRawFileContent('avc.mp4')
+    const f = fs.openSync(this.context.filesDir + '/clip.mp4',
+      fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC)
+    try {
+      if (fs.writeSync(f.fd, bytes.buffer) !== bytes.byteLength) {
+        throw new Error('short clip')
+      }
+    } finally {
+      fs.closeSync(f)
+    }
+    const w = stage.getMainWindowSync()
+    await w.setWindowLayoutFullScreen(true)
+    await w.setWindowKeepScreenOn(true)
+    await stage.loadContent('pages/LocalVideo')
+  }
+}
+""")
+(main/'ets/pages/LocalVideo.ets').write_text("""import { PlayerView } from '../view/video/Player'
+import window from '@ohos.window'
+@Entry
+@Component
+struct LocalVideo {
+  @StorageLink('isPortrait') isPortrait: boolean = true
+  @State pageState: string = ''
+  private timer: number = -1
+  aboutToAppear() {
+    this.timer = setTimeout(() => {
+      this.isPortrait = false
+      const stage = globalThis.windowStage as window.WindowStage
+      stage.getMainWindowSync().setPreferredOrientation(window.Orientation.LANDSCAPE)
+    }, 4000)
+  }
+  aboutToDisappear() {
+    clearTimeout(this.timer)
+    this.pageState = 'aboutToDisappear'
+  }
+  build() {
+    Column() {
+      PlayerView({ cid: 0, bvid: 'offline', pageState: $pageState })
+    }.width('100%').height('100%').backgroundColor(Color.Black)
+  }
+}
+""")
+p = main/'ets/view/video/Player.ets'
+s = p.read_text()
+anchor = '              if (this.cid == 0) {'
+a = s.index(anchor)
+b = s.index('            });', a)
+s = s[:a] + """              this.mPlayUrl = globalThis.filesDir + '/clip.mp4';
+              this.initPlay(this.mPlayUrl);
+""" + s[b:]
+s = s.replace('        if (total > 0) {', """        console.info('LocalIJK position=' + current + ' total=' + total);
+        if (total > 0) {""")
+p.write_text(s)
+# The bundled danmaku library requests network access even with no comments.
+# Restrict the disposable copy to the normal DevProbe manifest.
+dep = (root/'oh_modules/@ohos/danmakuflamemaster/src/main/module.json').resolve()
+dep.relative_to(root.resolve())
+data = json.loads(dep.read_text())
+if data['module'].pop('requestPermissions', []) != [{'name': 'ohos.permission.INTERNET'}]:
+    raise ValueError('unexpected danmaku permissions')
+dep.write_text(json.dumps(data))

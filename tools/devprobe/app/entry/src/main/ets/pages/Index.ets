@@ -1,9 +1,12 @@
+import webview from '@ohos.web.webview'
 import sensor from '@ohos.sensor'
 import hilog from '@ohos.hilog'
 
 @Entry
 @Component
 struct Index {
+  private browser: webview.WebviewController = new webview.WebviewController()
+  @State web: boolean = false
   @State taps: number = 0
 
   @State phase: number = 0
@@ -102,11 +105,25 @@ struct Index {
   build() {
     Column({ space: 26 }) {
       Text('Pixel 7 · DevProbe').fontSize(25).fontColor('#F2FAFF')
-      Row() {
-        Circle().width(18).height(18).fill('#7AEBCD')
-      }.width(128).height(128).rotate({ angle: this.phase })
+      if (this.web) {
+        Web({ src: $rawfile('webgl.html'), controller: this.browser })
+          .width('100%').height(128)
+          .onConsole((event) => {
+            const msg = event?.message.getMessage() ?? ''
+            if (msg.startsWith('DevProbeGL ')) {
+              hilog.info(0x1200, 'DevProbe', '%{public}s', msg)
+            }
+            return false
+          })
+      } else {
+        Row() {
+          Circle().width(18).height(18).fill('#7AEBCD')
+        }.width(128).height(128).rotate({ angle: this.phase })
+      }
+      Button(this.web ? 'Close WebGL' : 'WebGL').id('probeWeb')
+        .enabled(!this.running).onClick(() => { this.web = !this.web })
       Button('10 s · Motion test').id('probeMotion')
-        .enabled(!this.running).onClick(() => this.sweep())
+        .enabled(!this.running && !this.web).onClick(() => this.sweep())
       Button('Input test · ' + this.taps).id('probeTap').backgroundColor('#7AEBCD')
         .fontColor('#102638').onClick(() => {
           this.taps++

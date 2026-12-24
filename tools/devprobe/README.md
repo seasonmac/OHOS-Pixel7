@@ -42,3 +42,9 @@ python3 performance/panther/scroll/panel_intervals.py "$run/panel.txt" --hz 60
 Pixel 7 当前模式字段显示 90 Hz，但实测 TE 每秒约 60 次。模式与实际节奏不符时请保留间隔分布，勿使用基于标称模式的长帧率作性能判据。10 秒动画在本机的完成回调约 20 秒才到达，请在前 10 秒连续运动时取样。
 
 工具仅在同窗口 TE 平均频率与 --hz 相差不超过 2 Hz，且各段偏差均不超过 10 Hz 时计算长间隔比例。超出范围或旧记录没有 TE 时，threshold_verified 为 false，长间隔数量和比例均为 null。保留原始 P95 和最大间隔。阈值用于排除明显模式不符，不能证明面板全程固定刷新。
+
+## 离线 WebGL
+
+按上面的 SDK 测试分发签名流程安装并启动。点 WebGL，内嵌 ArkWeb 从包内加载 webgl.html。两个独立 canvas 分别创建 WebGL 1、2 上下文，拒绝有重大性能限制的路径。每个上下文绘制 8 帧，红绿通道取像素坐标，蓝色随帧变化，逐像素比对。查看当前 PID 的 DevProbeGL 日志，需看到两种 API 均有 PASS 及 Mali-G710。该页面不请求网络或新权限。
+
+息屏再唤醒，确认 DevProbe 有焦点，必要时重新 aa start 并记录。点 Close WebGL 再点 WebGL，两轮。仅保留本次同一 PID 对应的 6 条日志。关闭 WebGL 后可继续 Motion test。此项覆盖 Web 组件销毁重建，未测独立浏览器和保留原上下文的恢复。

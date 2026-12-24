@@ -53,3 +53,24 @@ audio-trace4.txt。6 秒空闲期 audio_host 对 pcmC0D5p 的 WRITEI_FRAMES 为 
 ## 调试安装阻塞定位
 
 构建机 base/security/code_signature/services/key_enable/utils 下 include/cert_path.h 和 src/cert_path.cpp 指向 /dev/code_sign。真机该节点缺失，/proc/misc 未注册对应设备，与 installd 的 errno 2 一致。GKI 配置含 FS_VERITY，未见 SECURITY_CODE_SIGN。下一步核对 kernel/linux/common_modules/code_sign 依赖的 HCK、XPM 和 fs-verity 接口，集成后复测调试签名安装和断点。保留现有签名检查。
+
+## P2 原生渲染与 ArkWeb
+
+同一启动 ID。主机在仓库根目录执行以下命令。工具从 SDK 23 交叉编译，检查目标机型，独立临时目录内校验文件摘要并执行。测试直接链接 OpenHarmony 的 EGL、GLESv3、Vulkan 接口。
+
+```bash
+sh tools/graphics/build.sh
+set -o pipefail
+sh tools/graphics/run.sh "$SERIAL" 2>&1 | tee out/p1-live/gpu3.log
+# 按 DevProbe 的离线 WebGL 步骤采集本次 6 条原始 hilog 到 web3.log
+python3 tools/graphics/check.py out/p1-live/gpu3.log out/p1-live/web3.log
+```
+
+| 接口 | 实测结果 |
+|---|---|
+| EGL 1.5 / OpenGL ES 3.2 | Mali-G710。Pbuffer 全屏三角形，32 帧 256×256 RGBA8，2097152 个像素逐通道一致 |
+| OpenGL ES 渲染缓冲 | RGB565、RGB10_A2、RGBA16F 各 4 次 64×64 清屏回读。位宽匹配，定点格式经 RGBA8 回读，半浮点保留负值及大于 1 的值。未测 HDR 上屏 |
+| Vulkan | 枚举 Mali-G710 报告 1.4。使用基础计算接口和仓库 mali_comp.h，8 帧 1080×2400，20736000 个结果逐个匹配。未测图形管线、交换链呈现或完整 1.4 特性 |
+| ArkWeb | SDK 测试分发包，同一进程 3 轮 WebGL 1 和 2 各 8 帧 64×64，全部通过，均返回 Mali-G710 |
+
+web1.log 记录首次绘制。web2.log 中 SLEEP 到 AWAKE 后窗口焦点为 3，DevProbe 窗口为 15，未自动恢复焦点。用 aa start 切回同一进程，web3.log 记录两轮关闭重开和本次全部 6 条结果。独立浏览器仍待测。测试结束已卸载 DevProbe 并确认包列表中无残留，未改变系统镜像。后续需分别测持续运行、GPU reset、窗口呈现及重启回归。

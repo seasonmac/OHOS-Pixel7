@@ -209,7 +209,7 @@ int Sa30Dispatch(uint32_t code, MessageParcel& data, MessageParcel& reply) {
     g.presentedUs=timeline.due(clock);
     // Delay the app's actual render decisions, preserving PTS in the Surface buffer.
     if(automatic && g.mode=='B') {
-        g.captureUs=timeline.running ? (timeline.paused ? timeline.freeze : clock)-timeline.anchor : 0;
+        g.captureUs=timeline.capture(clock);
         g.presentedUs=g.captureUs-3000000;
     }
     if(code==VideoPool::DRAIN) {

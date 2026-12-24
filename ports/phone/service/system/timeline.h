@@ -13,6 +13,9 @@ struct Timeline {
     }
     bool start(int64_t now, int64_t p) {
         if (!bound || running || completed) return false;
+        // A pause can precede the first PTS, including after a paused seek.
+        // Only time after this generation starts belongs to its pause interval.
+        if (paused) freeze=now;
         anchor=now; pts=p; running=true;
         return true;
     }
@@ -23,8 +26,11 @@ struct Timeline {
         if (paused && running) anchor+=now-freeze;
         paused=false;
     }
+    int64_t capture(int64_t now) const {
+        return running ? (paused ? freeze : now)-anchor : 0;
+    }
     int64_t due(int64_t now) const {
-        int64_t elapsed=(paused ? freeze : now)-anchor;
+        int64_t elapsed=capture(now);
         if (!bound || !running || elapsed<3000000 || completed) return INT64_MIN;
         return pts+elapsed-3000000;
     }

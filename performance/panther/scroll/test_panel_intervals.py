@@ -1,0 +1,42 @@
+import unittest
+from panel_intervals import parse, summarize
+
+
+def sample(seq, lo, hi, ids):
+    events = ''.join(f'< 1.{i:06d}> DECON_FRAMEDONE\n' for i in ids)
+    return f'SAMPLE {seq} {lo}\n{events}END {seq} {hi}\n'
+
+
+class PanelTest(unittest.TestCase):
+    def test_excludes_history_and_deduplicates(self):
+        raw = sample(1, 20, 21, [1, 2, 3]) + sample(2, 23, 23, [2, 3, 4, 5])
+        self.assertEqual(parse(raw+'COMPLETE\n'), [1000003, 1000004, 1000005])
+
+    def test_bad_traces(self):
+        first = sample(1, 2, 2, [1, 2])
+        for bad in [sample(2, 4, 4, [3, 4]), sample(2, 4, 4, [2, 3]),
+                    sample(2, 3, 3, [1, 3]), sample(2, 1, 3, [2, 3]),
+                    sample(2, 3, 3, [2, 3, 3]), sample(3, 3, 3, [2, 3])]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                parse(first+bad+'COMPLETE')
+        with self.assertRaises(ValueError):
+            parse(first+sample(2, 3, 3, [2, 3]))
+        with self.assertRaises(ValueError):
+            parse(sample(1, 1, 2, [1, 2])+sample(2, 2, 3, [2, 3])+'COMPLETE')
+
+    def test_threshold_and_rank(self):
+        times = [0]
+        for gap in [16667]*37 + [25000, 25001, 50000]:
+            times.append(times[-1]+gap)
+        stats = summarize(times, 60)
+        self.assertEqual(stats['p95_ms'], 25)
+        self.assertEqual(stats['long_percent'], 5)
+        self.assertEqual(summarize(times, 90)['long_intervals'], 40)
+        with self.assertRaises(ValueError):
+            summarize(times[:20], 60)
+
+    def test_stalled_tail(self):
+        raw = sample(1, 10, 10, [10]) + sample(2, 49, 49, range(10, 50))
+        raw += sample(3, 49, 49, range(10, 50))
+        with self.assertRaisesRegex(ValueError, 'stall'):
+            parse(raw+'COMPLETE')

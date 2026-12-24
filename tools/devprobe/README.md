@@ -22,3 +22,17 @@ hdc -t "$SERIAL" shell hilog -x -T DevProbe
 核对当前进程和时间，页面显示 Input test · 0。点按一次应变为 1，日志应有 page ready、load status=0 和 tap=1。用 DevEco Studio 打开本轮临时 app 工程，附加到该进程，在 Index.ets 的 this.taps++ 处打断点，第二次点击应命中，继续执行后计数变为 2。仅显示 PID 不能证明断点调试可用。
 
 仅卸载本次新安装的测试包。执行 `hdc -t "$SERIAL" uninstall org.panther.devprobe` 后重新查询包列表并确认包已消失。保留当前启动 ID、安装返回值、应用自身日志和断点结果，不保存其他应用的日志。
+
+## 连续动画的显示间隔
+
+在真机确认固定 60 Hz 或 90 Hz 模式。点击 10 s · Motion test 后看到圆点连续转动时立即开始采样。保持测试页在前台，不触摸屏幕。示例使用 60 Hz，模式未知或动态切换时不计算长帧比例。
+
+```bash
+run=$(mktemp -d)
+python3 performance/panther/scroll/panel_intervals.py "$run/panel.txt" --target "$SERIAL" --hz 60 >"$run/result.json"
+python3 performance/panther/scroll/panel_intervals.py "$run/panel.txt" --hz 60
+```
+
+采集器在目标机上只读访问 CRTC 0 的调试事件和完成计数，约 4 秒抓取 21 个快照。核对日志中 sweep start 和 sweep complete 之间覆盖整个采集时段，记录应用版本和启动 ID。采样首尾没有进展时检查动画是否停止、是否出现卡死，保留异常记录。禁止将异常轮次当作正常样本删除。
+
+报告以 DECON_FRAMEDONE 时间差为准，P95 使用向上取整的百分位序号，长间隔严格大于标称刷新周期的 1.5 倍。它反映整屏提交完成节奏，无法单独证明应用内容变化、输入延迟或实际像素点亮时间。设备未提供调试节点时记录受阻，不能用 RenderFrame 耗时替代。

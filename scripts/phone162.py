@@ -334,7 +334,7 @@ def check_installed(src, out, k):
     return dict(drivers=info, files=files)
 
 
-def build(src, k, out, p0=None, roots=None, comparison=None):
+def build(src, k, out, p0=None, roots=None, comparison=None, dev_rs_sha256=None):
     expected = read_hashes(BASE/'phone162.sha256')
     if roots is not None:
         for image in ('system.img','vendor.img'):
@@ -356,7 +356,8 @@ def build(src, k, out, p0=None, roots=None, comparison=None):
     else:
         from collections import Counter
         import p0_filesystem
-        records = p0_filesystem.assemble(out, *roots, k/'rfkill.ko', comparison=comparison)
+        records = p0_filesystem.assemble(out, *roots, k/'rfkill.ko', comparison=comparison,
+                                         dev_rs_sha256=dev_rs_sha256)
         report = dict(drivers=check_drivers(out, k), layout=digest(p0_filesystem.LAYOUT),
                       origins=Counter(v['origin'] for v in records.values()),
                       matches=Counter(v['status'] for v in records.values()),
@@ -389,7 +390,10 @@ def main():
     mode.add_argument('--p0-reference', type=Path)
     mode.add_argument('--p0-files', nargs=3, type=Path, metavar=('PACKAGES','COMPONENTS','PINNED'))
     parser.add_argument('--p0-comparison', type=Path)
+    parser.add_argument('--dev-rs-sha256', help='Use a specific rebuilt RenderService in development images')
     args = parser.parse_args()
+    if args.dev_rs_sha256 is not None and not args.p0_files:
+        parser.error('--dev-rs-sha256 requires --p0-files')
     if args.p0_comparison and not args.p0_files:
         parser.error('--p0-comparison requires --p0-files')
     require(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9._-]*', args.build_id), 'invalid build id')
@@ -408,7 +412,8 @@ def main():
         out = Path(tmp)/'images'
         out.mkdir()
         build(src, k.resolve(), out, args.p0_reference.resolve() if args.p0_reference else None,
-              [p.resolve() for p in args.p0_files] if args.p0_files else None, args.p0_comparison)
+              [p.resolve() for p in args.p0_files] if args.p0_files else None, args.p0_comparison,
+              args.dev_rs_sha256)
         out.rename(dest/'images')
     print('Verified 6.1.162 development images', dest/'images')
 

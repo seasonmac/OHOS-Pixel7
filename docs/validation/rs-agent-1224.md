@@ -40,3 +40,31 @@ done
 ```
 
 脚本以 9.5 至 10.5 秒为本场景回调验收范围。另核对系统日志中对应 PID 无代理缺失及超时告警、面板持续提交约 10 秒、启动和切换无回退。脚本不对 90 Hz 达标作判断。部署后需确认加载库的 SHA-256，复测多进程、重启及应用退出。
+
+## 服务端修复与真机对照
+
+后续检查发现 RSClientToRenderConnection 在同步创建连接时已经保存 remotePid_，清理代理时也用该值。改为仅在注册进程号为 0 时取连接所有者，所有者无效则返回错误。正常非零调用保持原有处理。撤下先前未部署的客户端 0077 补丁，保留原有异步接口。适配放在 ports/phone/rs/rs_client_to_render_connection.cpp.patch，随 sources.json 指定的组件编译，并校验源文件及补丁后摘要。
+
+构建机 p0-1223/clean/.build/openharmony/out/panther/rsOwner.Hdm4lPrl 用当前 GN 规则、p0-core01 组件源码和新补丁编译 10 个单元并链接。服务库 SHA-256 为 ec0a867637dbb2b9e924eaf7ad229e39fc09178469d6ff5e8a8b47b539764e1b。与真机库的 NEEDED 和 SONAME 一致，原导出仍在，新增 RSVideoDelay 相关符号和 tolower 导入。源码构建与旧库还有差异，本轮对照证明候选库整体有效，未做只改变一处代码的二进制对照。
+
+临时挂载在 HDC 命名空间的首次尝试没有改变服务映射，rs-trial.log 确认已恢复。第二次在服务所在命名空间加载候选文件。rs-trial2.log 和 owner-maps.log 显示候选服务映射为 103:0f / 32097，挂载随即分离，原客户端仍为 fe:00 / 4921。基础服务、分配器、合成器随 RenderService 重启，HDC 进程保持。以下均为原版 DevProbe 的默认完成回调。
+
+| 记录 | 服务库 | 档位 Hz | 进程 | 完成耗时 ms | VSync 时间戳间隔 P95 ms | TE Hz |
+|---|---|---:|---|---:|---:|---:|
+| ab90.log | 原版 | 90 | 基线 | 20009 | 16.6374 | 60.199 |
+| owner90.log | 候选 | 90 | 首次 | 10038 | 16.6056 | 60.174 |
+| owner60.log | 候选 | 60 | 同一进程 | 10030 | 16.6395 | 60.199 |
+| owner90cold.log | 候选 | 90 | 强停重开 | 10027 | 16.6162 | 60.199 |
+| owner90restored.log | 恢复原版 | 90 | 重开 | 20008 | 16.6758 | 60.199 |
+
+owner-check.log 和 owner-cold.log 中两进程均未检出对应代理缺失告警。owner-restored.log 确认原映射 fe:00 / 3164，挂载无残留。约 10 秒时再次出现代理缺失，20 秒时执行超时回调。已卸载测试应用、清理临时文件，确认桌面进程、HDC、90 档及息屏。未改盘上系统，原系统仍存在延迟。尚未完成刷写、重启后验证、长期切换与视频回归。此修复未提高实际刷新率。
+
+## 开发镜像选择
+
+P0 对照模式会用旧版覆盖不同的库。仅在需要验证新版服务时，为 scripts/finish-p0.sh 的六个既有参数追加以下选项。已对上述两个实物文件单独验证选择逻辑。开发参数要求匹配组件路径及完整摘要，其他文件仍按原规则核对。摘要不符会失败，不能自动退回旧服务。默认 P0 行为不变。
+
+```bash
+--p0-comparison "$REFERENCE" --dev-rs-sha256 ec0a867637dbb2b9e924eaf7ad229e39fc09178469d6ff5e8a8b47b539764e1b
+```
+
+确认 provenance.json 中 system/lib64/librender_service.z.so 的 origin 为 adaptation、status 为 development，记录候选和基线摘要。重新编译不同摘要的库需要单独验证。当前 Mac 的 .build/inputs/phone162 和 phone162-kernel 指向缺失的原输出目录，尚未生成新版镜像。

@@ -109,3 +109,35 @@ class Parity(unittest.TestCase):
                 ref.write_bytes(b'wrong')
                 with self.assertRaisesRegex(ValueError,'unresolved'):
                     audit(root/'baseline')
+
+    def test_development_rs_requires_exact_component_and_survives_comparison(self):
+        import json
+        from unittest.mock import patch
+        name = 'system/lib64/librender_service.z.so'
+        with tempfile.TemporaryDirectory() as wd:
+            root = Path(wd)
+            ref = root/'reference'/name
+            built = root/'components'/name
+            for path in (ref, built):
+                path.parent.mkdir(parents=True)
+            ref.write_bytes(b'old service')
+            built.write_bytes(b'new service')
+            original = fs.digest(ref)
+            candidate = fs.digest(built)
+            layout = {'system:/'+name: dict(origin='adaptation', sha256=original)}
+
+            def run(expected):
+                fs.assemble(root, root/'packages', root/'components', root/'reference', None,
+                            audit=True, comparison=root/'reference', dev_rs_sha256=expected)
+                return json.loads((root/'provenance.json').read_text())[name]
+
+            with patch.object(fs, 'load', return_value=layout):
+                self.assertEqual(run(None)['origin'], 'reference_only')
+                self.assertEqual(run(candidate), dict(origin='adaptation', status='development',
+                                                       sha256=candidate, baseline=original))
+                for wrong in (original, '0'*64, ''):
+                    with self.assertRaisesRegex(ValueError, 'RenderService'):
+                        run(wrong)
+                built.unlink()
+                with self.assertRaisesRegex(ValueError, 'RenderService'):
+                    run(original)

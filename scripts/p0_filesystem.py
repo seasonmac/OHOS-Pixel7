@@ -203,9 +203,18 @@ def format_image(part, image, layout, files):
     subprocess.run(['e2fsck','-fn',image],check=True,capture_output=True)
 
 
-def assemble(out, packages, components, private, module, audit=False, comparison=None):
+def assemble(out, packages, components, private, module, audit=False, comparison=None, dev_rs_sha256=None):
     layout = load()
     files, report = plan(layout,packages,components,private,module)
+    if dev_rs_sha256 is not None:
+        path = 'system/lib64/librender_service.z.so'
+        row = report.get(path, {})
+        if (not re.fullmatch('[a-f0-9]{64}', dev_rs_sha256)
+                or row.get('origin') != 'adaptation' or row.get('status') != 'different'
+                or row.get('sha256') != dev_rs_sha256 or files[path].is_symlink()):
+            raise ValueError('expected a matching, rebuilt RenderService component')
+        report[path] = dict(origin='adaptation', status='development',
+                            sha256=dev_rs_sha256, baseline=layout['system:/'+path]['sha256'])
     if comparison is not None:
         for path,row in report.items():
             if row['status'] not in ('missing','different') or row['origin'] not in ('package','adaptation'):

@@ -99,6 +99,11 @@
     "05bab53ead14d12886d7a73213979ce8a418fc5303cffdfe1cc40e1353144d60",
     "8b5bc52df48d139657e5b1c03ce4005836ab3590c2a3c7b7cc11ba03cf6d0a17"
   ],
+  "rs/rs_client_to_render_connection.cpp": [
+    "foundation/graphic/graphic_2d/rosen/modules/render_service/core/transaction/rs_client_to_render_connection.cpp",
+    "50cd2e887acdd2451be08b9922d08ae14b61f2c53588d1c3a4e61a8159965905",
+    "53a368eec4549abbf36e41bd36e1fb2255fcc91eb296ea7a8cda133ecb3bea24"
+  ],
   "rs/rs_main_thread.cpp": [
     "foundation/graphic/graphic_2d/rosen/modules/render_service/core/pipeline/main_thread/rs_main_thread.cpp",
     "f17b882d3096e38ab6480f467bcc18038004e929014ec610c673864b31224547",

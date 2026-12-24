@@ -76,4 +76,3 @@ foundation/bundlemanager/bundle_framework 0073-bms-optional-profile.patch
 base/inputmethod/imf 0074-imf-default-group.patch
 foundation/communication/wifi 0075-wifi-link-redaction.patch
 foundation/graphic/graphic_2d 0076-snapshot-raster.patch
-foundation/graphic/graphic_2d 0077-rs-application-agent-pid.patch

@@ -92,3 +92,45 @@ python3 kernel/check_codesign.py .build/gki.oaYXM64b .build/p0-1223/clean/.build
 - 核对 SELinux 和节点权限，完成配套 rfkill 签名、候选镜像组装与驱动加载检查。
   确认回退路径后用设备签名 DevProbe 验证安装、启动、命中断点、继续运行、
   卸载和重启复测。
+
+### 2026-12-24 调试内核候选包 r2
+
+使用 `8c22f07` 所记录的在机状态，未写入手机分区。r1 缺少设备规则，弃用。
+本机 `out/p1-kernel/r2/` 内的 candidate 和 rollback 均已通过离线检查。
+准备过程只针对这一版分区哈希、文件布局和启动描述符。
+
+1. 在构建机对已完成链接的私有目录执行
+   `bash kernel/export_link_check.sh .build/p1-codesign.vHky7iSx/link02`。
+   只取 artifacts 中的 Image.lz4、Module.symvers、kernel.release、panther.config、
+   rfkill.ko、signing_key.x509 和 SHA256SUMS 到本机 out/p1-kernel/link02。
+2. 通过 HDC 回读 boot_a、vbmeta_a、init_boot_a 到 out/p1-live/boot-readback，
+   去掉文件名中的槽位后缀并加 .img。原件哈希已与真机比对。当前 dm-0 和
+   dm-1 的哈希与上次 RenderService 候选包 system、vendor 相同。
+3. 将 e2fsprogs 加入 PATH，指定不存在的新输出目录。本次命令如下。
+
+```sh
+python3 scripts/kernel_incremental.py out/p1-live/boot-readback \
+  out/p1-rs/r1/candidate out/p1-rs/stock/lp.bin out/p1-kernel/link02 out/p1-kernel/r2
+```
+
+新内核配套 rfkill 的 CMS 签名通过内嵌证书校验。保留原有稀疏文件的空洞、
+inode 和标签。system 追加 `/dev/code_sign 0660 0 3060`，对应 root 和
+installs 组。实机策略包含 code_sign 的增删权限，尚未验证新节点的实际权限。
+两份 ext4 经只读检查。81 个早期模块和 49 个 vendor 模块共 8,981 项导入
+通过静态检查。打包后展开稀疏块重新比对全部四个逻辑分区，init_boot 未更换。
+
+- 本机 `out/p1-kernel/r2/verified.json` 与两份 SHA256SUMS 记录模块和分区。
+  candidate 的 super SHA-256 为 `2070a4baf9e07e7633eed2490b3fad0e2426461ff69fbfe6266dff060437e5bb`。
+  rollback 使用已刷写的 super 和真机回读的 boot、vbmeta。两个目录均已逐项复算。
+- 构建机对两组镜像执行 `avbtool verify_image --image vbmeta.img` 和
+  `avbtool verify_image --image boot.img`，结果见本机 `out/p1-kernel/r2/avb-check.log`。
+  两组启动镜像的 SHA-256 与各自描述符一致，沿用原 NONE 算法。
+- `sh tools/verity/run.sh "$SERIAL"` 用 SDK 23 编译只读探针。真机 /data
+  确认启用 F2FS verity 特性，原内核 require_signatures=1。
+  `out/p1-live/verity-before.log` 记录 /data/app/el1/bundle/public 下 3 个 HAP、
+  38 个其他代码文件的 FS_IOC_MEASURE_VERITY 均返回 ENODATA，没有遍历或
+  查询失败。此结论只适用于该目录和已扫描扩展名，不能推断新安装包的签名格式。
+
+候选内核仍要求签名数据覆盖完整文件。部分文件签名、启动后节点创建、
+实际模块加载、HDC 重连和 DevProbe 断点均未验收。保留回退组与原始读回，
+不将离线包计为已部署版本。

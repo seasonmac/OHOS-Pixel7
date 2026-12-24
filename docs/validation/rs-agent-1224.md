@@ -68,3 +68,33 @@ P0 对照模式会用旧版覆盖不同的库。仅在需要验证新版服务�
 ```
 
 确认 provenance.json 中 system/lib64/librender_service.z.so 的 origin 为 adaptation、status 为 development，记录候选和基线摘要。重新编译不同摘要的库需要单独验证。当前 Mac 的 .build/inputs/phone162 和 phone162-kernel 指向缺失的原输出目录，尚未生成新版镜像。
+
+## 已刷写并通过软件重启回归
+
+2026-12-24，Pixel 7 panther，OpenHarmony 7.0.0.39，内核 6.1.162。P0-comparison-01 增量更新，仅使用已实测的服务端候选库。前述临时加载、恢复旧库和缺少完整构建输入均为历史阶段。当前真机已使用新库，未做全量源码重建。
+
+从手机 super 只读取得前 405504 字节 LP 元数据和四个逻辑分区，核对 boot_a 中的映射、设备和 Mac 两端摘要。scripts/rs_incremental.py 固定本次输入摘要，在副本上用 debugfs 更新目标库，检查 e2fsck、系统目录导出内容、链接、权限、属主、组及安全属性。5215 项中只有目标库内容变化。构建时复用 phone162 的 LP 校验和 sparse 打包后读回检查。默认保留全部输入，输出目录需不存在。脚本只离线打包。
+
+```bash
+export PATH="/usr/local/opt/e2fsprogs/sbin:$PATH"
+python3 scripts/rs_incremental.py out/p1-rs/stock out/p1-live/owner-rs.so out/p1-rs/next
+python3 scripts/check_rs_install.py out/p1-rs/before out/p1-rs/after out/p1-rs/r1/candidate
+```
+
+Mac 私有工作区 out/p1-rs/r1 下，rollback/super.img 为刷前 OHOS 恢复包，candidate/super.img 为本次更新包。另有两套 SHA256SUMS、verified.json 和 flash.log。重打包时 ext4 时间可能变化，下面摘要只对应 r1。未提交镜像及个人设备记录。
+
+| 文件 | SHA-256 |
+|---|---|
+| rollback/super.img | e014ccef046cd5331cbf126456d797bf7c7dee4dce0dbead0afbafc4e1e579dc |
+| candidate/super.img | b177356d547abc44497ba4b146a4d40e1a08101350da0ac739e471156a4fcb6b |
+| candidate/system.img | 24cbdcbea97dbeaa1d9939a2f73eb5375002c9be898c61f6eb6af8013966c467 |
+
+锁定 USB 目标后核对 bootloader、panther、A 槽、已解锁和 super 容量 0x1fc800000。仅刷 super，重新选定 A 槽，重试计数从 1 恢复到 3。未擦除 userdata，未改写 boot_a、vbmeta_a。刷后四项分区回读通过，4994 个挂载文件中只有目标库变化，130 个内核模块集合相同。再次软件重启后，LP、system_dlkm_a 和 vendor_dlkm_a 回读相同。两次启动 ID 均不同，HDC、桌面、RenderService 可用，服务映射来自系统分区。未测试断电冷启动，也未验证系统是否会自动标记 A 槽成功。
+
+| 阶段 | 档位 | 动画完成 ms | NativeVSync 时间戳间隔 P95 ms | TE Hz | out/p1-live 日志 |
+|---|---:|---:|---:|---:|---|
+| 刷后 | 90 | 10010 | 16.6481 | 60.199 | owner90installed.log |
+| 刷后 | 60 | 10050 | 16.6081 | 60.199 | owner60installed.log |
+| 再次软件重启 | 90 | 10030 | 16.6095 | 60.274 | owner90reboot2.log |
+
+使用前述原版 DevProbe 和 cadence.sh。再次重启后首次 owner90reboot.log 仅有传输记录，未得到有效采样，保留该轮。复查服务就绪后复测通过。installed-check.log 和 owner-reboot-check.log 未见对应 PID 的代理缺失和动画超时。90 档实测 TE 仍在 60 Hz 附近，勿视为高刷通过。owner-dlkm.log 为分区补充回读。刷后同机 gpuinstalled.log 与 webinstalled-filtered.log 通过 tools/graphics/check.py，涵盖 GLES 逐像素回读、三类缓冲格式、Vulkan 计算和三轮 ArkWeb WebGL 1/2。第二次启动后卸载测试包，已清理设备侧备份及临时文件并恢复息屏。

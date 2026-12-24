@@ -110,6 +110,13 @@ def run(args):
                 if shell('cat /proc/sys/kernel/random/boot_id') != boot:
                     raise RuntimeError('boot changed')
                 addr = gateway(shell('cat /proc/net/route'))
+                if not addr:
+                    route = shell(exe+' --wlan-gateway')
+                    if route != 'NONE':
+                        ip = ipaddress.IPv4Address(route)
+                        if ip.is_multicast or ip.is_unspecified or ip.is_loopback:
+                            raise ValueError('invalid wlan0 gateway')
+                        addr = str(ip)
                 row = parse(shell(sample_command(addr, exe, args.host)))
                 row.update(seq=index, boot=boot, gateway_changed=index > 0 and previous != addr)
                 previous = addr

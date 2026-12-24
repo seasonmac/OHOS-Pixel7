@@ -24,3 +24,15 @@
 在 Mac 上执行 `bash scripts/panther-usf/build-candidate.sh`。脚本先在主机注入一次停采失败并验证重试，再用 NDK 30.0.16248370 构建对照版本并与固定哈希核对，最后在独立临时目录应用补丁并交叉编译。首行是产物目录，control 和 bridge 分别为原版和候选版。脚本不修改已锁定的输入或真机。常规 compile.sh 继续复现原版。
 
 score.py 仅接受一次 verify-sensors.cpp 的完整输出。保留 sensor、activate、sample、stop 四类行，不能只筛选成功记录或将多轮相连。它检查四类传感器枚举、每次返回值、时间戳单调性、数值变化和静置重力范围，报告样本间隔中位数与最大值。各轮分别保存并比较，额外检查息屏唤醒、前后台切换及重新订阅后的样本连续性。主机注入失败仅验证状态恢复逻辑。
+
+## HDC 下使用公开 SDK
+
+在仓库根执行下列命令。将产物通过 hdc file send 放入目标机独立临时目录，核对 SHA-256 后 chmod 700 并运行，完成后清理本次文件。
+
+```bash
+sdk="$HOME/Library/OpenHarmony/Sdk/23/native"
+mkdir -p out
+"$sdk/llvm/bin/clang" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" -Wall -Wextra -Werror -O2 scripts/panther-usf/sdk-sample.c -lohsensor -o out/sensor-sample
+```
+
+本程序使用 OH_Sensor_Subscribe 和 OH_Sensor_Unsubscribe。日志为单次 unsubscribe 状态，不适用于只接受旧接口双返回值的 score.py。某通道无法订阅时其余通道仍采集，最终返回非零。当前 shell 无陀螺仪权限，返回 201。可在 [DevProbe](../../tools/devprobe/README.md) 中以正常应用权限测试陀螺仪。

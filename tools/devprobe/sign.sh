@@ -23,10 +23,13 @@ if ! test -e debug.cer;then
  sign generate-app-cert -keyAlias debugKey -keyPwd "$demo" -keystoreFile debug.jks -keystorePwd "$demo" -issuer "C=CN,O=OpenHarmony,OU=OpenHarmony Team,CN=OpenHarmony Application CA" -issuerKeyAlias "openharmony application ca" -issuerKeyPwd "$demo" -issuerKeystorePwd "$demo" -issuerKeystoreFile "$sdk/OpenHarmony.p12" -subject "$subject" -signAlg SHA256withECDSA -validity 365 -outForm certChain -rootCaCertFile 'root ca.cer' -subCaCertFile ca.cer -outFile debug.cer
 fi
 python3 - "$sdk" "$serial" <<'PY'
-import json,re,sys,subprocess,pathlib
+import json,re,sys,subprocess,pathlib,time,uuid
 p=json.load(open(sys.argv[1]+'/UnsgnedDebugProfileTemplate.json'))
 uid=re.findall('[a-fA-F0-9]{64}',subprocess.check_output(['hdc','-t',sys.argv[2],'shell','bm get -u'],text=True))
 if len(uid)!=1: raise SystemExit('Expected one device ID')
+now=int(time.time())
+p['validity']={'not-before':now-300,'not-after':now+30*86400}
+p['uuid']=str(uuid.uuid4())
 p['debug-info']['device-ids']=uid
 p['bundle-info']['bundle-name']='org.panther.devprobe'
 p['bundle-info']['development-certificate']=re.search('-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----',open('debug.cer').read(),re.S)[0]+'\n'

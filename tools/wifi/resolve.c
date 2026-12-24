@@ -3,10 +3,19 @@
 #include <stdio.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __linux__
+#include "route.h"
+#endif
 
 int main(int argc, char **argv)
 {
     if (argc != 2) return 2;
+#ifdef __linux__
+    if (!strcmp(argv[1], "--wlan-gateway")) {
+        alarm(3);
+        return wlan_gateway();
+    }
+#endif
     struct timespec begin, end;
     struct addrinfo hints = { .ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM };
     struct addrinfo *result = NULL;

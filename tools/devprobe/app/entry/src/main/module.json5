@@ -29,6 +29,11 @@
         "label": "$string:app_name",
         "icon": "$media:icon"
       }
+    ],
+    "requestPermissions": [
+      {
+        "name": "ohos.permission.GYROSCOPE"
+      }
     ]
   }
 }

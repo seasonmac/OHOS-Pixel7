@@ -19,11 +19,11 @@ def check(path):
             raise ValueError('Expected DevProbe debug HAP')
         if app['compileSdkType'] != 'OpenHarmony' or app['targetAPIVersion'] != 23:
             raise ValueError('Unexpected SDK')
-        if module['mainElement'] != 'EntryAbility' or module.get('requestPermissions'):
+        if module['mainElement'] != 'EntryAbility' or [x['name'] for x in module.get('requestPermissions', [])] != ['ohos.permission.GYROSCOPE']:
             raise ValueError('Unexpected ability or permissions')
         if not hap.read('ets/modules.abc') or not hap.read('ets/sourceMaps.map'):
             raise ValueError('Missing ArkTS code or source maps')
-    print(f'{BUNDLE}: debug, OpenHarmony API 23, no requested permissions')
+    print(f'{BUNDLE}: debug, OpenHarmony API 23, gyroscope permission only')
 
 
 if __name__ == '__main__':

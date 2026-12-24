@@ -1,14 +1,14 @@
 # DevProbe
 
-用独立包 org.panther.devprobe 测试 ArkUI 开发流程。不请求权限，不依赖 OHBili。Mac 需配置 DevEco Studio、OpenHarmony SDK 23 和 hdc。以下命令在仓库根目录运行。
+用独立包 org.panther.devprobe 测试 ArkUI 开发流程。仅声明普通陀螺仪权限，不依赖 OHBili。Mac 需配置 DevEco Studio、OpenHarmony SDK 23 和 hdc。以下命令在仓库根目录运行。
 
 ```bash
 bash tools/devprobe/build.sh
 # 将最后一行输出作为 UNSIGNED，SERIAL 取已确认的 Pixel 7 序列号
-bash tools/devprobe/sign.sh "$SERIAL" "$UNSIGNED"
+bash tools/devprobe/sdk-sign.sh "$UNSIGNED"
 ```
 
-签名脚本限定 panther，使用本机 SDK 样例 CA，生成独立调试证书并按设备标识签名。仅供开发机使用。最后一行是 SIGNED 路径。临时目录内含密钥及设备标识，不上传或提交。
+sdk-sign.sh 使用 SDK 自带的普通应用测试分发证书，保留 debug 编译及源码映射。此路径支持安装和日志，但系统拒绝调试器附加。另一条设备调试签名路径为 bash tools/devprobe/sign.sh "$SERIAL" "$UNSIGNED"，已更新旧模板的有效期。当前系统在安装调试签名包时仍报 9568404，需先解决证书设备缺失。仅供开发机使用。最后一行是 SIGNED 路径。临时目录内含密钥及设备标识，不上传或提交。
 
 先执行 `hdc -t "$SERIAL" shell bm dump -a`。仅在列表成功返回且没有该包时执行安装。已有同名包时不要覆盖或卸载。操作前解锁设备。
 
@@ -19,7 +19,9 @@ hdc -t "$SERIAL" shell pidof org.panther.devprobe
 hdc -t "$SERIAL" shell hilog -x -T DevProbe
 ```
 
-核对当前进程和时间，页面显示 Input test · 0。点按一次应变为 1，日志应有 page ready、load status=0 和 tap=1。用 DevEco Studio 打开本轮临时 app 工程，附加到该进程，在 Index.ets 的 this.taps++ 处打断点，第二次点击应命中，继续执行后计数变为 2。仅显示 PID 不能证明断点调试可用。
+核对当前进程和时间，页面显示 Input test · 0。点按一次应变为 1，日志应有 page ready、load status=0 和 tap=1。待设备调试签名安装通过后，用 DevEco Studio 打开本轮临时 app 工程，附加到该进程，在 Index.ets 的 this.taps++ 处打断点，第二次点击应命中，继续执行后计数变为 2。仅显示 PID 不能证明断点调试可用。
+
+点按 Gyroscope 按钮，静置六秒，确认日志有 gyro stopped，记录样本数、时间跨度、X 轴范围和异常数。再次点按验证退订后仍能收到样本。离开页面时自动停止。
 
 仅卸载本次新安装的测试包。执行 `hdc -t "$SERIAL" uninstall org.panther.devprobe` 后重新查询包列表并确认包已消失。保留当前启动 ID、安装返回值、应用自身日志和断点结果，不保存其他应用的日志。
 
@@ -36,3 +38,5 @@ python3 performance/panther/scroll/panel_intervals.py "$run/panel.txt" --hz 60
 采集器在目标机上只读访问 CRTC 0 的调试事件和完成计数，约 4 秒抓取 21 个快照。核对日志中 sweep start 和 sweep complete 之间覆盖整个采集时段，记录应用版本和启动 ID。采样首尾没有进展时检查动画是否停止、是否出现卡死，保留异常记录。禁止将异常轮次当作正常样本删除。
 
 报告以 DECON_FRAMEDONE 时间差为准，P95 使用向上取整的百分位序号，长间隔严格大于标称刷新周期的 1.5 倍。它反映整屏提交完成节奏，无法单独证明应用内容变化、输入延迟或实际像素点亮时间。设备未提供调试节点时记录受阻，不能用 RenderFrame 耗时替代。
+
+Pixel 7 当前模式字段显示 90 Hz，但实测 TE 每秒约 60 次。模式与实际节奏不符时请保留间隔分布，勿使用基于标称模式的长帧率作性能判据。10 秒动画在本机的完成回调约 20 秒才到达，请在前 10 秒连续运动时取样。

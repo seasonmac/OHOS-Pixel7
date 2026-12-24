@@ -17,6 +17,9 @@ fi
 if [[ ${IJK_RETRY:-1} == 1 && ${IJK_CONTROL:-0} != 1 ]]; then
   patch -s -F0 -d "$work" -p1 < "$here/ohbili-reconnect.patch"
 fi
+if [[ ${IJK_PROGRESS:-1} == 1 && ${IJK_CONTROL:-0} != 1 ]]; then
+  patch -s -F0 -d "$work" -p1 < "$here/ohbili-progress.patch"
+fi
 sed -i '' 's/"compileSdkVersion": 12/"compileSdkVersion": 23/' "$work/build-profile.json5"
 if [[ -n ${VIDEO_CLIP:-} ]]; then
   python3 "$here/offline.py" "$work" "$VIDEO_CLIP"

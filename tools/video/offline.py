@@ -93,6 +93,24 @@ if loopback:
     s = s.replace("globalThis.filesDir + '/clip.mp4'", "'http://127.0.0.1:38137/clip.mp4'")
     if s.count('http://127.0.0.1:38137/clip.mp4') != 1:
         raise ValueError('loopback source not set')
+    if os.getenv("IJK_SEEK") == "1":
+        anchor = '      onTimeUpdate(current: number, total: number): void {'
+        if s.count(anchor) != 1:
+            raise ValueError('seek callback missing')
+        s = s.replace(anchor, """      private requested: boolean = false
+""" + anchor + """
+        if (!this.requested && current >= 11000) {
+          this.requested = true;
+          console.info('LocalIJK seek=2000');
+          thisClass.player.seekTo(2000);
+        }""")
+    ijk = main/'ets/player/IjkPlayer.ets'
+    js = ijk.read_text()
+    js = js.replace('      onInfo(what: number, extra: number) {', '''      onInfo(what: number, extra: number) {
+        console.info('LocalIJK info=' + what);
+''').replace('    let duration: number = mIjkMediaPlayer.getDuration();', '''    let duration: number = mIjkMediaPlayer.getDuration();
+    console.info('LocalIJK clock=' + position + ' packets=' + mIjkMediaPlayer.getVideoCachedPackets() + ' cached=' + mIjkMediaPlayer.getVideoCachedDuration() + ' rx=' + mIjkMediaPlayer.getTrafficStatisticByteCount());''')
+    ijk.write_text(js)
     s = s.replace('thisClass.mState = status;', "thisClass.mState = status; console.info('LocalIJK state=' + status);")
 p.write_text(s)
 # The bundled danmaku library requests network access even with no comments.

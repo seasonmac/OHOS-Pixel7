@@ -46,3 +46,32 @@ IJK_RETRY=1 bash tools/video/ohbili-build.sh
 每轮约从第 6 秒起，每 4 秒采一次横屏扫描输出，在画面边缘内侧的固定色块对 800 点求各通道均值。五段依次为绿、蓝、黄、品红、青。前三字节与目标 RGB 绝对差各不超过 64，末字节为 255。四条白边及成对黑边同时要求每组 800 点全部命中。前期 a、b 的单色检查存在阈值和通道顺序误判，c 用于确定多色采样，d 在执行中修改了主机脚本导致收尾异常，均未计入。采样结果不能证明每一帧都显示或实际 Wi-Fi 断开时无卡顿。
 
 持续离线负例见 retry/offline/run.log。发送首段 655360 字节后服务退出。最后一次进度为 6867 ms，随后 05:09:04.625 进入 ERROR，至采集结束无新进度，MFC-0 计数停于 5708。已卸载测试包，两版 OHBili 仍在，设备息屏、wlan0 up、MFC 实例数为零。构建脚本默认应用布局和断流补丁，IJK_RETRY=0 可单独关闭断流补丁，IJK_CONTROL=1 跳过两项补丁。
+
+## Wi-Fi 重连期间的点播进度
+
+同一台 bus01。手机和 Mac 之间测试端口不可达，媒体仍经手机回环传输。服务端在首段末暂停，等待 WLAN 真实关闭后断开 TCP。重新启用 WLAN 后须经 wlan0 成功 ping 默认网关，才允许下一段返回数据。独立监视器每 100 ms 加 IPC 耗时检查关联状态，要求重新关联原 AP，允许采样时间比首次成功 ping 晚至多 500 ms。保留 Wi-Fi 管理进程 PID 检查。此实验覆盖本机开关和网关恢复，未覆盖 AP 断电、漫游或真实公网视频。
+
+日志根目录为 out/p2-wlan。base、base2 的网关恢复耗时分别为 4920、4850 ms，回调进度倒退 436、553 ms。buffer/a 开启 packet-buffering 仍回退 334 ms，未保留该选项。diag/a 用时 6980 ms，原始位置从 9832 回到 7419 ms。断流时缓存快照不变，无缓冲开始通知。fixed/a 主机脚本运行时被修改，日志截断，排除。fixed/b 和 v2/a 已能避免回退，仍会错误前进至约 9.8 秒，也未通过最终验收。
+
+[进度补丁](../../tools/video/ohbili-progress.patch) 仅作用于已知正片长的 HTTP(S) 源。计算前显式转成数值，连续读到相同正缓存时长和包数时，将外推进度限制在上次快照位置加缓存时长。回调和时间标签共用同一进度，恢复时等待原始时钟追上。初播、重播及显式定位完成时清空基准。缓存快照只提供估计，无法证明音画同步或每帧呈现。底层时钟仍会回跳。
+
+按照上文导出变量并签装独立包。IJK_PROGRESS 默认开启，设为 0 可单独禁用，IJK_CONTROL=1 跳过全部补丁。使用 --wlan 前指定 WIFI_SDK_DIR 并执行 bash tools/wifi/build.sh 生成 station 和 resolve。保持设备息屏，确认当前 Wi-Fi 能 ping 网关且可短暂中断。每轮换新目录。主动定位用另一份 IJK_SEEK=1 构建的独立包，配合 --seek 使用，禁用人为截断，允许再次请求文件。
+
+```bash
+bash tools/video/stream.sh "$serial" "$run" "$VIDEO_CLIP" --wlan
+bash tools/video/release.sh "$serial"
+python3 tools/video/check_wlan.py --fixed "$run/run.log"
+# 仅在换装 IJK_SEEK=1 测试包后执行
+bash tools/video/stream.sh "$serial" "$seekRun" "$VIDEO_CLIP" --seek
+bash tools/video/release.sh "$serial"
+python3 tools/video/check_seek.py "$seekRun/run.log"
+```
+
+| 日志 | 开启至网关可达 | 原始时钟最大回退 | 进度最大回退 | 触及缓存上限次数 | 最后进度 | MFC 中断增量 |
+|---|---:|---:|---:|---:|---:|---:|
+| v4/a/run.log | 7000 ms | 2434 ms | 0 ms | 3 | 23423 ms | 499 |
+| v4/b/run.log | 4850 ms | 571 ms | 0 ms | 1 | 23257 ms | 499 |
+
+两轮均回到原 AP，按两个精确偏移续传，后段黄、品红、青色扫描输出与边界通过，OES 达到第 601 帧，正常 DONE，退出后释放 MFC。完整未签名 HAP 通过 IJK SurfaceImage GLES 和 HAR/HAP 一致性检查，详见 full.log。没有将完整包安装到手机。
+
+seek4/a/run.log 通过应用播放器接口在 11868 ms 主动跳至 2000 ms，收到 onSeekComplete，下一秒采样为 2865 ms，随后单调增至 23878 ms 并进入 DONE。此项覆盖方法调用，未模拟手指拖动。已卸载独立测试包，原有两个 OHBili 包均在，设备息屏，wlan0 up，MFC 实例为零。

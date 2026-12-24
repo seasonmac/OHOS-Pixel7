@@ -11,6 +11,8 @@
 int main(int argc, char **argv)
 {
     int offline = argc == 2 && !strcmp(argv[1], "--offline");
+    int wlan = argc == 2 && !strcmp(argv[1], "--wlan");
+    int seek = argc == 2 && !strcmp(argv[1], "--seek");
     signal(SIGPIPE, SIG_IGN);
     alarm(55);
     setbuf(stdout, NULL);
@@ -41,7 +43,12 @@ int main(int argc, char **argv)
         }
         if (start < 0 || start >= total || fseek(clip, start, SEEK_SET)) return 6;
         long end = start < 655360 ? 655360 : start < 1310720 ? 1310720 : total;
+        if (seek) end = total;
         printf("request start=%ld end=%ld\n", start, end);
+        if (wlan && start > 0) {
+            while (access("online", F_OK)) usleep(20000);
+            puts("resume");
+        }
         dprintf(c, "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\n"
                 "Accept-Ranges: bytes\r\nContent-Length: %ld\r\nContent-Range: bytes %ld-%ld/%ld\r\n"
                 "Connection: close\r\n\r\n", total-start, start, total-1, total);
@@ -52,8 +59,13 @@ int main(int argc, char **argv)
             pos += n;
             usleep(30000);
         }
+        if (wlan && start == 0) {
+            puts("pause");
+            while (access("down", F_OK)) usleep(20000);
+        }
         close(c);
         printf("closed offset=%ld\n", end);
+        if (seek) continue;
         if (offline || end == total) return 0;
     }
     return 8;

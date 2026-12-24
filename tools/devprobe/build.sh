@@ -1,0 +1,17 @@
+#!/bin/bash
+set -eu
+umask 077
+cd "$(dirname "$0")"
+src=$PWD
+studio=${STUDIO:-/Applications/DevEco-Studio.app/Contents}
+export JAVA_HOME="$studio/jbr/Contents/Home" DEVECO_SDK_HOME="$studio/sdk"
+export OHOS_BASE_SDK_HOME="${OHOS_BASE_SDK_HOME:-$HOME/Library/OpenHarmony/Sdk}"
+export PATH="$studio/tools/node/bin:$JAVA_HOME/bin:$studio/tools/ohpm/bin:$PATH"
+work=$(mktemp -d /private/tmp/devprobe.XXXXXXXX)
+echo "$work"
+cp -R app "$work/"
+cd "$work/app"
+"$studio/tools/hvigor/bin/hvigorw" assembleHap --mode module -p module=entry@default -p product=default -p buildMode=debug --no-daemon --offline
+hap="$work/app/entry/build/default/outputs/default/entry-default-unsigned.hap"
+python3 "$src/check.py" "$hap"
+echo "$hap"

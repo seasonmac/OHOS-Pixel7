@@ -1,0 +1,87 @@
+// Read only the complementary test words on the panther scanout plane.
+#include <drm/drm.h>
+#include <drm/drm_fourcc.h>
+#include <linux/dma-buf.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include <unistd.h>
+
+static long long now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000000LL + t.tv_nsec / 1000;
+}
+
+static int decode(int dev, unsigned id) {
+    struct drm_mode_fb_cmd2 f = {.fb_id=id};
+    if (ioctl(dev, DRM_IOCTL_MODE_GETFB2, &f) || !f.handles[0]) return -1;
+    struct drm_gem_close c = {.handle=f.handles[0]};
+    struct drm_prime_handle h = {.handle=c.handle, .flags=DRM_CLOEXEC};
+    int rc = ioctl(dev, DRM_IOCTL_PRIME_HANDLE_TO_FD, &h);
+    ioctl(dev, DRM_IOCTL_GEM_CLOSE, &c);
+    if (rc) return -1;
+    int value = -1;
+    if ((f.width == 1080 || f.width == 1088) && f.height == 2400 &&
+        f.pitches[0] == f.width*4 && !f.offsets[0] && !f.modifier[0] &&
+        f.pixel_format == DRM_FORMAT_RGBX8888) {
+        size_t n = f.pitches[0]*2400;
+        const uint32_t *p = mmap(NULL,n,PROT_READ,MAP_SHARED,h.fd,0);
+        if (p != MAP_FAILED) {
+            struct dma_buf_sync sync = {.flags=DMA_BUF_SYNC_READ|DMA_BUF_SYNC_START};
+            if (!ioctl(h.fd,DMA_BUF_IOCTL_SYNC,&sync)) {
+                unsigned bits = 0;
+                int valid = 1;
+                for (int i=0; i<20; i++) {
+                    unsigned rgb = p[f.width*1200 + 160 + 40*i] & 0xffffff;
+                    if (rgb == 0xffffff) bits |= 1u << i;
+                    else if (rgb != 0) valid = 0;
+                }
+                sync.flags = DMA_BUF_SYNC_READ|DMA_BUF_SYNC_END;
+                if (!ioctl(h.fd,DMA_BUF_IOCTL_SYNC,&sync) && valid &&
+                    ((bits >> 10) ^ (bits & 1023)) == 1023 && (bits & 512))
+                    value = bits & 511;
+            }
+            munmap((void *)p,n);
+        }
+    }
+    close(h.fd);
+    return value;
+}
+
+int main(void) {
+    int fd = open("/dev/dri/card0", O_RDWR|O_CLOEXEC);
+    if (fd < 0) return 1;
+    unsigned last = 0;
+    long long end = now()+10000000, prev = now(), gap = 0;
+    while (now() < end) {
+        struct drm_mode_get_plane plane = {.plane_id=48};
+        if (ioctl(fd, DRM_IOCTL_MODE_GETPLANE, &plane)) return 2;
+        long long t = now();
+        if (t-prev > gap) gap = t-prev;
+        prev = t;
+        if (plane.fb_id && plane.fb_id != last) {
+            unsigned id = plane.fb_id;
+            int value = decode(fd,id);
+            plane.count_format_types = 0;
+            if (ioctl(fd, DRM_IOCTL_MODE_GETPLANE, &plane)) return 3;
+            if (plane.fb_id != id) continue;
+            char buf[32] = {0};
+            int count = open("/sys/kernel/debug/dri/0/crtc-0/frame_done_count", O_RDONLY|O_CLOEXEC);
+            if (count < 0) return 4;
+            if (read(count,buf,sizeof(buf)-1) <= 0) return 5;
+            close(count);
+            printf("scan %lld %d %lld %lld %lu\n", t, value, gap, now()-t, strtoul(buf,NULL,10));
+            gap = 0;
+            last = id;
+            if (value == 480) break;
+        }
+        usleep(1000);
+    }
+    close(fd);
+    return 0;
+}

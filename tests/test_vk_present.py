@@ -18,6 +18,10 @@ class PresentTest(unittest.TestCase):
             text += line(f'us[{i}]= ' + ' '.join(stamps[i:i+12]))
         text += line('presented=480 period=16623600')
         period, first, groups = times(text)
+        triple = text.replace('images=4', 'images=3')
+        self.assertEqual(times(triple, images=3), (period, first, groups))
+        with self.assertRaises(ValueError):
+            times(triple)
         ten_bit = text.replace('format=37', 'format=64')
         self.assertEqual(times(ten_bit, 64), (period, first, groups))
         with self.assertRaises(ValueError):
@@ -61,3 +65,18 @@ class PresentTest(unittest.TestCase):
         data[3*(1080*1200+540)] = 0
         with self.assertRaises(ValueError):
             frame(data)
+
+
+class ScanTest(unittest.TestCase):
+    def test_join_by_frame_id(self):
+        from tools.graphics.present.scan import segments
+        returns = [1000000 + n*8000 for n in range(480)]
+        rows = [(t+50000,i+1,11000,1000,20+i) for i,t in enumerate(returns)]
+        blocks = segments([(0,-1,1,1,1)] + rows,returns)
+        self.assertEqual(blocks, [([50000]*80,[8000]*79,79)]*4)
+        for bad in [rows[41:], rows[:-1], rows[:100]+rows[99:], rows[:100]+rows[112:],
+                    rows[:97]+[(1900000,-1,1,1,118)]+rows[98:]]:
+            with self.assertRaises(ValueError):
+                segments(bad,returns)
+        with self.assertRaises(ValueError):
+            segments(rows,[v+51000 for v in returns])

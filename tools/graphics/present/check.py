@@ -12,7 +12,7 @@ def need(condition, label):
         raise ValueError(label)
 
 
-def resume(text, fmt=37):
+def resume(text, fmt=37, images=4):
     original, = re.findall(r'^original=(\d+)$', text, re.M)
     pid, = re.findall(r'^pid=(\d+)$', text, re.M)
     need(pid == original, 'process changed')
@@ -36,7 +36,7 @@ def resume(text, fmt=37):
         stamp = datetime.strptime(parts[1], '%H:%M:%S.%f')
         events.append((msg, stamp))
     gpu = 'gpu=Mali-G710 target=1080x2292'
-    swap = f'swap=1080x2292 format={fmt} images=4'
+    swap = f'swap=1080x2292 format={fmt} images={images}'
     start = ['show', gpu, swap, 'frame=1', 'frame=121']
     need([msg for msg, _ in events[:-1]] == start + ['hide', 'released'] + start
          and events[-1][0].startswith('presented=480 period='), 'unexpected surface lifecycle')
@@ -46,12 +46,12 @@ def resume(text, fmt=37):
     return '\n'.join(['pid=' + pid, *tail]), round(elapsed.total_seconds()*1000)
 
 
-def times(text, fmt=37):
+def times(text, fmt=37, images=4):
     pid, = re.findall(r'^pid=(\d+)$', text, re.M)
     rows = [line.split('DevPresent: ', 1)[1] for line in text.splitlines()
             if 'DevPresent: ' in line and line.split()[2] == pid]
     need(len(rows) == 43 and rows[0] == 'gpu=Mali-G710 target=1080x2292' and
-         rows[1] == f'swap=1080x2292 format={fmt} images=4', 'unexpected render path')
+         rows[1] == f'swap=1080x2292 format={fmt} images={images}', 'unexpected render path')
     stamps = []
     for row in rows[2:-1]:
         label, *values = row.split()
@@ -86,15 +86,15 @@ def stats(values):
                 long_50ms=sum(v > 50000 for v in values))
 
 
-def main(paths, interrupted=False, fmt=37):
+def main(paths, interrupted=False, fmt=37, images=4):
     combined = [[], []]
     for path in paths:
         log = (path/'render.log').read_text()
         timeline = log
         if interrupted:
-            timeline, ms = resume(log, fmt)
+            timeline, ms = resume(log, fmt, images)
             print(path.name, 'show_to_first_return_ms', ms)
-        period, first, groups = times(timeline, fmt)
+        period, first, groups = times(timeline, fmt, images)
         rss, = re.findall(r'^VmRSS:\s+(\d+) kB$', log, re.M)
         frame(subprocess.check_output(['ffmpeg', '-v', 'error', '-i', path/'frame.jpeg',
                                        '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-']))
@@ -109,7 +109,8 @@ if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument('--format', type=int, default=37)
+    parser.add_argument("--images", type=int, choices=[3, 4], default=4)
     parser.add_argument('--resume', action='store_true')
     parser.add_argument('paths', type=Path, nargs='+')
     args = parser.parse_args()
-    main(args.paths, args.resume, args.format)
+    main(args.paths, args.resume, args.format, args.images)

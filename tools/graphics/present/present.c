@@ -129,7 +129,7 @@ static void *render(void *unused) {
     size = (VkExtent2D){target.width, target.height};
   NEED(size.width && size.height &&
        (caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT));
-  uint32_t count = caps.minImageCount + 1;
+  uint32_t count = caps.minImageCount + (MIN_IMAGES ? 0 : 1);
   if (caps.maxImageCount && count > caps.maxImageCount)
     count = caps.maxImageCount;
   VkSwapchainCreateInfoKHR ci = {
@@ -288,6 +288,21 @@ static void *render(void *unused) {
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 4,
                        &marker);
     vkCmdDraw(cmd, 3, 1, 0, 0);
+#if SCAN_IDS
+    // Complementary ten-bit words, including a fixed leading one.
+    // Visible at scanout row 1200 with or without status bar insets.
+    uint32_t code = 512u | (j + 1);
+    code |= (code ^ 1023u) << 10;
+    for (int bit = 0; bit < 20; bit++) {
+      float level = (float)((code >> bit) & 1u);
+      VkClearAttachment a = {
+          .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+          .clearValue.color.float32 = {level, level, level, 1.0f}};
+      VkClearRect r = {.rect = {{140 + 40 * bit, 1000}, {40, 300}},
+                       .layerCount = 1};
+      vkCmdClearAttachments(cmd, 1, &a, 1, &r);
+    }
+#endif
     vkCmdEndRenderPass(cmd);
     CHECK(vkEndCommandBuffer(cmd));
     VkPipelineStageFlags wait = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -316,6 +331,9 @@ static void *render(void *unused) {
   CHECK(vkQueueWaitIdle(queue));
   long long period = 0;
   CHECK(OH_NativeVSync_GetPeriod(vs, &period));
+#if SCAN_IDS
+  LOG("epoch_us=%{public}llu", (unsigned long long)start);
+#endif
   for (int i = 0; i < 480; i += 12) {
     char buf[300] = {0};
     size_t used = 0;

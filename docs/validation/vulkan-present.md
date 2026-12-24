@@ -145,3 +145,43 @@ bash performance/panther/native-vk/vkloader/linear.sh "$serial" out/p2-linear/ch
 - [ICD](../../performance/panther/native-vk/vkloader/native.h) 需要显式定义 PANTHER_EXTENDED_LINEAR。未定义时生成的原版库与真机一致。候选 SHA-256 为 a25e1d3c79dd19986b4bdd5c13357786ab3a2482f92b94de870bd5af58e40e57。
 - [分配器构建脚本](../../ports/phone/allocator/linear.sh) 在服务器 out/panther 下执行，使用同目录的模板和两份补丁。先验证原始源码并应用现有补丁，再给候选应用 [linear.patch](../../ports/phone/allocator/linear.patch)。保留原始 p0-core02/allocator 源路径生成对照，核对动态导出和对照库。服务器目录 linear.HnYbXDZB，原版 SHA-256 为 89272d5ec77e40efe7787843cdd6677db9abc07004253dce5e1ef65d057db3aa，与真机完全相同。候选为 0193c23ebdbf3c972fd0519a0d3fab214232b80377444c8f20af3f3dc8ee2022。原版和候选都保留了既有的有符号与无符号比较编译告警。
 - 候选分配器仅在服务器编译。下一步需联合部署两个候选，重复 buffers.sh、格式 4 和 64 交换链实测、截图颜色和唤醒检查，复测现有 RGBA8 与视频路径。默认构建尚未启用候选。
+
+## bus01 扫描输出与交换链深度
+
+2026-12-25，Pixel 7，OHOS 7.0.0.39，6.1.162，启动 6ad134d8。DevProbe 的 1080×2292 RGBA8 FIFO 全屏绘制，Mali-G710。每次新进程执行 480 帧，按直接提交、等待 VSync、等待 VSync、直接提交各 120 帧。四张图像为默认值，三张为本机驱动允许的最小数量。两组各三轮，面板报告 90 档，NativeVSync 周期 16.599 至 16.627 ms。
+
+可选 SCAN_IDS=1 在同一 render pass 末尾写入带固定位的帧号和其反码。手机端只对测试窗口读取 DRM plane 48 的 20 个指定点，不导出原始像素。先读活动 FB，再同步 DMA-BUF，核对采样前后 FB 未变，仅输出解码编号、单调时钟、采样间隙、读耗时和帧完成计数。采样可受调度、驱动锁和读取本身影响。统计每段最后 80 次提交，避开启动动画，不跨段计算间隔。每组每种方式共 480 个候选编号，P95 用向上取整法。帧完成计数取六个区间各自末次减首次后求和，允许计数和读图时点不同步。
+
+| 图像数与提交方式 | 读到的编号 | 帧完成增量 | 编号更新间隔 P95 ms | 超过 25 ms | 提交返回到观察编号中位 / P95 ms |
+|---|---:|---:|---:|---:|---:|
+| 4 直接 | 239/480 | 236 | 19.370 | 3/233，1.29% | 65.982 / 83.272 |
+| 3 直接 | 479/480 | 474 | 19.799 | 2/473，0.42% | 67.132 / 92.631 |
+| 4 VSync | 472/480 | 473 | 19.882 | 8/466，1.72% | 53.518 / 85.654 |
+| 3 VSync | 475/480 | 477 | 20.471 | 6/469，1.28% | 65.738 / 70.696 |
+
+三图像限制了提交速度。直接提交每段全部 119 个间隔合并后，中位值由 7.067 增至 16.558 ms，小于 5 ms 的间隔从 311/714 降至 7/714。实际编号更新间隔中位值分别为 16.666、16.600 ms。观察到更多编号主要因为相同帧数用了更长的时间，未提升屏幕刷新率。未观察到的编号也可能由采样遗漏，不能据此逐个判定物理丢帧。延迟只计 present 返回到读到该编号的时间，无法代表触控到发光时间。直接提交的延迟 P95 变差，保留默认四图像，提供三图像选项用于应用调优。
+
+四图像与三图像组的进程结束绘制后 RSS 中位值分别为 237076 和 236812 KiB，渲染线程开始至首次提交返回中位值为 62.967 和 57.370 ms。两组先后运行，样本少，未单独核算显存。
+
+三图像关闭编号后各做一次前后台和息屏恢复，启动三秒并确认第 121 帧后打断。显式重新拉起后验证同进程旧 Surface 释放、新 Surface 重建、完整 480 帧及五区截图。show 至首次提交返回分别 41 和 46 ms。未验证自动回前台。收尾时内核环形日志中 Mali/GPU 后跟 fault、hang、reset 或 timeout 的匹配数为零，已卸载测试包，设备息屏，wlan0 up。尚未做长时间负载验证。
+
+复测沿用本文的 SHADER_DIR、签名与安装步骤，每次使用新的记录目录，确认设备息屏、未安装同名用户应用。每次更换配置前卸载上轮临时包。下列 paths 均相对仓库根目录，日志保留在 out/p2-scan。a 为未记录帧完成计数的预试，b、c 未采集到完整数据，三轮均排除。正式采集逐次打开计数节点读取，避免依赖偏移读取支持。
+
+```bash
+d=out/p2-scan
+mkdir -p "$d"
+WITH_VULKAN=1 SCAN_IDS=1 MIN_IMAGES=0 bash tools/devprobe/build.sh
+# 签装上述包后
+for run in d e f; do bash tools/graphics/present/scan.sh "$serial" "$d/$run"; done
+python3 tools/graphics/present/scan.py 4 "$d"/{d,e,f}
+WITH_VULKAN=1 SCAN_IDS=1 MIN_IMAGES=1 bash tools/devprobe/build.sh
+# 签装上述包后
+for run in m1 m2 m3; do bash tools/graphics/present/scan.sh "$serial" "$d/$run"; done
+python3 tools/graphics/present/scan.py 3 "$d"/{m1,m2,m3}
+WITH_VULKAN=1 SCAN_IDS=0 MIN_IMAGES=1 bash tools/devprobe/build.sh
+# 签装无编号包后
+for mode in resume wake; do
+  bash tools/graphics/present/capture.sh "$serial" "$d/$mode" "$mode" 37 3
+  python3 tools/graphics/present/check.py --images 3 --resume "$d/$mode"
+done
+```

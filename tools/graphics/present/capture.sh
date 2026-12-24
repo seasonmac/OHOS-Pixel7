@@ -5,14 +5,18 @@ target=${1:?pass panther serial}
 out=${2:?new directory}
 mode=${3:-steady}
 format=${4:-37}
+images=${5:-4}
+[[ "$images" = 3 || "$images" = 4 ]] || exit 2
 [[ "$format" =~ ^(4|37|43|44|50|58|64|97)$ ]] || exit 2
 [[ "$mode" = steady || "$mode" = resume || "$mode" = wake ]] || exit 2
 mkdir "$out"
 phone() { hdc -t "$target" shell "$1"; }
 test "$(phone 'param get ohos.boot.hardware'|tr -d '[:space:]')" = panther
 interrupt=''
+delay=2
+if [[ "$images" == 3 ]]; then delay=3; fi
 if [[ "$mode" != steady ]]; then
-    interrupt='sleep 2
+    interrupt='sleep '"$delay"'
 p=$(pidof org.panther.devprobe)
 test -n "$p" || exit 1
 hilog -x -P "$p" -T DevLife |grep -q "frame=121" || exit 1
@@ -38,7 +42,7 @@ phone 'aa force-stop org.panther.devprobe; power-shell wakeup; sleep 1; cat /pro
 '"$interrupt"'
 sleep 9; p=$(pidof org.panther.devprobe); echo pid=$p; test -n "$p" || exit 1; grep VmRSS /proc/$p/status; hilog -x -P "$p" -T DevPresent,DevProbe,DevLife,DevFormat' > "$out/render.log"
 tail -4 "$out/render.log"
-grep -q "swap=1080x2292 format=$format images=4" "$out/render.log"
+grep -q "swap=1080x2292 format=$format images=$images" "$out/render.log"
 grep -q 'presented=480' "$out/render.log"
 focused() {
     phone "hidumper -s WindowManagerService -a '-a'|grep -E 'Focus window:|^devprobe0 '" |

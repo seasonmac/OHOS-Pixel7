@@ -1,0 +1,57 @@
+import unittest
+from tools.wifi.reconnect import analyze
+
+LOG = """dns_us=900 tcp_us=600 error=0
+20.00 baseline
+disable=0
+20.50 down
+23.50 enable_request
+enable=0
+23.66 interface_up
+30.41 route
+30.53 gateway
+same_gateway
+dns_us=18000 tcp_us=22000 error=0
+30.61 connected
+COMPLETE
+19.80 associated
+20.21 radio_off
+30.54 reassociated
+same_ap
+RC:0
+active=1
+up
+0
+"""
+
+
+class ReconnectTest(unittest.TestCase):
+    def test_timing(self):
+        row = analyze(LOG)
+        self.assertEqual(row['connected_ms'], 7110)
+        self.assertEqual(row['interface_up_ms'], 160)
+        self.assertFalse(row['over_8s'])
+        self.assertTrue(analyze(LOG.replace('30.61', '33.61'))['over_8s'])
+
+    def test_reject_incomplete(self):
+        for a, b in [('RC:0','RC:4'), ('same_ap','unknown_ap'), ('same_gateway','changed_gateway'),
+                     ('radio_off','other'), ('30.41','30.53 gateway\n30.41'), ('30.61','20.92'),
+                     ('error=0','error=1'), ('active=1','active=0'), ('up\n0','dormant\n0')]:
+            with self.subTest(a=a), self.assertRaises(ValueError):
+                analyze(LOG.replace(a,b))
+
+    def test_periodic_window(self):
+        from tools.wifi.reconnect import periodic
+        raw = 'BEGIN 12-24 23:10:28\n'
+        for i in range(1, 37):
+            raw += f'SAMPLE {i} {i*5} up 0\nREPLY\ndns_us=1000 tcp_us=23000 error=0\n'
+            if i % 3 == 0:
+                raw += 'Current State: AWAKE\n'
+        for minute in (9, 10, 11, 11, 12):
+            raw += f'12-24 23:{minute:02d}:50.000   905 I SelfCure: Periodic Arp Detection success\n'
+        raw += 'END 12-24 23:13:33\nCOMPLETE\nRC:0\n'
+        self.assertEqual(periodic(raw)['checks'], 3)
+        for old, new in [('23:12:', '23:14:'), ('success','failed'), ('REPLY','TIMEOUT'),
+                         ('AWAKE','SLEEP'), ('up 0','down 0')]:
+            with self.assertRaises(ValueError):
+                periodic(raw.replace(old,new))

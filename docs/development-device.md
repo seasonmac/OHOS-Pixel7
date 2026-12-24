@@ -29,3 +29,32 @@
 [Wi-Fi 观测工具](../tools/wifi/README.md)可分别采集网关响应和系统名称解析状态。ARM64 交叉编译和主机回归通过，实机策略路由查询和 180 轮探测通过，开关重连及自愈周期结果见上表。
 
 [刷新率与动画回调复测](validation/rs-agent-1224.md)显示两档实际均约 60 Hz。服务端改用连接 PID 后已完成[增量刷写和软件重启回归](validation/rs-agent-1224.md#已刷写并通过软件重启回归)。10 秒动画刷后回调耗时 10.010 和 10.050 秒，再次软件重启后 10.030 秒。实际 90 Hz 仍待修复。
+
+## 调试 HAP 证书路径编译检查
+
+真机 p0-comparison-01 加 RenderService 更新，OHOS 7.0.0.39，内核
+`6.1.162-android14-11-panther-ohos61`。HDC 复查开发者模式为 true，
+`/dev/code_sign` 缺失，`/proc/cmdline` 未找到 buildvariant 或 developer_mode。
+调试签名安装仍受阻。保留原机配置和数据。
+
+在服务器仓库根目录执行以下检查。输入为已有 GKI 构建目录和对应的 OHOS 源码，
+要求同级 pantah-stock 工具链、主机 g++、Python 3 和可写临时空间。
+
+```sh
+python3 kernel/check_codesign.py .build/gki.oaYXM64b .build/p0-1223/clean/.build/openharmony
+```
+
+本次通过，服务器日志位于 `.build/p1-codesign.vHky7iSx/check.log`。
+脚本在临时副本中编译 misc、ioctl、证书链校验、描述符扩展、fs-verity、
+PKCS#7 解析及 SELinux。用 llvm-nm 核实 open.o 引用四个处理函数。
+跳过 ELF 加载器，未链接镜像，未刷机。原始 ELF 编译错误见同目录 build.log。
+
+- 主机 C++ 用户态头和 ARM64 内核头的添加、删除请求均为 64 字节，
+  编号 0x40406b01 和 0x40406b02。前 32 字节布局一致。用户态从偏移 32
+  开始携带 app_id 和长度，内核为预留字段。还需核对实际调试请求是否依赖
+  应用 ID、证书激活或其他扩展命令。
+- GKI 缺少 fsverity_enable_with_descriptor，旧 ELF 读取路径使用已移除的
+  get_fs/set_fs。还需适配内嵌 Merkle 树、开发者状态来源、SELinux 策略和
+  设备节点权限。编译检查未启用 XPM，不能据此判断调试证书可被接受。
+- 完成接入后先检查内核符号、配套模块和回退路径，再用设备签名的 DevProbe
+  验证安装、启动、断点命中、继续运行、卸载和重启复测。

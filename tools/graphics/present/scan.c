@@ -34,6 +34,27 @@ static int decode(int dev, unsigned id) {
         if (p != MAP_FAILED) {
             struct dma_buf_sync sync = {.flags=DMA_BUF_SYNC_READ|DMA_BUF_SYNC_START};
             if (!ioctl(h.fd,DMA_BUF_IOCTL_SYNC,&sync)) {
+#if IJK_CLOCK
+                // Landscape 1920x1080 video centered in a 2400x1080 display.
+                int levels[22];
+                for (int i=0; i<22; ++i) {
+                    unsigned rgb = p[(360 + 80*i)*f.width + 540];
+                    int mean = ((rgb & 255) + ((rgb >> 8) & 255) + ((rgb >> 16) & 255))/3;
+                    levels[i] = mean < 48 ? 0 : (mean > 207 ? 1 : -1);
+                }
+                int reverse = levels[0] == 1;
+                int valid = levels[0] == reverse && levels[21] == !reverse;
+                int code = 0;
+                for (int i=1; i<=10; ++i) {
+                    int bit = levels[reverse ? 21-i : i];
+                    int complement = levels[reverse ? 11-i : i+10];
+                    valid &= bit >= 0 && bit + complement == 1;
+                    code |= (bit == 1) << (i-1);
+                }
+                sync.flags = DMA_BUF_SYNC_READ|DMA_BUF_SYNC_END;
+                if (!ioctl(h.fd,DMA_BUF_IOCTL_SYNC,&sync) && valid && code > 0 && code <= 720)
+                    value = code;
+#else
                 unsigned bits = 0;
                 int valid = 1;
                 for (int i=0; i<20; i++) {
@@ -53,6 +74,7 @@ static int decode(int dev, unsigned id) {
                 if (!ioctl(h.fd,DMA_BUF_IOCTL_SYNC,&sync) && valid &&
                     ((bits >> 10) ^ (bits & 1023)) == 1023 && (bits & 512))
                     value = bits & 511;
+#endif
             }
             munmap((void *)p,n);
         }
@@ -66,7 +88,9 @@ int main(void) {
     if (fd < 0) return 1;
     unsigned last = 0;
     long long end = now()+10000000, prev = now(), gap = 0;
-#if SAMPLE_SOAK
+#if IJK_CLOCK
+    end = now()+16500000;
+#elif SAMPLE_SOAK
     end = now()+200000;
 #endif
     while (now() < end) {
@@ -89,7 +113,7 @@ int main(void) {
             printf("scan %lld %d %lld %lld %lu\n", t, value, gap, now()-t, strtoul(buf,NULL,10));
             gap = 0;
             last = id;
-#if !SAMPLE_SOAK
+#if !SAMPLE_SOAK && !IJK_CLOCK
             if (value == 480) break;
 #endif
         }

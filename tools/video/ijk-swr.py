@@ -1,0 +1,85 @@
+"""Rebuild the pinned SecondaryRender HAR locally with IJK's native swresample path."""
+from pathlib import Path
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+def run(*args):
+    subprocess.run(args, check=True)
+
+
+def check(file, expected):
+    if hashlib.sha256(Path(file).read_bytes()).hexdigest() != expected:
+        raise ValueError('unexpected input: '+str(file))
+
+
+def audio_swr(source):
+    # Keep the public FFPlayer layout, the video pipeline and all seek logic.
+    a = source.index('static int audio_thread(void *arg)\n{')
+    b = source.index('static int decoder_start(', a)
+    c = source.index('    case AVMEDIA_TYPE_AUDIO:\n#if CONFIG_AVFILTER\n        {\n            AVFilterContext *sink;', b)
+    d = source.index('        /* prepare audio output */', c)
+    if (source[a:b].count('#if CONFIG_AVFILTER') != 4 or
+            source[c:d].count('#if CONFIG_AVFILTER') != 1 or
+            'swr_convert(is->swr_ctx' not in source[b:c]):
+        raise ValueError('unexpected IJK audio conversion code')
+    def direct(block):
+        return block.replace('#if CONFIG_AVFILTER', '#if 0 /* No aresample filter in the pinned FFmpeg build. */')
+    return source[:a]+direct(source[a:b])+source[b:c]+direct(source[c:d])+source[d:]
+
+
+def build():
+    src = Path(os.environ['IJK_ROOT']).resolve()/'native'
+    cache = Path(os.environ['IJK_CACHE']).resolve()
+    sdk = Path(os.environ.get('OHOS_NATIVE_HOME', Path.home()/'Library/OpenHarmony/Sdk/23/native')).resolve()
+    original = src/'original/ijkplayer.har'
+    check(original,'855442e96eebe20d358cc5c6d5c0f074cf441f53a55580ba24256ec74664853e')
+    check(cache/'ijk.har','e584cf01a901dc500a632b51578ec935996a3ac1b9f19ddb3c475fb1668a9942')
+    check(cache/'ff.tgz','bcedd7683e00c45b94262c25b4d28d76870843f5f6a5c6dfee89141a0217d9b1')
+    check(cache/'sound.tgz','a8850dd7e1465681b55b2ab12fe86d593b6a9198e77b08bb99b6ec58d5f64a44')
+    dest = Path(sys.argv[1]).resolve()
+    work = Path(tempfile.mkdtemp(prefix='ijk-swr.',dir=dest.parent))
+    print(work,flush=True)
+    os.chdir(work)
+    run('git','clone','-q','--local','--no-hardlinks','--no-checkout',cache/'upstream','upstream')
+    run('git','-C','upstream','checkout','-q','--detach','1f421ee4a3fd5807998363a2de3b7055293ab495')
+    run('git','-C','upstream','apply','--unidiff-zero',src/'ijkplayer-2.0.5.patch')
+    cpp=Path('upstream/ijkplayer/src/main/cpp')
+    core=cpp/'ijkplayer'
+    shutil.copy(src/'hardware_video.cpp',core/'ohos/ffpipenode_ohos_mediacodec_vdec.cpp')
+    play=core/'ff_ffplay.c'
+    play.write_text(audio_swr(play.read_text()))
+    for dep in ('ff','sound'):
+        folder=dep+'-src'
+        Path(folder).mkdir()
+        run('tar','xf',cache/(dep+'.tgz'),'-C',folder,'--strip-components=1')
+    run('tar','xf',cache/'ijk.har','--exclude=package/libs/x86_64')
+    libs=Path('package/libs/arm64-v8a')
+    ff=libs/'libijkffmpeg.z.so'
+    ff.write_bytes(subprocess.check_output(['tar','xOf',original,ff.as_posix()]))
+    for name in ('CMakeLists.txt','soundtouch_config.h'):
+        shutil.copy(Path('upstream/doc/soundtouch-ijk')/name,'sound-src' if name.endswith('txt') else 'sound-src/include')
+    Path('core').mkdir()
+    shutil.copy(cpp/'third_party/ffmpeg/config.h','core')
+    Path('ff-src/libavutil/avconfig.h').write_text('#define AV_HAVE_BIGENDIAN 0\n#define AV_HAVE_FAST_UNALIGNED 0\n')
+    tools=sdk/'build-tools/cmake/bin'
+    cmake=tools/'cmake'
+    # macOS CMake may contract /private/tmp to its /tmp alias.
+    alias = str(work).removeprefix('/private') if str(work).startswith('/private/tmp/') else str(work)
+    Path('paths.cmake').write_text(
+        'add_compile_options("-ffile-prefix-map=${WORK}=ijk" '
+        f'"-ffile-prefix-map={alias}=ijk" '
+        '"-ffile-prefix-map=${CMAKE_SOURCE_DIR}=native")\n')
+    run(cmake,'-S',src,'-B','build','-G','Ninja',f'-DWORK={work}',f'-DCMAKE_MAKE_PROGRAM={tools}/ninja',
+        '-DCMAKE_SKIP_RPATH=ON',f'-DCMAKE_PROJECT_INCLUDE={work}/paths.cmake',
+        f'-DCMAKE_TOOLCHAIN_FILE={sdk}/build/cmake/ohos.toolchain.cmake','-DOHOS_ARCH=arm64-v8a','-DCMAKE_BUILD_TYPE=Release')
+    run(cmake,'--build','build','--target','ijkplayer','-j8')
+    shutil.copy('build/libijkplayer.so',libs)
+    run('tar','czf',dest,'package')
+
+
+if __name__ == '__main__':
+    build()

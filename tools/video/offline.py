@@ -89,6 +89,25 @@ s = s[:a] + """              this.mPlayUrl = globalThis.filesDir + '/clip.mp4';
 """ + s[b:]
 s = s.replace('        if (total > 0) {', """        console.info('LocalIJK position=' + current + ' total=' + total);
         if (total > 0) {""")
+if os.getenv('IJK_CLOCK') == '1':
+    import hashlib
+    if loopback or hashlib.sha256(clip.read_bytes()).hexdigest() != 'f4b21846f7b5afd11901adea93df6b4a198c32aee39d467c6f81ffd5e7b83fde':
+        raise ValueError('expected pinned local silent A/V clock clip')
+    ijk = main/'ets/player/IjkPlayer.ets'
+    js = "import systemDateTime from '@ohos.systemDateTime';\n" + ijk.read_text()
+    if os.getenv('IJK_CLOCK_DEBUG') == '1':
+        js = js.replace('mIjkMediaPlayer.setDebug(false);', 'mIjkMediaPlayer.setDebug(true);')
+    anchor = '    let position: number = mIjkMediaPlayer.getCurrentPosition();'
+    if js.count(anchor) != 1:
+        raise ValueError('missing position callback')
+    ijk.write_text(js.replace(anchor, """    const before = systemDateTime.getUptime(systemDateTime.TimeType.ACTIVE);
+""" + anchor + """
+    const after = systemDateTime.getUptime(systemDateTime.TimeType.ACTIVE);
+    console.info('LocalIJK tick=' + before + ' end=' + after + ' ms=' + position +
+      ' audio=' + mIjkMediaPlayer.getAudioCachedDuration() + ' packets=' +
+      mIjkMediaPlayer.getAudioCachedPackets() + ' aac=' +
+      JSON.stringify(mIjkMediaPlayer.getMediaInfo()).toLowerCase().includes('aac'));"""))
+    s = s.replace('thisClass.mState = status;', "thisClass.mState = status; console.info('LocalIJK state=' + status);")
 if loopback:
     s = s.replace("globalThis.filesDir + '/clip.mp4'", "'http://127.0.0.1:38137/clip.mp4'")
     if s.count('http://127.0.0.1:38137/clip.mp4') != 1:

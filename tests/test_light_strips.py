@@ -67,3 +67,51 @@ class BiasTest(unittest.TestCase):
                          ('bias 502 89.5 0.5','bias 502 88 2')]:
             with self.subTest(dst=dst), self.assertRaises(ValueError):
                 score(bias_log().replace(src,dst))
+
+
+class ColorProbeTest(unittest.TestCase):
+    def test_channels_and_last_segment(self):
+        from tools.power.rgb import predict
+        ramps = [[0,1,2,3,4], [0,10,20,30,40], [0,100,200,300,400]]
+        self.assertEqual(predict(ramps, '000000'), 0)
+        self.assertEqual(predict(ramps, 'FF8040'), 124)
+        self.assertEqual(predict(ramps, 'C00000'), 3)
+        self.assertAlmostEqual(predict(ramps, 'FE0000'), 4-1/63)
+
+    def test_mix_metadata_and_level(self):
+        from tools.power.light_bias import MIX, score
+        text = bias_log().replace('opt bias ', 'opt mix ').replace('pattern bias',
+            'pattern mix\ndate time 44 44 I A01200/DevProbe: opt colors #'+',#'.join(MIX))
+        self.assertEqual(score(text)['improved'], 2)
+        for src, dst in [('FFE8B6','FFFF00'), ('panel=2521','panel=418'),
+                         ('opt mix 501','opt mix 502')]:
+            with self.subTest(src=src), self.assertRaises(ValueError):
+                score(text.replace(src,dst,1))
+
+    def test_replay_against_independent_ramps(self):
+        from tools.power.light_bias import MIX
+        from tools.power.rgb import PALETTE, compare
+
+        def build(pattern, palette):
+            text = log().replace('pattern strips', 'pattern '+pattern+
+                '\ndate time 44 44 I A01200/DevProbe: opt colors #'+',#'.join(palette))
+            out = []
+            for line in text.splitlines():
+                if 'opt light ' in line:
+                    prefix, data = line.split('opt light ')
+                    phase, ms, stamp, _ = data.split()
+                    color = palette[int(phase)]
+                    amount = sum(bytes.fromhex(color))/10
+                    if pattern == 'mix':
+                        out.append(f'{prefix}opt mix {stamp} {amount} 1')
+                    line = f'{prefix}opt light {phase} {ms} {stamp} {1+amount}'
+                out.append(line)
+            return '\n'.join(out)
+
+        calibration = build('rgb', PALETTE)
+        validation = build('mix', MIX)
+        self.assertEqual(compare(calibration, validation)['corrected_mae'], 0)
+        with self.assertRaisesRegex(ValueError, 'panel mismatch'):
+            compare(calibration, validation.replace('panel=2521','panel=418'))
+        with self.assertRaisesRegex(ValueError, 'prediction mismatch'):
+            compare(calibration.replace(' 26.5\n',' 27.5\n').replace(' 7.4\n',' 8.4\n'), validation)

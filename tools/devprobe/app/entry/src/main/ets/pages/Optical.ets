@@ -1,18 +1,35 @@
+import { MIX, colorBias } from './ColorBias'
 import { RECTANGLES } from './LightBias'
 import sensor from '@ohos.sensor'
 import hilog from '@ohos.hilog'
+
+// Single-channel ramps followed by four unseen mixtures and a final white/black check.
+const SWATCHES: string[] = [
+  '#000000', '#FFFFFF',
+  '#400000', '#800000', '#C00000', '#FF0000',
+  '#004000', '#008000', '#00C000', '#00FF00',
+  '#000040', '#000080', '#0000C0', '#0000FF',
+  '#808080', '#F38930', '#26BFDB', '#CA52D6',
+  '#FFFFFF', '#000000'
+]
 
 @Entry
 @Component
 struct Optical {
   @State phase: number = 0
   private pattern: string = AppStorage.get<string>('lightPattern') ?? 'optical'
+  private level: string = AppStorage.get<string>('lightLevel') ?? ''
   private strips: boolean = this.pattern !== 'optical'
   private timer: number = -1
   private active: boolean = false
   private start: number = 0
 
   private light = (data: sensor.LightResponse): void => {
+    if (this.pattern === 'mix' && this.phase < 20) {
+      const estimate = colorBias(this.level, MIX[this.phase])
+      hilog.info(0x1200, 'DevProbe', 'opt mix %{public}s %{public}s %{public}s',
+        data.timestamp.toString(), estimate.toFixed(5), (data.intensity - estimate).toFixed(5))
+    }
     if (this.pattern === 'bias' && this.phase < 20) {
       let bias = this.phase === 1 || this.phase === 18 ? 89.5 : 0
       if (this.phase >= 2 && this.phase < 18) {
@@ -33,6 +50,12 @@ struct Optical {
   aboutToAppear(): void {
     if (this.strips) {
       hilog.info(0x1200, 'DevProbe', 'opt pattern %{public}s', this.pattern)
+    }
+    if (this.pattern === 'rgb') {
+      hilog.info(0x1200, 'DevProbe', 'opt colors %{public}s', SWATCHES.join(','))
+    }
+    if (this.pattern === 'mix') {
+      hilog.info(0x1200, 'DevProbe', 'opt colors %{public}s', MIX.join(','))
     }
     this.active = true
     this.start = Date.now()
@@ -84,7 +107,11 @@ struct Optical {
 
   build() {
     Stack() {
-      if (this.strips) {
+      if (this.pattern === 'mix') {
+        Column().width('100%').height('100%').backgroundColor(MIX[this.phase % 20])
+      } else if (this.pattern === 'rgb') {
+        Column().width('100%').height('100%').backgroundColor(SWATCHES[this.phase % 20])
+      } else if (this.strips) {
         if (this.pattern === 'bias' && this.phase >= 2 && this.phase < 18) {
           Column().width(RECTANGLES[(this.phase - 2) % 8].width.toString() + '%')
             .height(RECTANGLES[(this.phase - 2) % 8].height.toString() + '%')

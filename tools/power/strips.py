@@ -9,14 +9,16 @@ from tools.power.check_feedback import require
 
 def measure(text):
     pid, = re.findall(r'^pid=(\d+)$', text, re.M)
-    require(re.findall(r'^panel=(\d+)$', text, re.M) == ['2521']*20, 'panel changed')
+    panels = re.findall(r'^panel=(\d+)$', text, re.M)
     require('Auto Adjust Brightness: OFF' in text and 'DeviceBrightness=179' in text
             and 'Display Id=0 State=0 ' in text, 'manual state')
     rows = [line.split('DevProbe: ', 1)[1] for line in text.splitlines()
             if 'DevProbe: ' in line and line.split()[2] == pid]
     require('load status=0' in rows and rows[-1] == 'opt stop 20', 'incomplete scan')
     patterns = [r.split()[-1] for r in rows if r.startswith('opt pattern ')]
-    require(patterns in (['mask'], ['strips'], ['edges'], ['bias']), 'pattern missing or repeated')
+    require(patterns in (['mask'], ['strips'], ['edges'], ['bias'], ['rgb'], ['mix']), 'pattern missing or repeated')
+    allowed = ('2521','418','96') if patterns in (['rgb'], ['mix']) else ('2521',)
+    require(len(panels) == 20 and len(set(panels)) == 1 and panels[0] in allowed, 'panel changed')
     groups = [[] for _ in range(20)]
     last = phase = 0
     for row in rows:
@@ -42,7 +44,11 @@ if __name__ == '__main__':
     for path in sys.argv[1:]:
         kind, data = measure(Path(path).read_text())
         print(path, kind, 'black/white', data[:2], 'white/black', data[18:])
-        if kind == 'bias':
+        if kind == 'mix':
+            print('mixed', data[2:18])
+        elif kind == 'rgb':
+            print('R G B mixtures', data[2:6], data[6:10], data[10:14], data[14:18])
+        elif kind == 'bias':
             print('regular', data[2:10], 'inverted', data[10:18])
         elif kind in ('strips', 'edges'):
             print('columns', data[2:10], 'rows', data[10:18])

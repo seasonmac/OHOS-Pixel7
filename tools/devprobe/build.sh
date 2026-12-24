@@ -10,6 +10,10 @@ export PATH="$studio/tools/node/bin:$JAVA_HOME/bin:$studio/tools/ohpm/bin:$PATH"
 work=$(mktemp -d /private/tmp/devprobe.XXXXXXXX)
 echo "$work"
 cp -R app "$work/"
+if [[ ${HAPTIC_PRESETS:-0} == 1 ]]; then
+  [[ ${CAMERA_LIST:-0} == 0 && ${WITH_BLE:-0} == 0 && ${WITH_VULKAN:-0} == 0 && -z ${VIDEO_CLIP:-} ]] || exit 2
+  cp "$src/../haptic/Index.ets" "$work/app/entry/src/main/ets/pages/"
+fi
 if [[ ${CAMERA_LIST:-0} == 1 ]]; then
   [[ ${WITH_BLE:-0} == 0 && ${WITH_VULKAN:-0} == 0 && -z ${VIDEO_CLIP:-} ]] || exit 2
   cp "$src/../camera/Index.ets" "$work/app/entry/src/main/ets/pages/"

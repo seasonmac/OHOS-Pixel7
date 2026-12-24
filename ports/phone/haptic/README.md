@@ -28,3 +28,14 @@ python3 scripts/haptic_incremental.py out/p1-audio/input01 out/p1-rs/stock/lp.bi
 
 打包脚本固定输入摘要。源码变更后，须先审查构建结果并更新摘要。
 输出目录须不存在。脚本不会操作 USB 或写入设备。
+
+## 预设触感候选
+
+默认构建保留 haptic01。另建两个独立 WORK，均放入上文文件，候选还需同目录下的 presets.h 和 presets.patch。在服务器 OHOS 根目录分别执行以下命令。对照需要原始 vdi.cpp 内容完全一致，保留它的编译路径以复现调试信息。
+
+```sh
+python3 "$CONTROL/build.py" "$PWD" --control haptic.SoQ48re8/vdi.cpp
+python3 "$WORK/build.py" "$PWD" --presets
+```
+
+候选仅支持 haptic.effect.soft、hard、sharp，强度使用 1 至 100 的百分比。未承诺支持其他预设、自定义波形或 HD 触感。新库不适用于固定原版摘要的 haptic_incremental.py。部署只需替换已注册的 VDI，保留现有 HCB 和服务配置。参见[验证记录](../../../docs/validation/haptic-input01.md#fence01-预设触感)。

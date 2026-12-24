@@ -19,7 +19,30 @@ def check(log, cancel=False):
     return duration
 
 
+def presets(log):
+    messages = re.findall(r'DevPreset: (.*)$', log, re.M)
+    expected = []
+    for name in ['soft', 'hard', 'sharp']:
+        expected.extend([name + ' support=true info=true', name + ' accepted'])
+    expected.extend(['panther_unknown support=false info=false', 'finished'])
+    if messages != expected or not log.rstrip().endswith('\nDONE'):
+        raise ValueError('unexpected preset capabilities or requests')
+    samples = re.findall(r'^state (\d+\.\d+) (\d+)$', log, re.M)
+    if [v for _, v in samples] != ['0', '1', '0', '1', '0', '1', '0']:
+        raise ValueError('expected three CS40L26 transitions')
+    t = [round(float(s)*1000) for s, _ in samples]
+    spans = [t[i+1]-t[i] for i in (1, 3, 5)]
+    if (t[0] > t[1] or min(t[3]-t[2], t[5]-t[4]) < 200 or
+            any(abs(span-want) > 20 for span, want in zip(spans, (48, 72, 24)))):
+        raise ValueError('unexpected preset duration or separation')
+    return spans
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--cancel', action='store_true')
-    print('CS40L26 active ms', check(sys.stdin.read(), parser.parse_args().cancel))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--cancel', action='store_true')
+    mode.add_argument('--presets', action='store_true')
+    args = parser.parse_args()
+    log = sys.stdin.read()
+    print('CS40L26 active ms', presets(log) if args.presets else check(log, args.cancel))

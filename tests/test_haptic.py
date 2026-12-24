@@ -29,3 +29,18 @@ class HapticTest(unittest.TestCase):
             check(cancelled)
         with self.assertRaises(ValueError):
             check(GOOD, cancel=True)
+
+
+class PresetTest(unittest.TestCase):
+    def test_preset_requests_and_hardware(self):
+        from tools.haptic.check import presets
+        text = 'state 1.00 0\n'
+        for i, (effect, duration) in enumerate([('soft', 5), ('hard', 7), ('sharp', 2)]):
+            text += f'state {2+i}.00 1\nstate {2+i}.0{duration} 0\n'
+            text += f'DevPreset: {effect} support=true info=true\nDevPreset: {effect} accepted\n'
+        text += 'DevPreset: panther_unknown support=false info=false\nDevPreset: finished\nDONE\n'
+        self.assertEqual(presets(text), [50, 70, 20])
+        for old, new in [('info=true', 'info=false'), ('support=false', 'support=true'),
+                         ('accepted', 'failed'), ('3.07', '3.25'), ('4.02 0', '4.02 1')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                presets(text.replace(old, new, 1))

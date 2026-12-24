@@ -1,0 +1,71 @@
+--- a/panther.cpp
++++ b/panther.cpp
+@@ -6,6 +6,7 @@
+ #include <unistd.h>
+ #include <cstdio>
+ #include <cstring>
++#include "presets.h"
+ 
+ namespace OHOS::HDI::Vibrator::V1_1 {
+ class VibratorInterfaceImpl final : public IVibratorInterfaceVdi {
+@@ -76,6 +77,11 @@
+     }
+     int32_t StartOnce(uint32_t duration) override
+     {
++        return Pulse(duration, 48);
++    }
++private:
++    int32_t Pulse(uint32_t duration, uint16_t magnitude)
++    {
+         if (!duration || duration > UINT16_MAX) return HDF_ERR_INVALID_PARAM;
+         std::lock_guard<std::mutex> guard(lock_);
+         if (!Clear() || !Open()) return HDF_FAILURE;
+@@ -85,13 +91,14 @@
+         pulse.replay.length = duration;
+         pulse.u.periodic.waveform = FF_SINE;
+         pulse.u.periodic.period = 6;
+-        pulse.u.periodic.magnitude = 48;
++        pulse.u.periodic.magnitude = magnitude;
+         if (ioctl(fd_, EVIOCSFF, &pulse) < 0) return HDF_FAILURE;
+         effect_ = pulse.id;
+         if (Play(1)) return HDF_SUCCESS;
+         Clear();
+         return HDF_FAILURE;
+     }
++public:
+     int32_t Stop(HdfVibratorModeVdi) override
+     {
+         std::lock_guard<std::mutex> guard(lock_);
+@@ -114,15 +121,29 @@
+         caps.vibratorId = 1;
+         return HDF_SUCCESS;
+     }
+-    int32_t Start(const std::string &) override { return HDF_ERR_NOT_SUPPORT; }
+-    int32_t StartByIntensity(const std::string &, uint16_t) override { return HDF_ERR_NOT_SUPPORT; }
++    int32_t Start(const std::string &name) override
++    {
++        return StartByIntensity(name, 100);
++    }
++    int32_t StartByIntensity(const std::string &name, uint16_t intensity) override
++    {
++        const auto *effect = PantherHaptics::Find(name);
++        if (!effect) return HDF_ERR_NOT_SUPPORT;
++        const auto magnitude = effect->Magnitude(intensity);
++        if (!magnitude) return HDF_ERR_INVALID_PARAM;
++        return Pulse(effect->durationMs, magnitude);
++    }
+     int32_t EnableVibratorModulation(uint32_t, uint16_t, int16_t) override { return HDF_ERR_NOT_SUPPORT; }
+     int32_t EnableCompositeEffect(const HdfCompositeEffectVdi &) override { return HDF_ERR_NOT_SUPPORT; }
+     int32_t PlayHapticPattern(const HapticPaketVdi &) override { return HDF_ERR_NOT_SUPPORT; }
+     int32_t GetHapticStartUpTime(int32_t, int32_t &) override { return HDF_ERR_NOT_SUPPORT; }
+-    int32_t GetEffectInfo(const std::string &, HdfEffectInfoVdi &info) override
++    int32_t GetEffectInfo(const std::string &name, HdfEffectInfoVdi &info) override
+     {
+         info = {};
++        if (const auto *effect = PantherHaptics::Find(name)) {
++            info.duration = effect->durationMs;
++            info.isSupportEffect = true;
++        }
+         return HDF_SUCCESS;
+     }
+ };

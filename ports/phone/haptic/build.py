@@ -1,10 +1,10 @@
 """Build Panther's single-vibrator VDI and extend the verified phone HDF table."""
+import argparse
 import hashlib
 import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 
 HERE = Path(__file__).resolve().parent
 
@@ -29,7 +29,7 @@ def configure(out):
     run('extended.hcs')
 
 
-def build(root):
+def build(root, presets=False, control=None):
     root = root.resolve()
     os.chdir(root/'out/panther')
     work = HERE.relative_to(Path.cwd())
@@ -39,7 +39,18 @@ def build(root):
     prefix = src[:src.index('#include "vibrator_interface_impl.h"')]
     headers = src[src.index('#include <securec.h>'):src.index('constexpr int32_t')]
     factory = src[src.index('static int32_t CreateLightVdiInstance'):src.index('} // V1_1')]
-    (work/'vdi.cpp').write_text(prefix + headers + (HERE/'panther.cpp').read_text() + factory + '}\n')
+    adapter = HERE/'panther.cpp'
+    if presets:
+        adapter = HERE/'preset-adapter.cpp'
+        subprocess.run(['patch', '-F0', '-f', '-o', adapter, HERE/'panther.cpp', HERE/'presets.patch'], check=True)
+    (work/'vdi.cpp').write_text(prefix + headers + adapter.read_text() + factory + '}\n')
+    source = work/'vdi.cpp'
+    if control:
+        # Retain the original debug source path without writing its build directory.
+        original = Path(control)
+        if original.name != 'vdi.cpp' or original.read_bytes() != source.read_bytes():
+            raise ValueError('original adapter source differs')
+        source = original
     base = Path('obj/drivers/peripheral/vibrator/hdi_impl/libhdi_vibrator_impl.ninja').read_text()
     rules = Path('toolchain.ninja').read_text()
     spec = f'builddir = {work}\n'
@@ -50,7 +61,7 @@ def build(root):
     lib = 'libhdi_vibrator_impl.z.so'
     deps, flags = base.split(': solink ',1)[1].split('\n',1)
     deps = deps.split(' |')[0].split()[1:]
-    spec += f'build {work}/vdi.o: cxx {work}/vdi.cpp\n  source_file_part = vdi.cpp\n  source_name_part = vdi\n'
+    spec += f'build {work}/vdi.o: cxx {source}\n  source_file_part = vdi.cpp\n  source_name_part = vdi\n'
     spec += f'build {work}/{lib}: solink {work}/vdi.o ' + ' '.join(deps) + '\n'
     spec += flags.replace('output_dir = hdf/drivers_peripheral_vibrator','output_dir = '+str(work)).replace(
         '-Wl,--thinlto-cache-dir=thinlto-cache', '-Wl,--thinlto-cache-dir='+str(work/'cache'))
@@ -60,4 +71,10 @@ def build(root):
 
 
 if __name__ == '__main__':
-    build(Path(sys.argv[1]))
+    parser = argparse.ArgumentParser()
+    parser.add_argument('root', type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--presets', action='store_true')
+    mode.add_argument('--control', help='Original vdi.cpp relative to out/panther')
+    args = parser.parse_args()
+    build(args.root, presets=args.presets, control=args.control)

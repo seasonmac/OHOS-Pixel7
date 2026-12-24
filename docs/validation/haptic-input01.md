@@ -85,3 +85,38 @@ hdc -t "$SERIAL" shell "mode=cancel
 $(cat tools/haptic/app-device.sh)" > "$OUT/cancel.log"
 python3 tools/haptic/check.py --cancel < "$OUT/cancel.log"
 ```
+
+## fence01 预设触感
+
+2026-12-25，Pixel 7，OpenHarmony 7.0.0.39，内核 6.1.162，启动 bde5e630。本机 out/p1-preset。系统仍运行 haptic01 的 VDI，vibrator_host PID 915。普通调试 HAP 两次确认 isSupportEffect 和 getEffectInfoSync 对三种触感均返回不支持。第二次同步观察 CS40L26 状态始终为 0，预设验收脚本按预期拒绝。对应 baseline.log、app.log、check.log。
+
+### 候选实现与构建
+
+系统 PlayVibratorEffect 会先拒绝不支持的效果，VibratorThread::PlayEffect 按查询得到的时长等待并调用 StartByIntensity。现有 VDI 未报告任何预设。新候选通过同一组参数实现 GetEffectInfo、Start 和 StartByIntensity，保留定时、停止、状态查询及已有权限检查。三种单脉冲均使用 6 ms 正弦周期，时长与峰值为开发机初始选择，未经手感标定。强度按百分比缩放并向上取整，超过范围或未知效果不会启动。
+
+[服务器构建步骤](../../ports/phone/haptic/README.md#预设触感候选)。haptic-control.TRIpYJgV 原版对照和手机库摘要均为 116702f3311ae1908db56a7a3ad2ec30ad4d8f056fc452d89fc135e483c66f4b。新的 presets.JbO8Ok4g 候选 SHA-256 为 02b0107c94a7df1cf4c1c39bab0aa6d97fe5c364c6f6d4b6850dd739ea39a596。两次不同工作路径的候选库整文件摘要不同，生成的 vdi.cpp 和 .text 分别一致。动态导出名称与类别、HCB 与原版一致。候选库留在服务器，未部署。
+
+### 独立真机验证
+
+[隔离程序](../../tools/haptic/presets.cpp) 编译同一份打补丁后的适配器，用本地类型代替 HDF 接口定义，真实执行 evdev 上传、播放、停止、释放和状态读取，不注册服务。运行会产生七次短振动。三次记录分别为 first、awake、sleep 下的 result.log，后两轮在唤醒及再次息屏后执行。
+
+|预设|目标时长 ms|峰值|100% 实测 ms|50% 实测 ms|
+|---|---:|---:|---|---|
+|soft|48|24|50、48、49|44、46、52|
+|hard|72|48|71、70、73|70、73、68|
+|sharp|24|42|25、27、24|24、25、22|
+
+三次 hard 在驱动活动约 15 ms 后主动停止，活动总时长为 27、29、25 ms。未知效果、0 和 101 的输入被拒绝。只验证了振动状态和持续时间，未量测机械振幅，未证明用户可感知差异。收尾时状态 0，服务 PID 不变，已卸载测试包并息屏。
+
+### 复测
+
+```bash
+mkdir -p out/p1-preset
+bash tools/haptic/presets.sh "$serial" out/p1-preset/new
+HAPTIC_PRESETS=1 bash tools/devprobe/build.sh
+# 按 DevProbe 说明签名，确认同名包不存在后安装。手机息屏，应用未启动。
+hdc -t "$serial" shell "$(cat tools/haptic/presets-app.sh)" >out/p1-preset/app-new.log
+python3 tools/haptic/check.py --presets <out/p1-preset/app-new.log
+```
+
+最后一项需要部署候选后验证。要求应用报告三种预设可用并成功发起，未知效果不支持，驱动依次出现三次符合时长的活动。还需回归定时振动、主动停止、重复请求和重启。

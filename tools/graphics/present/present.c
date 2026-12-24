@@ -1,0 +1,401 @@
+// One XComponent, one render thread. Keep the final buffer displayed until
+// teardown.
+#define VK_USE_PLATFORM_OHOS
+#include <ace/xcomponent/native_interface_xcomponent.h>
+#include <hilog/log.h>
+#include <napi/native_api.h>
+#include <native_vsync/native_vsync.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include <vulkan/vulkan.h>
+
+#define LOG(...)                                                               \
+  OH_LOG_Print(LOG_APP, LOG_INFO, 0x1200, "DevPresent", __VA_ARGS__)
+#define CHECK(x)                                                               \
+  do {                                                                         \
+    int res = (x);                                                             \
+    if (res != 0) {                                                            \
+      LOG("failed line=%{public}d result=%{public}d", __LINE__, res);          \
+      goto done;                                                               \
+    }                                                                          \
+  } while (0)
+#define NEED(x) CHECK(!(x))
+#define S(x) .sType = VK_STRUCTURE_TYPE_##x
+#define LIMIT 16
+static pthread_t thread;
+static atomic_bool stop;
+static bool running;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t finished = PTHREAD_COND_INITIALIZER;
+static sem_t tick;
+static void signalFrame(long long stamp, void *data) {
+  (void)stamp;
+  (void)data;
+  sem_post(&tick);
+}
+static struct {
+  void *window;
+  uint32_t width, height;
+} target;
+static uint64_t now(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec * 1000000ULL + t.tv_nsec / 1000;
+}
+
+static void *render(void *unused) {
+  (void)unused;
+  OH_NativeVSync *vs = NULL;
+  bool initialized = false;
+  VkInstance inst = 0;
+  VkSurfaceKHR surface = 0;
+  VkDevice d = 0;
+  VkSwapchainKHR chain = 0;
+  VkRenderPass pass = 0;
+  VkShaderModule shaders[2] = {0};
+  VkPipelineLayout layout = 0;
+  VkPipeline pipeline = 0;
+  VkCommandPool pool = 0;
+  VkImageView views[LIMIT] = {0};
+  VkFramebuffer fbs[LIMIT] = {0};
+  VkSemaphore ready = 0, rendered[LIMIT] = {0};
+  VkFence fence = 0;
+  uint64_t start = now();
+  const char *ext[] = {VK_KHR_SURFACE_EXTENSION_NAME,
+                       VK_OHOS_SURFACE_EXTENSION_NAME};
+  VkInstanceCreateInfo ic = {S(INSTANCE_CREATE_INFO),
+                             .enabledExtensionCount = 2,
+                             .ppEnabledExtensionNames = ext};
+  CHECK(vkCreateInstance(&ic, NULL, &inst));
+  VkSurfaceCreateInfoOHOS sc = {S(SURFACE_CREATE_INFO_OHOS),
+                                .window = target.window};
+  PFN_vkCreateSurfaceOHOS create =
+      (PFN_vkCreateSurfaceOHOS)vkGetInstanceProcAddr(inst,
+                                                     "vkCreateSurfaceOHOS");
+  NEED(create);
+  CHECK(create(inst, &sc, NULL, &surface));
+  VkPhysicalDevice gpu;
+  uint32_t n = 1;
+  CHECK(vkEnumeratePhysicalDevices(inst, &n, &gpu));
+  NEED(n);
+  VkPhysicalDeviceProperties prop;
+  vkGetPhysicalDeviceProperties(gpu, &prop);
+  LOG("gpu=%{public}s target=%{public}ux%{public}u", prop.deviceName,
+      target.width, target.height);
+  NEED(strstr(prop.deviceName, "Mali-G710"));
+  VkQueueFamilyProperties families[LIMIT];
+  n = LIMIT;
+  vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, families);
+  uint32_t q = 0;
+  for (; q < n; q++) {
+    VkBool32 ok = 0;
+    CHECK(vkGetPhysicalDeviceSurfaceSupportKHR(gpu, q, surface, &ok));
+    if (ok && (families[q].queueFlags & VK_QUEUE_GRAPHICS_BIT))
+      break;
+  }
+  NEED(q < n);
+  float priority = 1;
+  VkDeviceQueueCreateInfo qi = {S(DEVICE_QUEUE_CREATE_INFO),
+                                .queueFamilyIndex = q, .queueCount = 1,
+                                .pQueuePriorities = &priority};
+  const char *swap = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+  VkDeviceCreateInfo di = {S(DEVICE_CREATE_INFO), .queueCreateInfoCount = 1,
+                           .pQueueCreateInfos = &qi, .enabledExtensionCount = 1,
+                           .ppEnabledExtensionNames = &swap};
+  CHECK(vkCreateDevice(gpu, &di, NULL, &d));
+  VkQueue queue;
+  vkGetDeviceQueue(d, q, 0, &queue);
+  VkSurfaceCapabilitiesKHR caps;
+  CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu, surface, &caps));
+  VkSurfaceFormatKHR formats[64];
+  n = 64;
+  CHECK(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, surface, &n, formats));
+  uint32_t f = 0;
+  while (f < n && formats[f].format != VK_FORMAT_R8G8B8A8_UNORM &&
+         formats[f].format != VK_FORMAT_B8G8R8A8_UNORM)
+    f++;
+  NEED(f < n);
+  VkExtent2D size = caps.currentExtent;
+  if (size.width == UINT32_MAX)
+    size = (VkExtent2D){target.width, target.height};
+  NEED(size.width && size.height &&
+       (caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT));
+  uint32_t count = caps.minImageCount + 1;
+  if (caps.maxImageCount && count > caps.maxImageCount)
+    count = caps.maxImageCount;
+  VkSwapchainCreateInfoKHR ci = {
+      S(SWAPCHAIN_CREATE_INFO_KHR),
+      .surface = surface,
+      .minImageCount = count,
+      .imageFormat = formats[f].format,
+      .imageColorSpace = formats[f].colorSpace,
+      .imageExtent = size,
+      .imageArrayLayers = 1,
+      .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+      .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
+      .preTransform = caps.currentTransform,
+      .compositeAlpha =
+          caps.supportedCompositeAlpha & -caps.supportedCompositeAlpha,
+      .presentMode = VK_PRESENT_MODE_FIFO_KHR,
+      .clipped = VK_TRUE};
+  CHECK(vkCreateSwapchainKHR(d, &ci, NULL, &chain));
+  VkImage images[LIMIT];
+  n = LIMIT;
+  CHECK(vkGetSwapchainImagesKHR(d, chain, &n, images));
+  LOG("swap=%{public}ux%{public}u format=%{public}u images=%{public}u",
+      size.width, size.height, ci.imageFormat, n);
+  VkAttachmentDescription color = {
+      .format = ci.imageFormat,
+      .samples = VK_SAMPLE_COUNT_1_BIT,
+      .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+      .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+      .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+      .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+      .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR};
+  VkAttachmentReference ref = {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+  VkSubpassDescription sub = {.pipelineBindPoint =
+                                  VK_PIPELINE_BIND_POINT_GRAPHICS,
+                              .colorAttachmentCount = 1,
+                              .pColorAttachments = &ref};
+  VkSubpassDependency dep = {
+      .srcSubpass = VK_SUBPASS_EXTERNAL,
+      .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+      .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+      .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT};
+  VkRenderPassCreateInfo pi = {S(RENDER_PASS_CREATE_INFO), .attachmentCount = 1,
+                               .pAttachments = &color,     .subpassCount = 1,
+                               .pSubpasses = &sub,         .dependencyCount = 1,
+                               .pDependencies = &dep};
+  CHECK(vkCreateRenderPass(d, &pi, NULL, &pass));
+  VkSemaphoreCreateInfo sem = {S(SEMAPHORE_CREATE_INFO)};
+  CHECK(vkCreateSemaphore(d, &sem, NULL, &ready));
+  for (uint32_t i = 0; i < n; i++) {
+    VkImageViewCreateInfo vi = {
+        S(IMAGE_VIEW_CREATE_INFO), .image = images[i],
+        .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = ci.imageFormat,
+        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    CHECK(vkCreateImageView(d, &vi, NULL, &views[i]));
+    VkFramebufferCreateInfo fi = {S(FRAMEBUFFER_CREATE_INFO),
+                                  .renderPass = pass,
+                                  .attachmentCount = 1,
+                                  .pAttachments = &views[i],
+                                  .width = size.width,
+                                  .height = size.height,
+                                  .layers = 1};
+    CHECK(vkCreateFramebuffer(d, &fi, NULL, &fbs[i]));
+    CHECK(vkCreateSemaphore(d, &sem, NULL, &rendered[i]));
+  }
+  static const uint32_t vert[] =
+#include "vert.inc"
+      ;
+  static const uint32_t frag[] =
+#include "frag.inc"
+      ;
+  VkPipelineShaderStageCreateInfo stages[2];
+  for (int i = 0; i < 2; i++) {
+    VkShaderModuleCreateInfo sh = {S(SHADER_MODULE_CREATE_INFO),
+                                   .codeSize = i ? sizeof frag : sizeof vert,
+                                   .pCode = i ? frag : vert};
+    CHECK(vkCreateShaderModule(d, &sh, NULL, &shaders[i]));
+    stages[i] = (VkPipelineShaderStageCreateInfo){
+        S(PIPELINE_SHADER_STAGE_CREATE_INFO),
+        .stage = i ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT,
+        .module = shaders[i], .pName = "main"};
+  }
+  VkPushConstantRange range = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 4};
+  VkPipelineLayoutCreateInfo li = {S(PIPELINE_LAYOUT_CREATE_INFO),
+                                   .pushConstantRangeCount = 1,
+                                   .pPushConstantRanges = &range};
+  CHECK(vkCreatePipelineLayout(d, &li, NULL, &layout));
+  VkPipelineVertexInputStateCreateInfo vertex = {
+      S(PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO)};
+  VkPipelineInputAssemblyStateCreateInfo assembly = {
+      S(PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO),
+      .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+  VkViewport vp = {0, 0, size.width, size.height, 0, 1};
+  VkRect2D rect = {{0, 0}, size};
+  VkPipelineViewportStateCreateInfo viewport = {
+      S(PIPELINE_VIEWPORT_STATE_CREATE_INFO), .viewportCount = 1,
+      .pViewports = &vp, .scissorCount = 1, .pScissors = &rect};
+  VkPipelineRasterizationStateCreateInfo raster = {
+      S(PIPELINE_RASTERIZATION_STATE_CREATE_INFO), .lineWidth = 1};
+  VkPipelineMultisampleStateCreateInfo ms = {
+      S(PIPELINE_MULTISAMPLE_STATE_CREATE_INFO),
+      .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
+  VkPipelineColorBlendAttachmentState mask = {.colorWriteMask = 15};
+  VkPipelineColorBlendStateCreateInfo blend = {
+      S(PIPELINE_COLOR_BLEND_STATE_CREATE_INFO), .attachmentCount = 1,
+      .pAttachments = &mask};
+  VkGraphicsPipelineCreateInfo gp = {S(GRAPHICS_PIPELINE_CREATE_INFO),
+                                     .stageCount = 2,
+                                     .pStages = stages,
+                                     .pVertexInputState = &vertex,
+                                     .pInputAssemblyState = &assembly,
+                                     .pViewportState = &viewport,
+                                     .pRasterizationState = &raster,
+                                     .pMultisampleState = &ms,
+                                     .pColorBlendState = &blend,
+                                     .layout = layout,
+                                     .renderPass = pass};
+  CHECK(vkCreateGraphicsPipelines(d, 0, 1, &gp, NULL, &pipeline));
+  VkCommandPoolCreateInfo cp = {
+      S(COMMAND_POOL_CREATE_INFO),
+      .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+      .queueFamilyIndex = q};
+  CHECK(vkCreateCommandPool(d, &cp, NULL, &pool));
+  VkCommandBufferAllocateInfo alloc = {S(COMMAND_BUFFER_ALLOCATE_INFO),
+                                       .commandPool = pool,
+                                       .commandBufferCount = 1};
+  VkCommandBuffer cmd;
+  CHECK(vkAllocateCommandBuffers(d, &alloc, &cmd));
+  VkFenceCreateInfo fc = {S(FENCE_CREATE_INFO)};
+  CHECK(vkCreateFence(d, &fc, NULL, &fence));
+  CHECK(sem_init(&tick, 0, 0));
+  initialized = true;
+  vs = OH_NativeVSync_Create("DevPresent", 10);
+  NEED(vs);
+  // Counterbalance the two submission policies in one surface lifetime.
+  uint64_t times[480];
+  for (uint32_t j = 0; j < 480; j++) {
+    if (j >= 120 && j < 360) {
+      struct timespec deadline;
+      CHECK(clock_gettime(CLOCK_REALTIME, &deadline));
+      deadline.tv_sec++;
+      CHECK(OH_NativeVSync_RequestFrame(vs, signalFrame, NULL));
+      CHECK(sem_timedwait(&tick, &deadline));
+    }
+    if (atomic_load(&stop))
+      goto done;
+    uint32_t i;
+    CHECK(vkAcquireNextImageKHR(d, chain, 2000000000ULL, ready, 0, &i));
+    CHECK(vkResetCommandBuffer(cmd, 0));
+    VkCommandBufferBeginInfo begin = {S(COMMAND_BUFFER_BEGIN_INFO)};
+    CHECK(vkBeginCommandBuffer(cmd, &begin));
+    VkRenderPassBeginInfo rp = {S(RENDER_PASS_BEGIN_INFO), .renderPass = pass,
+                                .framebuffer = fbs[i], .renderArea = rect};
+    vkCmdBeginRenderPass(cmd, &rp, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    uint32_t marker = j % 120;
+    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 4,
+                       &marker);
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+    vkCmdEndRenderPass(cmd);
+    CHECK(vkEndCommandBuffer(cmd));
+    VkPipelineStageFlags wait = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    VkSubmitInfo submit = {S(SUBMIT_INFO),
+                           .waitSemaphoreCount = 1,
+                           .pWaitSemaphores = &ready,
+                           .pWaitDstStageMask = &wait,
+                           .commandBufferCount = 1,
+                           .pCommandBuffers = &cmd,
+                           .signalSemaphoreCount = 1,
+                           .pSignalSemaphores = &rendered[i]};
+    CHECK(vkQueueSubmit(queue, 1, &submit, fence));
+    VkPresentInfoKHR present = {S(PRESENT_INFO_KHR),
+                                .waitSemaphoreCount = 1,
+                                .pWaitSemaphores = &rendered[i],
+                                .swapchainCount = 1,
+                                .pSwapchains = &chain,
+                                .pImageIndices = &i};
+    CHECK(vkQueuePresentKHR(queue, &present));
+    times[j] = now() - start;
+    CHECK(vkWaitForFences(d, 1, &fence, VK_TRUE, 2000000000ULL));
+    CHECK(vkResetFences(d, 1, &fence));
+  }
+  CHECK(vkQueueWaitIdle(queue));
+  long long period = 0;
+  CHECK(OH_NativeVSync_GetPeriod(vs, &period));
+  for (int i = 0; i < 480; i += 12) {
+    char buf[300] = {0};
+    size_t used = 0;
+    for (int j = 0; j < 12; j++) {
+      int len = snprintf(buf + used, sizeof(buf) - used, " %llu",
+                         (unsigned long long)times[i + j]);
+      NEED(len > 0 && (size_t)len < sizeof(buf) - used);
+      used += (size_t)len;
+    }
+    LOG("us[%{public}d]=%{public}s", i, buf);
+  }
+  LOG("presented=480 period=%{public}lld", period);
+  pthread_mutex_lock(&lock);
+  while (!atomic_load(&stop))
+    pthread_cond_wait(&finished, &lock);
+  pthread_mutex_unlock(&lock);
+done:
+  if (vs)
+    OH_NativeVSync_Destroy(vs);
+  if (initialized)
+    sem_destroy(&tick);
+  if (d) {
+    vkDeviceWaitIdle(d);
+    vkDestroyFence(d, fence, NULL);
+    vkDestroyCommandPool(d, pool, NULL);
+    vkDestroyPipeline(d, pipeline, NULL);
+    vkDestroyPipelineLayout(d, layout, NULL);
+    for (int i = 0; i < 2; i++)
+      vkDestroyShaderModule(d, shaders[i], NULL);
+    for (int i = 0; i < LIMIT; i++) {
+      vkDestroyFramebuffer(d, fbs[i], NULL);
+      vkDestroyImageView(d, views[i], NULL);
+      vkDestroySemaphore(d, rendered[i], NULL);
+    }
+    vkDestroySemaphore(d, ready, NULL);
+    vkDestroyRenderPass(d, pass, NULL);
+    vkDestroySwapchainKHR(d, chain, NULL);
+    vkDestroyDevice(d, NULL);
+  }
+  if (surface)
+    vkDestroySurfaceKHR(inst, surface, NULL);
+  if (inst)
+    vkDestroyInstance(inst, NULL);
+  LOG("released");
+  return NULL;
+}
+
+static void destroy(OH_NativeXComponent *c, void *w) {
+  (void)c;
+  (void)w;
+  if (running) {
+    pthread_mutex_lock(&lock);
+    atomic_store(&stop, true);
+    pthread_cond_signal(&finished);
+    pthread_mutex_unlock(&lock);
+    pthread_join(thread, NULL);
+    running = false;
+  }
+}
+static void createSurface(OH_NativeXComponent *c, void *w) {
+  destroy(c, w);
+  uint64_t width = 0, height = 0;
+  if (OH_NativeXComponent_GetXComponentSize(c, w, &width, &height) != 0 ||
+      !width || !height) {
+    LOG("invalid size");
+    return;
+  }
+  target.window = w;
+  target.width = width;
+  target.height = height;
+  atomic_store(&stop, false);
+  running = pthread_create(&thread, NULL, render, NULL) == 0;
+}
+static napi_value init(napi_env env, napi_value exports) {
+  napi_value obj;
+  void *ptr = NULL;
+  static OH_NativeXComponent_Callback cb = {.OnSurfaceCreated = createSurface,
+                                            .OnSurfaceDestroyed = destroy};
+  if (napi_get_named_property(env, exports, OH_NATIVE_XCOMPONENT_OBJ, &obj) !=
+          napi_ok ||
+      napi_unwrap(env, obj, &ptr) != napi_ok || !ptr ||
+      OH_NativeXComponent_RegisterCallback(ptr, &cb) != 0)
+    LOG("registration failed");
+  return exports;
+}
+static napi_module module = {
+    .nm_version = 1, .nm_register_func = init, .nm_modname = "present"};
+__attribute__((constructor)) static void registerModule(void) {
+  napi_module_register(&module);
+}

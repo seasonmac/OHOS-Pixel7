@@ -86,3 +86,7 @@ bash tools/power/run_auto.sh "$serial" out/p1-als/auto-test --cycle | tee out/p1
 普通调试 HAP 未新增权限，三轮各收到 115 个照度回调和一个距离初值 5。完成及另一次中途 Home 后都只剩系统重力订阅。默认入口复测 load status=0、page ready，卸载后包名计数 0，手动亮度恢复 179，自动关闭并息屏。
 
 **判断**　同一背光下，黑白背景导致读数反复变化，差异随背光增大。屏幕自发光对光感存在明显干扰。尚不能用这组数据标定实际环境照度，也不能认定唤醒亮度 7 一定偏低。暂不修改曲线或增加固定偏移。下一步核对 USF 的显示状态、亮度和刷新率事件传递，验证有无屏下光感补偿，再以固定外部光源复测不同颜色及亮度。设置入口和物理近距离响应仍待验证。
+
+## USF 显示信息路径核对
+
+同一 optical02 启动下，系统桥接进程加载 libusf.so，未运行原厂 sensors.usf.so 的 DisplayInfoService。原厂库存在 DisplayStateMonitor、SendInfoReq、ReadHistogramConfig 和 RequestHistogram 接口，依赖 Pixel Display AIDL。真机 /vendor/panther_usf/registry 未找到 histo_ 或 leakage 参数。面板 backlight/state 在亮屏报告 On: 1080x2400@90，te2_state 报告 changeable-te2@90，原厂库引用的 /sys/class/drm/card0/device/primary-panel/te2_rate_hz 不存在。软件状态与实际 TE 频率需分开记录。尚未确认 AoC 收到哪些显示事件，也未证明仅补齐状态就能校正漏光。未写入面板寄存器或替换校准参数。

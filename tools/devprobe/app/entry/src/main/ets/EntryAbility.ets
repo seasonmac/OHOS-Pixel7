@@ -9,6 +9,8 @@ export default class EntryAbility extends UIAbility {
   onCreate(want: Want): void {
     if (want.parameters?.probe === 'optical') {
       this.page = 'pages/Optical'
+    } else if (want.parameters?.probe === 'present') {
+      this.page = 'pages/Present'
     }
   }
 

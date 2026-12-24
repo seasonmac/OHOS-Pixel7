@@ -10,6 +10,9 @@ export PATH="$studio/tools/node/bin:$JAVA_HOME/bin:$studio/tools/ohpm/bin:$PATH"
 work=$(mktemp -d /private/tmp/devprobe.XXXXXXXX)
 echo "$work"
 cp -R app "$work/"
+if [[ ${WITH_VULKAN:-0} == 1 ]]; then
+  bash "$src/../graphics/present/build.sh" "$work/app/entry"
+fi
 cd "$work/app"
 "$studio/tools/hvigor/bin/hvigorw" assembleHap --mode module -p module=entry@default -p product=default -p buildMode=debug --no-daemon --offline
 hap="$work/app/entry/build/default/outputs/default/entry-default-unsigned.hap"

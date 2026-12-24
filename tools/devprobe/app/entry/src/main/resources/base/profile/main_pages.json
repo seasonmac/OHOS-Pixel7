@@ -1,6 +1,7 @@
 {
   "src": [
     "pages/Index",
-    "pages/Optical"
+    "pages/Optical",
+    "pages/Present"
   ]
 }

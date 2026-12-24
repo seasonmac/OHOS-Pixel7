@@ -91,3 +91,7 @@ python3 tools/graphics/rotation.py "$OUT/rotation.log"
 ## 光感和距离
 
 冷启动时为 EntryAbility 传入 `--ps probe optical` 以进入黑白背景测试，整个过程约 16 秒。结束或切后台时退订。启动参数只在 onCreate 处理，复测前先停止本次安装的 DevProbe。无参数时仍进入 Index。参见[固定背光测试](../../docs/validation/optical01.md#显示内容对照度的影响)。
+
+## Vulkan 上屏
+
+仅在 `WITH_VULKAN=1` 构建时打包 libpresent.so。使用 `--ps probe present` 冷启动图形测试，详见[着色器构建、截图和计时](../../docs/validation/vulkan-present.md)。

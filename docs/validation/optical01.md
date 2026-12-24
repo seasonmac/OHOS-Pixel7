@@ -90,3 +90,30 @@ bash tools/power/run_auto.sh "$serial" out/p1-als/auto-test --cycle | tee out/p1
 ## USF 显示信息路径核对
 
 同一 optical02 启动下，系统桥接进程加载 libusf.so，未运行原厂 sensors.usf.so 的 DisplayInfoService。原厂库存在 DisplayStateMonitor、SendInfoReq、ReadHistogramConfig 和 RequestHistogram 接口，依赖 Pixel Display AIDL。真机 /vendor/panther_usf/registry 未找到 histo_ 或 leakage 参数。面板 backlight/state 在亮屏报告 On: 1080x2400@90，te2_state 报告 changeable-te2@90，原厂库引用的 /sys/class/drm/card0/device/primary-panel/te2_rate_hz 不存在。软件状态与实际 TE 频率需分开记录。尚未确认 AoC 收到哪些显示事件，也未证明仅补齐状态就能校正漏光。未写入面板寄存器或替换校准参数。
+
+## bus01 自动亮度与页面切换
+
+Pixel 7，OpenHarmony 7.0.0.39，6.1.162，启动 6ad134d8。测试从手动 179、面板 2521、自动关闭、息屏开始。使用与前述黑白页面一致的 DevProbe 调试包及 auto-test。两个程序分别取得前台 HAP 的光感事件和 DisplayPowerMgr 实际调节结果，使用设备时间将每秒的设备亮度与最近的光感日志配对，最多允许 200 ms 间隔。屏幕每 4 秒变换一次背景。页面阶段以 ArkTS 回调为准，接近切换边界时，显示和传感器响应可能仍属上一阶段。
+
+按上文准备 auto-test 并确认无同名包后临时安装 DevProbe。在仓库根目录执行，每种背景至少两轮。测试期间保持设备空闲、光源和位置不变。运行前核实 auto-test 摘要与上文一致。测试结束仅卸载本轮安装的包，核实亮度、息屏及退订状态。
+
+```bash
+d=out/p1-als/bus01
+mkdir -p "$d"
+bash tools/power/auto_content.sh "$serial" out/p1-als/auto-test 1 "$d/new-black.log"
+bash tools/power/auto_content.sh "$serial" out/p1-als/auto-test 5 "$d/new-white.log"
+python3 -m tools.power.auto_content "$d/new-black.log" "$d/new-white.log"
+```
+
+本机日志均在 out/p1-als/bus01。black1 缺少逐秒配对时间。white1、white2 的工具退出时已回到 179，但在后续核对时发现自动调暗覆盖值 10，三轮均排除。缩短唤醒后等待，并在白底实验中取消页面已经结束后的额外等待。未延长系统屏幕超时。black3 采集完成后主机脚本末尾有引号错误，已修正并对原始日志重新执行配对校验。
+
+| 有效日志 | 启用背景 | 第 2、5、9 秒 HAP 照度 lux | 第 2、7、11 秒设备亮度 | 对应面板值 |
+|---|---|---|---|---|
+| black2 | 黑 | 0.888 / 7.683 / 0.876 | 8 / 19 / 7 | 112 / 273 / 96 |
+| black3 | 黑 | 0.860 / 7.623 / 0.904 | 8 / 19 / 7 | 112 / 273 / 96 |
+| white3 | 白 | 25.025 / 0.892 / 7.020 | 36 / 7 / 18 | 514 / 96 / 257 |
+| white4 | 白 | 25.111 / 1.031 / 6.982 | 36 / 7 / 18 | 514 / 96 / 257 |
+
+**自动亮度稳定性未通过。** 例如 white3 第 2 至 5 秒设备亮度都为 36、面板值 514，背景由白转黑后照度从 25.025 降至 0.892 lux，随后第 7 秒设备亮度降至 7。与手动固定亮度对照一致，背景影响已传到系统调节结果。未使用独立照度计，不能量化真实环境照度或直接确定校准系数。应在固定外部光源下验证显示内容补偿，同时保留对环境变化的响应。开发机继续使用原手动配置。
+
+最终启动 ID 不变，设备息屏，手动设置和设备值均 179，面板值 2521，自动关闭，传感器仅余重力，wlan0 up，测试包和临时目录计数均为零。

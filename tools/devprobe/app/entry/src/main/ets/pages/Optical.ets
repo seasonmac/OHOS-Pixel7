@@ -1,3 +1,4 @@
+import { RECTANGLES } from './LightBias'
 import sensor from '@ohos.sensor'
 import hilog from '@ohos.hilog'
 
@@ -12,6 +13,14 @@ struct Optical {
   private start: number = 0
 
   private light = (data: sensor.LightResponse): void => {
+    if (this.pattern === 'bias' && this.phase < 20) {
+      let bias = this.phase === 1 || this.phase === 18 ? 89.5 : 0
+      if (this.phase >= 2 && this.phase < 18) {
+        bias = RECTANGLES[(this.phase - 2) % 8].bias(this.phase >= 10)
+      }
+      hilog.info(0x1200, 'DevProbe', 'opt bias %{public}s %{public}s %{public}s',
+        data.timestamp.toString(), bias.toFixed(5), (data.intensity - bias).toFixed(5))
+    }
     hilog.info(0x1200, 'DevProbe', 'opt light %{public}d %{public}d %{public}s %{public}s',
       this.phase, Date.now() - this.start, data.timestamp.toString(), data.intensity.toFixed(5))
   }
@@ -69,10 +78,26 @@ struct Optical {
     return [25, 12.5, 6.25, 3.125][Math.floor((phase - 2) / 2) % 4]
   }
 
+  private edgeWidth(phase: number): string {
+    return [42, 45, 47, 48, 49, 50, 52, 55][phase - 2].toString() + '%'
+  }
+
   build() {
     Stack() {
       if (this.strips) {
-        if (this.pattern === 'mask' && this.phase >= 2 && this.phase < 18) {
+        if (this.pattern === 'bias' && this.phase >= 2 && this.phase < 18) {
+          Column().width(RECTANGLES[(this.phase - 2) % 8].width.toString() + '%')
+            .height(RECTANGLES[(this.phase - 2) % 8].height.toString() + '%')
+            .backgroundColor(this.phase < 10 ? Color.White : Color.Black)
+            .position({ x: RECTANGLES[(this.phase - 2) % 8].x.toString() + '%',
+              y: RECTANGLES[(this.phase - 2) % 8].y.toString() + '%' })
+        } else if (this.pattern === 'edges' && this.phase >= 2 && this.phase < 10) {
+          Column().width(this.edgeWidth(this.phase)).height('12.5%').backgroundColor(Color.White)
+            .position({ x: 0, y: 0 })
+        } else if (this.pattern === 'edges' && this.phase >= 10 && this.phase < 18) {
+          Column().width('100%').height((this.phase - 9).toString() + '%').backgroundColor(Color.White)
+            .position({ x: 0, y: 0 })
+        } else if (this.pattern === 'mask' && this.phase >= 2 && this.phase < 18) {
           Column().width(this.patchWidth(this.phase).toString() + '%').height('12.5%')
             .backgroundColor(Color.Black)
             .position({ x: this.phase % 2 === 0 ?
@@ -93,6 +118,7 @@ struct Optical {
       }
     }.width('100%').height('100%')
     .backgroundColor(this.phase === 1 || this.phase === 18 ||
+      (this.pattern === 'bias' && this.phase >= 10 && this.phase < 18) ||
       (this.pattern === 'mask' && this.phase > 1 && this.phase < 18) ? Color.White : Color.Black)
   }
 }

@@ -33,3 +33,37 @@ class LightStrips(unittest.TestCase):
                 measure(log().replace(a,b,1))
         with self.assertRaises(ValueError):
             measure(log().replace(' 90\n',' 1\n'))
+
+
+def bias_log():
+    rows = []
+    for row in log().replace('pattern strips', 'pattern bias').splitlines():
+        if 'opt light ' in row:
+            prefix, fields = row.split('opt light ')
+            phase, _, stamp, raw = fields.split()
+            bias = 89.5 if int(phase) in [1, 5, 10, 18] else 0
+            rows.append(f'{prefix}opt bias {stamp} {bias} {float(raw)-bias}')
+        rows.append(row)
+    return '\n'.join(rows)
+
+
+class BiasTest(unittest.TestCase):
+    def test_exclude_reference_and_count_negative(self):
+        from tools.power.light_bias import score
+        text = bias_log()
+        data = score(text)
+        self.assertEqual(data['raw_mae'], 11.125)
+        self.assertEqual(data['corrected_mae'], 0.062)
+        self.assertEqual(data['improved'], 2)
+        for i in range(502,507):
+            text = text.replace(f'bias {i} 89.5 0.5', f'bias {i} 91 -1')
+        text = text.replace('bias 501 89.5 60.5', 'bias 501 91 59')
+        self.assertEqual(score(text)['negative'], 1)
+
+    def test_bad_prediction(self):
+        from tools.power.light_bias import score
+        for src, dst in [('bias 502 ', 'bias 505 '), ('bias 502 ', 'unmatched 502 '),
+                         ('bias 502 89.5 0.5','bias 502 88 0.5'),
+                         ('bias 502 89.5 0.5','bias 502 88 2')]:
+            with self.subTest(dst=dst), self.assertRaises(ValueError):
+                score(bias_log().replace(src,dst))

@@ -16,7 +16,7 @@ def measure(text):
             if 'DevProbe: ' in line and line.split()[2] == pid]
     require('load status=0' in rows and rows[-1] == 'opt stop 20', 'incomplete scan')
     patterns = [r.split()[-1] for r in rows if r.startswith('opt pattern ')]
-    require(patterns in (['mask'], ['strips']), 'pattern missing or repeated')
+    require(patterns in (['mask'], ['strips'], ['edges'], ['bias']), 'pattern missing or repeated')
     groups = [[] for _ in range(20)]
     last = phase = 0
     for row in rows:
@@ -42,7 +42,9 @@ if __name__ == '__main__':
     for path in sys.argv[1:]:
         kind, data = measure(Path(path).read_text())
         print(path, kind, 'black/white', data[:2], 'white/black', data[18:])
-        if kind == 'strips':
+        if kind == 'bias':
+            print('regular', data[2:10], 'inverted', data[10:18])
+        elif kind in ('strips', 'edges'):
             print('columns', data[2:10], 'rows', data[10:18])
         else:
             for i in range(2, 18, 2):

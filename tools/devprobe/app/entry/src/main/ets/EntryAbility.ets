@@ -8,7 +8,8 @@ export default class EntryAbility extends UIAbility {
 
   onCreate(want: Want): void {
     if (want.parameters?.probe === 'optical' || want.parameters?.probe === 'strips' ||
-      want.parameters?.probe === 'mask') {
+      want.parameters?.probe === 'mask' || want.parameters?.probe === 'edges' ||
+      want.parameters?.probe === 'bias') {
       AppStorage.setOrCreate<string>('lightPattern', String(want.parameters?.probe))
       this.page = 'pages/Optical'
     } else if (want.parameters?.probe === 'present') {

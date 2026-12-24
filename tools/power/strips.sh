@@ -4,7 +4,7 @@ set -euo pipefail
 target=${1:?panther serial}
 log=${2:?new log}
 pattern=${3:-strips}
-case "$pattern" in strips|mask) ;; *) exit 2 ;; esac
+case "$pattern" in strips|mask|edges|bias) ;; *) exit 2 ;; esac
 test ! -e "$log"
 phone() { hdc -t "$target" shell "$1"; }
 test "$(phone 'param get ohos.boot.hardware' | tr -d '[:space:]')" = panther

@@ -61,3 +61,25 @@ python3 tools/peripherals/verify.py "$work/bus01/peripherals.json" "$work/instal
 ```
 
 第二次启动后重新安装相同签名的外设 DevProbe，息屏后唤醒并执行三次冷启动。三轮均完整记录，NFC.Core=false，指纹返回 12500005，定位开关为 false，radio0 报 8300003。卸载测试包并再次息屏，三个驱动仍绑定，wlan0 网关 3 发 3 收。见 bus-hap.log、post-wake.log 和 wifi.log。未进行 GNSS 定位、NFC 控制器初始化或标签读写、指纹录入或解锁。下一阶段应核对 GNSS 固件与定位服务、NFC 服务与 HDI、指纹认证执行器。无线电故障另需补齐基带链路。
+
+## ST21NFC 控制器初始化
+
+2026-12-25，bus01，启动 6ad134d8。通过 /dev/st21nfc 在真机执行硬件复位、NCI 2.0 初始化、请求保留配置的软复位、再次初始化和软复位。未启动寻卡，没有读取标签或安全元件。测试程序不写入系统分区。接口参考 [ST 驱动定义](https://android.googlesource.com/kernel/msm/+/refs/heads/android-msm-coral-4.14-android11/drivers/nfc/st21nfc.h)、[ST HAL 初始化命令](https://android.googlesource.com/platform/hardware/st/nfc/+/92c17628900e19440482e6f3631d8a59359f33b4/st21nfc/hal_wrapper.cc)及 [Linux NCI 2.x 响应字段](https://github.com/torvalds/linux/blob/master/include/net/nfc/nci.h)。本机 ioctl 分派与 GET_WAKEUP、PULSE_RESET 对应。
+
+| out/p1-peripherals 记录 | 硬件复位至初始化响应 | 软复位至初始化响应 | 两次初始化 | 两次复位均保留配置 |
+|---|---:|---:|---|---|
+| nci7/run.log | 74 ms | 8 ms | 通过 | 失败 |
+| nci8/run.log | 77 ms | 9 ms | 通过 | 失败 |
+| nci9/run.log | 74 ms | 10 ms | 通过 | 失败 |
+
+6 次 CORE_INIT_RSP 均为状态 0，长度 24，接口为 01、02、03、00、90。6 次 CORE_RESET_RSP 的状态均为 0，随后 CORE_RESET_NTF 的触发值为 2、配置状态为 1，控制器报告配置已重置。仅记录运行时协议状态，未验证控制器中配置项的实际差异。接入服务时须处理配置重建。启动复位前不应假定存在已初始化会话。
+
+nci1 至 nci6 是探索记录，未计入最终样本。原探针在收到连接额度通知或厂商通知时误判命令响应。修订后只跳过结构合法的 CORE_CONN_CREDITS_NTF 和 6f 02 通知，后者观察到 21 与 30 字节两种长度。其他异常包和超时终止测试。两次初始化完成打印 INIT_OK，配置重置单独返回 7，不能当作整项通过。after-nci.log 显示驱动仍绑定，nci-power.log 显示已回到 Idle，Active Reader/Writer 累计进入次数为零。HAP 的 NFC.Core 仍为 false，系统服务、HDI 和读卡均待验证。
+
+复测前确保无 NFC 服务占用或正在进行的 NFC 业务，使用新目录。此操作复位 NFC 控制器，可能清除运行时配置。
+
+```bash
+bash tools/peripherals/nci.sh "$serial" out/p1-peripherals/nci-new
+# 等待控制器空闲后检查状态
+hdc -t "$serial" shell cat /sys/bus/i2c/devices/8-0008/power_stats
+```

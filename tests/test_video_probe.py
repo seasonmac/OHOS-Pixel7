@@ -21,3 +21,18 @@ class PlaybackTest(unittest.TestCase):
         for key in ('paused', 'started', 'keep=false', 'keep=true'):
             with self.assertRaises(ValueError):
                 validate(rows, log.replace(key, 'missing'))
+
+
+class HevcTest(unittest.TestCase):
+    def test_hevc_evidence(self):
+        from tools.video.check_hevc import verify
+        ref = [bytes([i % 256]) * 72 for i in range(720)]
+        frames = ''.join(f'frame {i} {sample.hex()}\n' for i, sample in enumerate(ref))
+        log = ('356: 132 0 0 0 0 0 0 0 MFC-0\nDEC Normal, HEVC Encoded Stream\nrc=0\n'
+               + frames + 'decoded 720\n356: 865 0 0 0 0 0 0 0 MFC-0\nnum_inst: 0,\n')
+        self.assertEqual(verify(log, ref), 733)
+        for old, new in [('865 ', '135 '), ('HEVC', 'H264'), ('rc=0', 'rc=1'),
+                         ('frame 47 ', 'frame 48 '), ('frame 5 05', 'frame 5 06'),
+                         ('num_inst: 0', 'num_inst: 1'), ('frame 719 ', '')]:
+            with self.assertRaises(ValueError):
+                verify(log.replace(old, new), ref)

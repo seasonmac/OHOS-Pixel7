@@ -43,3 +43,22 @@ hdc -t "$serial" shell bm uninstall -n org.panther.devprobe
 avc2/soak.log 记录 02:08:58.080 首次启动至 02:11:19.716 的进度，含一次约 3.3 秒后台暂停。24 秒片源回到零点 5 次，第六轮到达 18 秒。恢复后每 15 秒取样，6 次 RSS 为 201380、201380、201380、201380、201380、201408 KiB。首末间隔 75.40 秒，MFC-0 中断累计从 4983 增至 7290。采样期间进程未更换，没有播放错误。此窗口不足以排除长时泄漏。本次通过 HDC 采样，复测脚本 soak.sh 增加了 PID 核对与结束标记。
 
 avc2/release.log 显示 force-stop 后立即检查有 1 个实例，第 1 秒检查时变为 0，原解码服务不再持有 video6。内核日志检查未见 MFC 或 Mali 的 fault、timeout、reset、hang。测试包卸载后计数 0，保持自动亮度关闭、手动 179，恢复息屏。未刷机。
+
+## HEVC Main 8 位 SDR
+
+2026-12-25，Pixel 7，OpenHarmony 7.0.0.39，6.1.162，fence01，启动 bde5e630。与上面的 AVC 使用同一组动态图案，HEVC hvc1 片源 SHA-256 为 4b10b1adbcbc364094b516cc3758bf4a4f24fa6978e8e4efae785e5e2e1147f5。
+
+- **应用播放失败**。使用下方 HEVC 片源按前述步骤安装 DevProbe，拉起 video 页。04:28:34.255 AceVideo 返回 5400106，VID_DEC_ERR 提示 unsupported video decoder type video/hevc，未见首帧，MFC 实例为 0。已结束进程、卸载测试包并恢复息屏。原始记录在 out/p2-hevc/{start,error}.log。
+- **独立硬解通过**。仅在探针的临时头文件中切换 V4L2 输入格式及 VCL NAL 判断。用 ffmpeg 将 MP4 转为 Annex B，按访问单元送入 /dev/video6。run1 的调试信息与帧输出交错，未计入。分离输出后 run2、run3、run4 均报告 HEVC 1920×1080，每轮 MFC-0 增加 733 次中断，解码 720 帧，释放后实例为 0。每帧按显示顺序取 24 个位置的 Y、U、V，与 ffmpeg 软件解码原 MP4 的 NV12 数据逐点一致。中断数不等于帧数。原始记录在 out/p2-hevc/run{2,3,4}/run.log。
+- 该探针未验证全部像素、时间戳、Surface 显示、音画同步、Main10 或 HDR。现有 FCodec 仅注册 Exynos AVC。接入 HEVC 时还需验证能力匹配、解复用后参数集与帧输入、时间戳重排、暂停恢复、EOS 和 AVC 回归。
+
+在仓库根目录执行，使用新的输出目录，先确认无其他解码任务。需要带 libx265 的 ffmpeg、API 23 Native SDK 和 USB HDC。
+
+```bash
+mkdir out/p2-hevc
+VIDEO_CODEC=hevc bash tools/video/clip.sh out/p2-hevc/hevc.mp4
+VIDEO_CLIP="$PWD/out/p2-hevc/hevc.mp4" bash tools/devprobe/build.sh
+# 按上方应用步骤复测并释放解码器，再运行隔离探针
+for n in 2 3 4; do bash tools/video/mfc.sh "$serial" out/p2-hevc/run$n || break; done
+python3 tools/video/check_hevc.py out/p2-hevc/hevc.mp4 out/p2-hevc/run{2,3,4}
+```

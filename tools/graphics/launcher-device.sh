@@ -1,0 +1,60 @@
+# Run in hdc shell on a sleeping test device. No screen or touch data collected.
+set -eu
+param get ohos.boot.hardware |grep -Eq '^panther *$'
+d=/sys/kernel/debug/dri/0/crtc-0
+p=/sys/class/drm/card0-DSI-1/panel
+test -r "$d/event"
+cat /proc/sys/kernel/random/boot_id
+rs=$(pidof render_service)
+power-shell dump -a |grep 'Current State: SLEEP'
+test "$(cat "$p/refresh_rate")" = 90
+restore() {
+    if test "$(cat "$p/refresh_rate")" != 90; then
+        "$dir/mode" 90
+        sleep 1
+    fi
+    echo RESTORED "$(cat "$p/refresh_rate")"
+    power-shell suspend
+}
+trap restore EXIT
+power-shell wakeup
+aa start -a com.ohos.launcher.MainAbility -b com.ohos.launcher
+sleep 1.5
+if test "$hz" = 60; then
+    "$dir/mode" 60
+    sleep 1
+fi
+hidumper -s RenderService -a screen |grep -F "activeMode: 1080x2400, refreshRate=$hz"
+focus() {
+ w=$(hidumper -s WindowManagerService -a '-a'|grep -E '^EntryView |^Focus window:')
+ echo "$w"
+ id=$(echo "$w"|sed -nE "s/^EntryView +0 +$(pidof com.ohos.launcher) +([0-9]+) .*/\1/p")
+ test -n "$id" && echo "$w"|grep -Eq "^Focus window: $id *$" || exit 1
+}
+focus
+
+pid=$(pidof com.ohos.launcher)
+stamp() {
+    read t rest < /proc/uptime
+    echo "$1" "$t" "$(cat "$d/te_count")" "$(cat "$d/frame_done_count")" "$(cat "$p/refresh_rate")" "$(cat /sys/class/backlight/panel0-backlight/brightness)" "$(grep '^VmRSS:' /proc/$pid/status)"
+}
+for i in 1 2 3 4 5 6; do
+    test "$(pidof com.ohos.launcher)" = "$pid"
+    test "$(pidof render_service)" = "$rs"
+    echo ROUND "$i" "$pid" "$rs"
+    focus
+    if test $((i%2)) = 1; then set -- 850 200; else set -- 200 850; fi
+    stamp BEFORE
+    uitest uiInput swipe "$1" 1250 "$2" 1250 1200 &
+    sw=$!
+    for n in 1 2 3 4 5 6; do
+        sleep 0.20
+        grep -E 'DECON_FRAMEDONE|TE_INTERRUPT' "$d/event" |tail -110
+    done
+    wait "$sw"
+    stamp AFTER
+    hidumper -s 10 -a 'composer fps' |grep -E '^[0-9]+$' |head -120
+    focus
+    sleep 0.3
+done
+echo DONE

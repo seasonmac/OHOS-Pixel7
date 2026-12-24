@@ -92,3 +92,21 @@ web1.log 记录首次绘制。web2.log 中 SLEEP 到 AWAKE 后窗口焦点为 3�
 第 3 轮探针 RC 4，保留失败。wifi-radio-stages.log 和 wifi-stages.log 中启用时间为 uptime 415.09，驱动在 418.82 和 424.28 两次关闭、设置 MAC 并重开，425.41 完成站点授权，425.78 收到 DHCP ACK，约 429 完成慢速 ARP 探测。434.22 复查时已恢复，TCP 成功。其余前六轮中正常轮次只观察到一次此类驱动重开。尚不能确定第二次发生的原因。未改动随机地址、P2P 或 DHCP 冲突检测。探针已将网关等待改为约 45 秒，仍标记慢恢复。carrier_changes 始终为 0，不能据此认定链路没有中断。
 
 第 6 轮后 wifi-after-reconnect.jsonl 覆盖 198.62 秒，100 次网关应答、系统解析均成功，解析 P95 为 116.155 ms。另在 wifi-arp-screen.log 中，亮屏采样跨度 179.99 秒，12 次状态均为 AWAKE。SelfCureStateMachine 在 23:10:50.828、23:11:50.843、23:12:50.860 报告三次 Periodic Arp Detection success。36 次网关和 TCP 检查均通过，TCP 握手耗时中位数 19.915 ms，P95 23.651 ms，最大 26.444 ms。该轮采用设备脚本直接采集，后续增加了起止时间和返回码供自动校验。已恢复超时设置、息屏及联网状态。未验证 AP 主动断开、跨 AP 漫游、热点客户端或视频连续性。
+
+## USB 满电读数
+
+p0-comparison-01 加 RenderService 更新，OHOS 7.0.0.39，6.1.162，
+boot ID ab5cf810-61a3-435d-b0bc-f279e8373de9。使用 USB 供电并连接 HDC，
+运行以下只读采集，不使用 BatteryService 模拟状态。
+
+```sh
+python3 tools/power/check_usb.py --target "$SERIAL" --samples 6 --interval 6 >out/p1-live/usb-service-01.jsonl
+```
+
+30.91 秒共 6 组。USB online=1，BatteryService pluggedType=2、
+chargingStatus=3，对应内核 Full，容量均 100%。电压 4,379,218 至
+4,380,312 µV，温度 25.7 至 25.8 °C，电荷计数始终 4,156,000 µAh。
+状态、供电来源、电池存在标记及容量、温度、电压均未出现超出脚本容差的差异。
+采集只比较 USB 单一供电与断开场景。电量未增加，不能据此判定实际充电通过。
+后续在非满电时验证接入、持续充电、电荷增量和拔出后状态，拔出期间需要
+设备本地采样或通过其他 HDC 连接采样。

@@ -95,3 +95,7 @@ python3 tools/graphics/rotation.py "$OUT/rotation.log"
 ## Vulkan 上屏
 
 仅在 `WITH_VULKAN=1` 构建时打包 libpresent.so。使用 `--ps probe present` 冷启动图形测试，详见[着色器构建、截图和计时](../../docs/validation/vulkan-present.md)。
+
+## 无声 AVC 播放
+
+设置 VIDEO_CLIP 为本地生成的测试片绝对路径时，构建脚本仅在临时副本中加入 Playback 页面和 rawfile。使用 `--ps probe video` 冷启动，静音循环播放，切后台时暂停。见 [MFC 验证报告](../../docs/validation/video-mfc.md)。

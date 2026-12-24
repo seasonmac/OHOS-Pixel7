@@ -13,6 +13,19 @@ cp -R app "$work/"
 if [[ ${WITH_VULKAN:-0} == 1 ]]; then
   bash "$src/../graphics/present/build.sh" "$work/app/entry"
 fi
+if [[ -n ${VIDEO_CLIP:-} ]]; then
+  main="$work/app/entry/src/main"
+  mkdir -p "$main/resources/rawfile"
+  cp "$VIDEO_CLIP" "$main/resources/rawfile/avc.mp4"
+  cp "$src/../video/Playback.ets" "$main/ets/pages/"
+  python3 - "$main/resources/base/profile/main_pages.json" <<'PYTHON'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+data = json.loads(path.read_text())
+data['src'].append('pages/Playback')
+path.write_text(json.dumps(data))
+PYTHON
+fi
 cd "$work/app"
 "$studio/tools/hvigor/bin/hvigorw" assembleHap --mode module -p module=entry@default -p product=default -p buildMode=debug --no-daemon --offline
 hap="$work/app/entry/build/default/outputs/default/entry-default-unsigned.hap"

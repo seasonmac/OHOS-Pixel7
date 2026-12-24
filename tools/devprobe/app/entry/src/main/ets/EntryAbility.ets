@@ -11,6 +11,8 @@ export default class EntryAbility extends UIAbility {
       this.page = 'pages/Optical'
     } else if (want.parameters?.probe === 'present') {
       this.page = 'pages/Present'
+    } else if (want.parameters?.probe === 'video') {
+      this.page = 'pages/Playback'
     }
   }
 

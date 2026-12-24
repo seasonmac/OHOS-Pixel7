@@ -36,3 +36,33 @@ class HevcTest(unittest.TestCase):
                          ('num_inst: 0', 'num_inst: 1'), ('frame 719 ', '')]:
             with self.assertRaises(ValueError):
                 verify(log.replace(old, new), ref)
+
+    def test_resume_timeline(self):
+        from tools.video.hevc_packets import timeline
+        packets = [{'pts_time': i / 30, 'flags': 'K' if i % 30 == 0 else '_'} for i in range(720)]
+        sizes = [300] * 720
+        with self.assertRaises(ValueError):
+            timeline(packets, sizes)
+        packets[1], packets[3] = packets[3], packets[1]
+        self.assertEqual(timeline(packets, sizes)[1], (300, 100000))
+        packets[359], packets[361] = packets[361], packets[359]
+        with self.assertRaises(ValueError):
+            timeline(packets, sizes)
+
+    def test_resume_pts_and_pictures(self):
+        from tools.video.check_hevc import verify_resume
+        ref = [bytes([i % 256]) * 72 for i in range(720)]
+
+        def rows(start, end):
+            return ''.join(f'stamp {i} {round(i*1000000/30)} {int(i != 3)}\nframe {i} {ref[i].hex()}\n'
+                           for i in range(start, end))
+
+        log = ('356: 0 0 0 0 0 0 0 0 MFC-0\nDEC Normal, HEVC Encoded Stream\nrc=0\n'
+               + rows(0, 377) + 'interrupt sent=383 received=377\nreopen 360\n' + rows(360, 720)
+               + 'decoded 360\n356: 762 0 0 0 0 0 0 0 MFC-0\nnum_inst: 0,\n')
+        self.assertEqual(verify_resume(log, ref), (762, [3]))
+        for old, new in [('sent=383', 'sent=377'), ('reopen 360', 'reopen 361'),
+                         ('stamp 3 100000', 'stamp 3 0'), ('frame 377 79', 'frame 377 80'),
+                         ('stamp 719', 'stamp 718'), ('decoded 360', 'decoded 359')]:
+            with self.assertRaises(ValueError):
+                verify_resume(log.replace(old, new), ref)

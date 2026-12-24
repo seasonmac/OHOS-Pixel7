@@ -11,6 +11,11 @@ patch -s -F0 -f -o "$out/panther_mfc.h" ports/phone/fcodec/panther_mfc.h tools/v
 ffmpeg -nostdin -v error -i "$out/../hevc.mp4" -map 0:v:0 -c copy -bsf:v hevc_mp4toannexb -f hevc "$out/stream"
 ffprobe -v error -f hevc -show_entries packet=size -of csv=p=0 "$out/stream" >"$out/sizes"
 test "$(grep -c '^[0-9][0-9]*$' "$out/sizes")" = 720
+mode=''
+if [[ ${MFC_RESUME:-0} == 1 ]]; then
+    python3 tools/video/hevc_packets.py "$out/../hevc.mp4" "$out/sizes"
+    mode=resume
+fi
 phone() { hdc -t "$target" shell "$1"; }
 test "$(phone 'param get ohos.boot.hardware'|tr -d '[:space:]')" = panther
 phone 'grep "num_inst:" /sys/kernel/debug/mfc/mfc_info'|grep 'num_inst: 0,'
@@ -23,7 +28,7 @@ for f in probe stream sizes; do
 done
 phone "cd $dir && chmod 700 probe || exit 1
 grep 'MFC-0$' /proc/interrupts
-./probe >frames &
+./probe $mode >frames &
 p=\$!
 sleep 0.15
 grep 'DEC Normal' /sys/kernel/debug/mfc/mfc_info
@@ -32,5 +37,5 @@ echo rc=\$?
 cat frames; unlink frames
 grep 'MFC-0$' /proc/interrupts
 grep 'num_inst:' /sys/kernel/debug/mfc/mfc_info" >"$out/run.log"
-grep -v '^frame ' "$out/run.log"
+grep -Ev '^(frame|stamp) ' "$out/run.log"
 grep -qx rc=0 "$out/run.log"

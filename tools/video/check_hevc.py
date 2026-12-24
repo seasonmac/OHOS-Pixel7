@@ -1,24 +1,57 @@
 """Compare MFC presentation-order samples against software decode of the source MP4."""
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 SIZE = 1920 * 1080
 
 
-def verify(log, reference):
+def evidence(log, count):
     lines = log.splitlines()
     irq = [sum(map(int, line.split()[1:9])) for line in lines if line.endswith('MFC-0')]
-    if (len(irq) != 2 or irq[1] - irq[0] < 720 or 'DEC Normal, HEVC Encoded Stream' not in log
-            or 'rc=0' not in lines or 'decoded 720' not in lines or 'num_inst: 0,' not in lines[-1]):
+    if (len(irq) != 2 or irq[1] - irq[0] < count or 'DEC Normal, HEVC Encoded Stream' not in log
+            or 'rc=0' not in lines or 'num_inst: 0,' not in lines[-1]):
         raise ValueError('missing MFC evidence or incomplete release')
+    return irq[1] - irq[0]
+
+
+def verify(log, reference):
+    irqs = evidence(log, 720)
+    lines = log.splitlines()
+    if 'decoded 720' not in lines:
+        raise ValueError('missing EOS')
     frames = [line for line in lines if line.startswith('frame ')]
     if len(frames) != 720 or len(reference) != 720:
         raise ValueError('frame count')
     for idx, (frame, expected) in enumerate(zip(frames, reference)):
         if len(expected) != 72 or frame != f'frame {idx} {expected.hex()}':
             raise ValueError(f'mismatch at frame {idx}')
-    return irq[1] - irq[0]
+    return irqs
+
+
+def verify_resume(log, reference):
+    irqs = evidence(log, 737)
+    parts = re.split(r'^interrupt sent=(\d+) received=377\nreopen 360$', log, flags=re.M)
+    if (len(parts) != 3 or not 377 < int(parts[1]) < 720 or
+            'decoded 360' not in parts[2].splitlines() or len(reference) != 720):
+        raise ValueError('missing active interruption, seek or EOS')
+    missing = []
+    for segment, start, stop in [(parts[0], 0, 377), (parts[2], 360, 720)]:
+        rows = [line for line in segment.splitlines() if line.startswith(('stamp ', 'frame '))]
+        if len(rows) != 2 * (stop - start):
+            raise ValueError('missing timestamps or samples')
+        for idx in range(start, stop):
+            pos = 2 * (idx - start)
+            stamp = rows[pos].split()
+            pts = round(idx * 1000000 / 30)
+            if len(stamp) != 4 or stamp[:3] != ['stamp', str(idx), str(pts)] or int(stamp[3]) < 0:
+                raise ValueError(f'incorrect timestamp at frame {idx}')
+            if int(stamp[3]) == 0:
+                missing.append(idx)
+            if len(reference[idx]) != 72 or rows[pos + 1] != f'frame {idx} {reference[idx].hex()}':
+                raise ValueError(f'wrong picture at frame {idx}')
+    return irqs, missing
 
 
 def decode(path):
@@ -42,7 +75,13 @@ def decode(path):
 
 
 if __name__ == '__main__':
-    _, source, first, *others = sys.argv
+    resume = sys.argv[1:2] == ['--resume']
+    source, first, *others = sys.argv[2 if resume else 1:]
     ref = decode(source)
     for run in [first, *others]:
-        print(run, verify((Path(run) / 'run.log').read_text(), ref), 'IRQs, 720 frames match')
+        log = (Path(run) / 'run.log').read_text()
+        if resume:
+            count, missing = verify_resume(log, ref)
+            print(run, count, 'IRQs, 737 samples and PTS match, zero cookies', missing)
+        else:
+            print(run, verify(log, ref), 'IRQs, 720 frames match')

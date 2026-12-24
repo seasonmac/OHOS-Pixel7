@@ -6,7 +6,8 @@ encoder=(libx264)
 case ${VIDEO_CODEC:-avc} in
   avc) ;;
   hevc) encoder=(libx265 -x265-params pools=4:frame-threads=2:log-level=error -tag:v hvc1) ;;
-  *) echo "expected VIDEO_CODEC=avc or hevc" >&2; exit 2 ;;
+  hevc-seek) encoder=(libx265 -x265-params pools=4:frame-threads=2:log-level=error:open-gop=0:scenecut=0 -tag:v hvc1) ;;
+  *) echo "expected VIDEO_CODEC=avc, hevc or hevc-seek" >&2; exit 2 ;;
 esac
 border=''
 if [[ ${2:-} == --border ]]; then

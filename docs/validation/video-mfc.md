@@ -62,3 +62,22 @@ VIDEO_CLIP="$PWD/out/p2-hevc/hevc.mp4" bash tools/devprobe/build.sh
 for n in 2 3 4; do bash tools/video/mfc.sh "$serial" out/p2-hevc/run$n || break; done
 python3 tools/video/check_hevc.py out/p2-hevc/hevc.mp4 out/p2-hevc/run{2,3,4}
 ```
+
+### HEVC 时间戳与解码器重建
+
+同一台 fence01，启动 bde5e630。新增闭合 GOP 的 HEVC Main 无声片，SHA-256 为 8aad14dc1068a6648a64c538d570c8b9183394c7a2edef8aa4b3c784061f98ac。探针按 MP4 包顺序送入真实 PTS，允许 B 帧重排。帧号从 0 开始。三轮都在送入 383 个访问单元、收到 377 帧时销毁实例，随后从 12 秒关键帧 360 重新打开解码器并排空至 EOS。检查器把两个阶段分别和软件解码的显示序列比对，包含重叠的 360 至 376 帧。
+
+| 本地 out/p2-hevc-seek 下的记录 | MFC-0 中断增量 | 每帧 24 个 YUV 采样点与 PTS 均匹配 | 硬件标记为零的帧号 | 退出后实例 |
+|---|---:|---:|---|---:|
+| run2/run.log | 762 | 737/737 | 3、363 | 0 |
+| run3/run.log | 763 | 737/737 | 3、363 | 0 |
+| run4/run.log | 764 | 737/737 | 3、363 | 0 |
+
+两段的第 4 帧都丢失了硬件返回的输入标记。PantherMfc 已有的最小待输出 PTS 回退逻辑分别恢复为 100000 和 12100000 微秒，六次均正确。旧片连续解码回归见 out/p2-hevc/run5/run.log，720 帧采样一致。以上只覆盖独立解码器，应用层仍需验证跳转时丢弃预滚帧、Surface 显示、后台恢复和音画同步。ArkUI Video 的 HEVC 格式错误仍未修复。
+
+```bash
+mkdir out/p2-hevc-seek
+VIDEO_CODEC=hevc-seek bash tools/video/clip.sh out/p2-hevc-seek/hevc.mp4
+for n in 2 3 4; do MFC_RESUME=1 bash tools/video/mfc.sh "$serial" out/p2-hevc-seek/run$n || break; done
+python3 tools/video/check_hevc.py --resume out/p2-hevc-seek/hevc.mp4 out/p2-hevc-seek/run{2,3,4}
+```

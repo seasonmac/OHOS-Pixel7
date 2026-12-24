@@ -210,7 +210,11 @@ int Sa30Dispatch(uint32_t code, MessageParcel& data, MessageParcel& reply) {
     // Delay the app's actual render decisions, preserving PTS in the Surface buffer.
     if(automatic && g.mode=='B') {
         g.captureUs=timeline.capture(clock);
+#ifdef SA30_ALIGN_PCM
+        g.presentedUs=timeline.automaticDue(g.captureUs,pipeData->frames.load()!=0);
+#else
         g.presentedUs=g.captureUs-3000000;
+#endif
     }
     if(code==VideoPool::DRAIN) {
         int32_t pid,codec;

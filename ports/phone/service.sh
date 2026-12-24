@@ -22,7 +22,11 @@ rule=re.search(r'^rule cxx\n(?:  .*\n)+',pathlib.Path('toolchain.ninja').read_te
 subprocess.run(['../../prebuilts/build-tools/linux-x86/bin/ninja','-f',d/'pool.ninja'],check=True)
 PY
 python3 -B "$d/compile.py" -o libsa30_audio.z.so "$d/system/audio.cpp"
-python3 -B "$d/compile.py" -o sa30d "$d/runtime/main.cpp" "$d/system/dispatch.cpp" \
+daemon_flags=()
+if [[ ${SA30_ALIGN_PCM:-0} == 1 ]]; then
+    daemon_flags+=(-D SA30_ALIGN_PCM)
+fi
+python3 -B "$d/compile.py" "${daemon_flags[@]}" -o sa30d "$d/runtime/main.cpp" "$d/system/dispatch.cpp" \
     --lib "$d/video/video_pool.o" --lib graphic/graphic_surface/libsurface.z.so \
     --lib graphic/graphic_surface/libsync_fence.z.so --lib "$d/libsa30_qwen.so"
 echo "$dir"

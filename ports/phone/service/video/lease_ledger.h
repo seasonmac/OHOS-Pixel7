@@ -62,7 +62,8 @@ public:
     size_t bytesHeld() const { return bytes_; }
 
     bool offer(Key k, uint64_t token, int64_t pts, uint64_t ino, uint32_t seq, size_t bytes, T payload,
-               int64_t schedule = INT64_MIN, size_t targetBytes = SIZE_MAX)
+               int64_t schedule = INT64_MIN, size_t targetBytes = SIZE_MAX,
+               int64_t dueUs = INT64_MIN)
     {
         if (session_ != k.session || epoch_ != k.epoch || token <= lastToken_ || pts <= lastPts_ ||
             !bytes || bytes >= SIZE_MAX - bytes_ || !ino) {
@@ -85,10 +86,12 @@ public:
             }
             // OFFER can precede POLL. Keep the only due frame even under
             // pressure. Borrowed frames and the newest EOS token are protected.
+            // Use the same deadline as POLL when audio startup delays release.
+            if (dueUs == INT64_MIN && schedule >= DELAY_US) dueUs = schedule - DELAY_US;
             while (waiting_.size() >= 2) {
-                const bool behind = schedule >= DELAY_US && waiting_[1].schedule <= schedule - DELAY_US;
+                const bool behind = dueUs >= 0 && waiting_[1].schedule <= dueUs;
                 if (bytes_ + bytes <= targetBytes &&
-                    (!behind || waiting_[1].schedule > schedule - DELAY_US - JITTER_US)) break;
+                    (!behind || waiting_[1].schedule > dueUs - JITTER_US)) break;
                 auto victim = behind ? waiting_.begin() : thinnestGap(schedule);
                 bytes_ -= victim->bytes;
                 waiting_.erase(victim);

@@ -7,6 +7,14 @@ struct Timeline {
     uint64_t epoch=1;
     int64_t anchor=0, pts=0, freeze=0;
     bool running=false, paused=false, completed=false, inputEnd=false, bound=false;
+    // Automatic B only. Observe the first processed PCM block on the
+    // serialized video path, without touching the shared Pipe ABI.
+    int64_t pcmOffset=-1;
+    int64_t automaticDue(int64_t elapsed, bool pcmReady) {
+        if (running && pcmOffset<0 && (pcmReady || elapsed>100000))
+            pcmOffset=elapsed<=100000 ? elapsed : 0;
+        return elapsed-3000000-std::max<int64_t>(0,pcmOffset);
+    }
     bool bind(int pid, uint64_t surface, int codec, unsigned track, unsigned candidates) {
         bound=pid>0 && surface && codec>=0 && track && candidates==1;
         return bound;
@@ -35,7 +43,7 @@ struct Timeline {
         return pts+elapsed-3000000;
     }
     void flush() {
-        ++epoch; running=false; completed=false; inputEnd=false;
+        ++epoch; pcmOffset=-1; running=false; completed=false; inputEnd=false;
     }
     bool end(uint64_t generation, bool videoDone, bool audioDone) {
         if (generation!=epoch || !inputEnd || paused || completed || !videoDone || !audioDone) return false;

@@ -155,7 +155,8 @@ int Handle(uint32_t code, OHOS::MessageParcel &data, OHOS::MessageParcel &reply,
         const bool raw = gate.mode == 'B';
         const auto schedule = raw && gate.captureUs == INT64_MIN ? pts : gate.captureUs;
         if (!pool.offer(k, token, pts, Inode(b), b->GetSeqNum(), b->GetSize(), frame,
-                        schedule, raw ? VideoBudget() : SIZE_MAX)) {
+                        schedule, raw ? VideoBudget() : SIZE_MAX,
+                        gate.captureUs == INT64_MIN ? INT64_MIN : gate.presentedUs)) {
             return Status(reply, -ENOBUFS);
         }
         if (firstPts == INT64_MIN) {

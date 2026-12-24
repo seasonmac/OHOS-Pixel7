@@ -19,7 +19,11 @@ focus() {
 }
 focus || { sleep 0.12; focus || exit 1; }
 echo focused
-./scan || { echo scan_error=$?; exit 1; }
+if test "$mode" = short; then
+    ./scan || { echo scan_error=$?; exit 1; }
+else
+    soak
+fi
 sleep 0.3
 focus || { sleep 0.12; focus || exit 1; }
 grep VmRSS /proc/$p/status

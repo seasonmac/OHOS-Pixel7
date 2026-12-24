@@ -52,3 +52,7 @@ python3 tools/wifi/radio.py radio.log cycle.log
 radio.py 提取从启用到新连接成功的片段，校验打开、停止、设置地址、重新打开、授权、DHCP REQUEST 与 ACK 的先后顺序。若使用静态地址、没有完整日志或发生多次授权，需另行分析。重复的 REQUEST、ACK 日志可能来自不同驱动观测点，不能按行数认定重传次数。
 
 新版 radio.sh 额外保留 PFN 和 escan 时间戳。radio.py 只分析首次打开至首次停止之间的扫描，排除驱动重新打开后的短扫描。pfn_ms 的第一列是从驱动打开到首次部分结果，包含准备时间。escan_ms 的第一列是从驱动打开到 wl_run_escan。两者起止点不同。旧日志没有这些事件时仍可分析其他阶段。截断、混合或中止的扫描不能用于比较。发现 PM: suspend entry 时拒绝直接对齐两种时钟，需另选未发生内核挂起的启动。
+
+### 持续绘制期间的网关探测
+
+在 DevProbe 已启动并执行五分钟 Vulkan 绘制期间，使用 [联合验证步骤](../../docs/validation/vulkan-soak.md)。under-load.sh 通过已有的 out/wifi/resolve 读取 wlan0 IPv4 网关，采集 120 次 ICMP 延时，不切换网络。under_load.py 使用设备运行时间和应用 PID 将网络样本限制在实际绘制监控窗口内。脚本完成标记只表示采集结束，需单独检查 timeouts 和延时分布。该测试不覆盖 DNS、HTTPS、AP 重连或热点客户端。

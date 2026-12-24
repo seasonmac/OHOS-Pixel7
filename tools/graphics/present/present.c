@@ -9,6 +9,7 @@
 #include <semaphore.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <vulkan/vulkan.h>
@@ -47,6 +48,13 @@ static uint64_t now(void) {
   clock_gettime(CLOCK_MONOTONIC, &t);
   return t.tv_sec * 1000000ULL + t.tv_nsec / 1000;
 }
+
+#if VK_SOAK
+static int compare_us(const void *a, const void *b) {
+  uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+  return (x > y) - (x < y);
+}
+#endif
 
 static void *render(void *unused) {
   (void)unused;
@@ -263,10 +271,16 @@ static void *render(void *unused) {
   initialized = true;
   vs = OH_NativeVSync_Create("DevPresent", 10);
   NEED(vs);
+#if VK_SOAK
+  uint64_t previous = 0, intervals[300];
+  for (uint32_t j = 0; j < 18000; j++) {
+    {
+#else
   // Counterbalance the two submission policies in one surface lifetime.
   uint64_t times[480];
   for (uint32_t j = 0; j < 480; j++) {
     if (j >= 120 && j < 360) {
+#endif
       struct timespec deadline;
       CHECK(clock_gettime(CLOCK_REALTIME, &deadline));
       deadline.tv_sec++;
@@ -291,7 +305,7 @@ static void *render(void *unused) {
 #if SCAN_IDS
     // Complementary ten-bit words, including a fixed leading one.
     // Visible at scanout row 1200 with or without status bar insets.
-    uint32_t code = 512u | (j + 1);
+    uint32_t code = 512u | (j % 480 + 1);
     code |= (code ^ 1023u) << 10;
     for (int bit = 0; bit < 20; bit++) {
       float level = (float)((code >> bit) & 1u);
@@ -322,7 +336,31 @@ static void *render(void *unused) {
                                 .pSwapchains = &chain,
                                 .pImageIndices = &i};
     CHECK(vkQueuePresentKHR(queue, &present));
+#if VK_SOAK
+    uint64_t elapsed = now() - start;
+    if (j == 0)
+      LOG("first_us=%{public}llu", (unsigned long long)elapsed);
+    else
+      intervals[(j - 1) % 300] = elapsed - previous;
+    previous = elapsed;
+    if ((j + 1) % 300 == 0) {
+      int n = j == 299 ? 299 : 300;
+      uint64_t *batch = intervals;
+      // Slot 299 holds the transition into each block after the first.
+      qsort(batch, n, sizeof(*batch), compare_us);
+      int slow = 0, stalls = 0;
+      for (int k = 0; k < n; k++) {
+        slow += batch[k] > 25000;
+        stalls += batch[k] > 50000;
+      }
+      LOG("batch=%{public}u us=%{public}llu p95=%{public}llu max=%{public}llu slow=%{public}d stalls=%{public}d",
+          j + 1, (unsigned long long)elapsed,
+          (unsigned long long)batch[(95*n+99)/100-1],
+          (unsigned long long)batch[n-1], slow, stalls);
+    }
+#else
     times[j] = now() - start;
+#endif
     if (j == 0 || j == 120)
       OH_LOG_Print(LOG_APP, LOG_INFO, 0x1200, "DevLife", "frame=%{public}u", j + 1);
     CHECK(vkWaitForFences(d, 1, &fence, VK_TRUE, 2000000000ULL));
@@ -331,6 +369,9 @@ static void *render(void *unused) {
   CHECK(vkQueueWaitIdle(queue));
   long long period = 0;
   CHECK(OH_NativeVSync_GetPeriod(vs, &period));
+#if VK_SOAK
+  LOG("presented=18000 period=%{public}lld", period);
+#else
 #if SCAN_IDS
   LOG("epoch_us=%{public}llu", (unsigned long long)start);
 #endif
@@ -346,6 +387,7 @@ static void *render(void *unused) {
     LOG("us[%{public}d]=%{public}s", i, buf);
   }
   LOG("presented=480 period=%{public}lld", period);
+#endif
   pthread_mutex_lock(&lock);
   while (!atomic_load(&stop))
     pthread_cond_wait(&finished, &lock);

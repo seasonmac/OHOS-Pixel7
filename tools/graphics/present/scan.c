@@ -41,6 +41,14 @@ static int decode(int dev, unsigned id) {
                     if (rgb == 0xffffff) bits |= 1u << i;
                     else if (rgb != 0) valid = 0;
                 }
+#if SAMPLE_SOAK
+                // Verify the four synthetic quadrants as well as the frame code.
+                static const unsigned expected[] = {0xff, 0xff00, 0xff0000, 0xffff};
+                for (int i=0; i<4; i++) {
+                    unsigned rgb = p[(600 + (i/2)*1200)*f.width + 270 + (i%2)*540];
+                    if (((rgb ^ expected[i]) & 0xf0f0f0) != 0) valid = 0;
+                }
+#endif
                 sync.flags = DMA_BUF_SYNC_READ|DMA_BUF_SYNC_END;
                 if (!ioctl(h.fd,DMA_BUF_IOCTL_SYNC,&sync) && valid &&
                     ((bits >> 10) ^ (bits & 1023)) == 1023 && (bits & 512))
@@ -58,6 +66,9 @@ int main(void) {
     if (fd < 0) return 1;
     unsigned last = 0;
     long long end = now()+10000000, prev = now(), gap = 0;
+#if SAMPLE_SOAK
+    end = now()+200000;
+#endif
     while (now() < end) {
         struct drm_mode_get_plane plane = {.plane_id=48};
         if (ioctl(fd, DRM_IOCTL_MODE_GETPLANE, &plane)) return 2;
@@ -78,7 +89,9 @@ int main(void) {
             printf("scan %lld %d %lld %lld %lu\n", t, value, gap, now()-t, strtoul(buf,NULL,10));
             gap = 0;
             last = id;
+#if !SAMPLE_SOAK
             if (value == 480) break;
+#endif
         }
         usleep(1000);
     }

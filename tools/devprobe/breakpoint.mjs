@@ -20,6 +20,7 @@ assert(source.originalSource.endsWith('Index.ets'))
 const ets = readFileSync(new URL('app/entry/src/main/ets/pages/Index.ets',import.meta.url),'utf8')
 assert(ets.split('\n')[source.originalLine].includes('this.taps++'))
 console.log('Index.ets',source.originalLine+1,'Index.ts',line+1)
+const profilePath=process.env.CPU_PROFILE
 const sockets=[]
 function connect(port) {
  return new Promise((resolve,reject)=>{
@@ -80,13 +81,16 @@ async function run() {
  await call('Runtime.enable')
  await call('Debugger.enable')
  await call('Runtime.runIfWaitingForDebugger')
+ function assertFocus() {
+  const windows=shell('hidumper -s WindowManagerService -a "-a"')
+  const focus=windows.match(/Focus window:\s*(\d+)/)?.[1]
+  assert(focus && windows.split('\n').some(s=>s.includes('devprobe0') && s.trim().split(/\s+/).slice(2,4).join(':')===pid+':'+focus))
+ }
  async function click() {
   for(let i=0; i<50 && !bound; ++i) await sleep(100)
   assert(bound,'no breakpoint')
   await sleep(1000)
-  const windows=shell('hidumper -s WindowManagerService -a "-a"')
-  const focus=windows.match(/Focus window:\s*(\d+)/)?.[1]
-  assert(focus && windows.split('\n').some(s=>s.includes('devprobe0') && s.trim().split(/\s+/).slice(2,4).join(':')===pid+':'+focus))
+  assertFocus()
   if(failed) return
   clicked=true
   shell('uitest uiInput click 540 1667')
@@ -95,6 +99,19 @@ async function run() {
   const log=shell('hilog -x -P '+pid+' -T DevProbe')
   assert(log.includes('tap=1'),'missing click after resume')
   console.log('resumed tap=1')
+  if(profilePath) {
+   await call('Debugger.disable')
+   assertFocus()
+   shell('uitest uiInput click 540 1667')
+   for(let i=0;i<30;i++) {
+    if(shell('hilog -x -P '+pid+' -T DevProbe').includes('cpu done 71743')) break
+    await sleep(150)
+   }
+   const status=shell('hilog -x -P '+pid+' -T DevProbe')
+   assert(status.includes('tap=2') && status.includes('cpu done 71743'),'missing workload')
+   console.log('cpu done 71743')
+   assert.equal(shell('pidof org.panther.devprobe'),pid)
+  }
  }
  await Promise.all([click(),hit])
 }

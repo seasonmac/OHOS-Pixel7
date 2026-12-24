@@ -5,6 +5,34 @@ import type webview from '@ohos.web.webview'
 import sensor from '@ohos.sensor'
 import hilog from '@ohos.hilog'
 
+// Bounded, repeatable ArkTS work for the optional main-thread CPU profile.
+function profileBatch(seed: number): number {
+  let value = seed
+  for (let i = 0; i < 200000; i++) {
+    value = (value * 17 + i) % 1000003
+  }
+  return value
+}
+
+async function profileSlices(): Promise<void> {
+  try {
+    const module = await import('@ohos.hidebug')
+    let value = 1
+    module.default.startJsCpuProfiling('devprobe')
+    try {
+      for (let i = 0; i < 32; i++) {
+        value = profileBatch(value)
+        await new Promise<void>((resolve) => { setTimeout(resolve, 8) })
+      }
+    } finally {
+      module.default.stopJsCpuProfiling()
+    }
+    hilog.info(0x1200, 'DevProbe', 'cpu done %{public}d', value)
+  } catch (err) {
+    hilog.error(0x1200, 'DevProbe', 'cpu failed %{public}s', JSON.stringify(err))
+  }
+}
+
 @Entry
 @Component
 struct Index {
@@ -224,6 +252,9 @@ struct Index {
       Button('Input test · ' + this.taps).id('probeTap').backgroundColor('#7AEBCD')
         .fontColor('#102638').onClick(() => {
           this.taps++
+          if (this.taps === 2 && AppStorage.get<boolean>('cpuProbe') === true) {
+            profileSlices()
+          }
           if (this.web && this.browser) {
             this.browser.runJavaScript('window.verifyResume(' + this.taps + ')').catch(() => {
               hilog.error(0x1200, 'DevProbe', 'resume script failed')

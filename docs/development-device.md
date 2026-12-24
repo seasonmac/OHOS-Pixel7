@@ -8,7 +8,7 @@
 |---|---|---|
 | A 槽启动确认 | [r2 已确认，重启后计数保持](validation/boot-r2.md) | 后续镜像独立验收，B 槽仍不可启动 |
 | HAP 构建 | 离线通过 | SDK 23 debug HAP、ArkTS 字节码、源码映射、模拟设备签名及验签通过 |
-| HDC 应用开发 | [r2 真机通过，含重启和卸载重装](validation/debug-r2.md) | 运行 [DevProbe](../tools/devprobe/README.md)，验证安装、启动、触控、日志、断点、卸载 |
+| HDC 应用开发 | [r2 真机通过，含重启和卸载重装](validation/debug-r2.md)，[bus01 断点、重装、主线程 ArkTS CPU 采样 3/3 通过](validation/ark-cpu.md) | 调试协议采样两次触发 OS_DebugThread 崩溃，待修复并复测 DevEco |
 | Wi-Fi 和热点 | [bus01 Vulkan 绘制中网关应答 120/120](validation/vulkan-soak.md)，[连续三次 ARP 检查通过，开关重连有一次慢恢复](validation/development-1224.md#p1-更新镜像后的-wi-fi-重连)，[snap02 五轮唤醒及六轮开关重连通过，两轮 DHCP 应答较慢](validation/wifi-snap02.md)，[fence01 重连 6/6，首次扫描完成至驱动停止 64–112 ms，亮屏也有慢 DHCP](validation/wifi-snap02.md#fence01-扫描与-dhcp-分段) | [亮屏首扫候选已编译，待真机验证](validation/wifi-snap02.md#首次历史频率扫描候选)，[Wi-Fi 关闭期间拒绝回环连接，恢复后续播 2/2](validation/ohbili-stream.md#bus01-断流期间拒绝新连接)，仍需验证真实 AP 掉线后跨网视频恢复和热点客户端 |
 | 扬声器、麦克风、蓝牙和 BLE | [bus01 静音 OHAudio 与 Vulkan 时钟对照 15 轮无欠载](validation/av-clock.md)，[input01 已枚举 MIC，静音播放回归通过](validation/audio-input.md)，实际收音和可闻输出待测，[蓝牙 HAP 权限检查通过，扫描待授权](validation/ble-launch.md) | 录音回放，切换耳机和扬声器，验证音量、重连及 BLE 扫描和连接 |
 | 触控、按键、振动、传感器 | 原四类传感器取得样本，[普通 HAP 光感 345 个样本和距离初值通过](validation/optical01.md#显示内容对照度的影响)，[多指注入 18/18，自动模式恢复竖屏](validation/touch-rotation01.md)，[四向旋转及横屏点击通过](validation/rotation01.md)，[HAP 定时振动、主动停止、重启及唤醒复测通过](validation/haptic-input01.md#haptic01-真机修复) | 实体触摸和机身转动、亮度响应，按键事件、[三种预设触感隔离测试通过，待 HAP 联调](validation/haptic-input01.md#fence01-预设触感)及传感器读数变化 |

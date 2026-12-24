@@ -99,3 +99,20 @@ python3 tools/graphics/rotation.py "$OUT/rotation.log"
 ## 无声 AVC 播放
 
 设置 VIDEO_CLIP 为本地生成的测试片绝对路径时，构建脚本仅在临时副本中加入 Playback 页面和 rawfile。使用 `--ps probe video` 冷启动，静音循环播放，切后台时暂停。见 [MFC 验证报告](../../docs/validation/video-mfc.md)。
+
+## 主线程 ArkTS CPU 采样
+
+仅用于已按上文安装的本次 DevProbe。保持当前 HAP 对应的 DEBUG_DIR，关闭占用同一调试会话的 IDE。CPU_PROFILE 指向不存在的新文件，父目录须存在。未设置时只执行原断点测试。
+
+```bash
+profile_dir=$(mktemp -d)
+CPU_PROFILE="$profile_dir/main.cpuprofile" bash tools/devprobe/debug.sh "$SERIAL" "$DEBUG_DIR"
+```
+
+第一次点击命中 Index.ets 断点并恢复，关闭断点调试后第二次点击在主线程用 hidebug 采样 32 段计算。计算结果必须为 71743。脚本从测试包私有 files 目录导出 devprobe.json，检查主线程 ID、时间轴、源码行和 profileSlices 调用 profileBatch 的真实样本，再以 0600 权限保存。默认不会覆盖已有文件。文件包含调用栈和运行时信息，仅供本地分析。可按本轮日志的 DevProbe PID 复算。
+
+```bash
+python3 tools/devprobe/cpu_profile.py "$profile_dir/main.cpuprofile" "$PID"
+```
+
+该镜像上通过调试协议启动 CPU profiler 发生过两次应用崩溃。本脚本保留调试协议的断点功能，采样从应用主线程启动。详见[真机验证](../../docs/validation/ark-cpu.md)。

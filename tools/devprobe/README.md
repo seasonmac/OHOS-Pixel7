@@ -115,4 +115,10 @@ CPU_PROFILE="$profile_dir/main.cpuprofile" bash tools/devprobe/debug.sh "$SERIAL
 python3 tools/devprobe/cpu_profile.py "$profile_dir/main.cpuprofile" "$PID"
 ```
 
-该镜像上通过调试协议启动 CPU profiler 发生过两次应用崩溃。本脚本保留调试协议的断点功能，采样从应用主线程启动。详见[真机验证](../../docs/validation/ark-cpu.md)。
+该镜像在应用运行期间直接发送 Profiler.start 曾导致两次崩溃。默认 CPU_PROFILE 路径使用应用主线程的 hidebug 接口。另可在同一安装上单独测试调试协议，使用新文件名运行以下命令。
+
+```bash
+ARK_PAUSED_PROFILE=1 CPU_PROFILE="$profile_dir/paused.cpuprofile" bash tools/devprobe/debug.sh "$SERIAL" "$DEBUG_DIR"
+```
+
+此模式以 `--ps probe pausedCpu` 启动，脚本在第一次点击断点暂停时开始采样，恢复并运行 8 组各 20000 次计算，在第二次点击断点暂停时停止采样。协议返回的 Index.ts 位置由本次构建的 sourceMaps.json 映射回 Index.ets。脚本检查校验值 81796、主线程和调用栈。此模式和 hidebug 负载不同，耗时不能直接比较。详见[真机验证](../../docs/validation/ark-cpu.md)。

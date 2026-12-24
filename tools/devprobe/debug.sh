@@ -12,6 +12,7 @@ if [[ -n ${CPU_PROFILE:-} ]]; then
     export CPU_PROFILE="$parent/$(basename "$CPU_PROFILE")"
     test ! -e "$CPU_PROFILE"
     args='--ps probe cpu'
+    if [[ ${ARK_PAUSED_PROFILE:-0} == 1 ]]; then args='--ps probe pausedCpu'; fi
 fi
 cd "$(dirname "$0")"
 device() { hdc -t "$target" "$@"; }
@@ -39,12 +40,15 @@ device fport tcp:19280 "$control" |grep 'Forwardport result:OK'
 added_control=1
 device fport tcp:19281 "$debug" |grep 'Forwardport result:OK'
 added_debug=1
-node breakpoint.mjs "$target" "$pid" "$dir"
-
 if [[ -n ${CPU_PROFILE:-} ]]; then
     umask 077
     cpu_tmp=$(mktemp -d "$parent/.devprobe.XXXXXXXX")
-    device file recv /data/app/el2/100/base/org.panther.devprobe/files/devprobe.json "$cpu_tmp/devprobe.json"
+fi
+node breakpoint.mjs "$target" "$pid" "$dir" "$cpu_tmp"
+if [[ -n ${CPU_PROFILE:-} ]]; then
+    if [[ ${ARK_PAUSED_PROFILE:-0} != 1 ]]; then
+        device file recv /data/app/el2/100/base/org.panther.devprobe/files/devprobe.json "$cpu_tmp/devprobe.json"
+    fi
     chmod 600 "$cpu_tmp/devprobe.json"
     python3 cpu_profile.py "$cpu_tmp/devprobe.json" "$pid"
     python3 -c 'import os, sys; os.link(sys.argv[1], sys.argv[2])' "$cpu_tmp/devprobe.json" "$CPU_PROFILE"

@@ -6,26 +6,26 @@ import sensor from '@ohos.sensor'
 import hilog from '@ohos.hilog'
 
 // Bounded, repeatable ArkTS work for the optional main-thread CPU profile.
-function profileBatch(seed: number): number {
+function profileBatch(seed: number, count: number): number {
   let value = seed
-  for (let i = 0; i < 200000; i++) {
+  for (let i = 0; i < count; i++) {
     value = (value * 17 + i) % 1000003
   }
   return value
 }
 
-async function profileSlices(): Promise<void> {
+async function profileSlices(protocol: boolean): Promise<void> {
   try {
     const module = await import('@ohos.hidebug')
     let value = 1
-    module.default.startJsCpuProfiling('devprobe')
+    if (!protocol) { module.default.startJsCpuProfiling('devprobe') }
     try {
-      for (let i = 0; i < 32; i++) {
-        value = profileBatch(value)
+      for (let i = 0; i < (protocol ? 8 : 32); i++) {
+        value = profileBatch(value, protocol ? 20000 : 200000)
         await new Promise<void>((resolve) => { setTimeout(resolve, 8) })
       }
     } finally {
-      module.default.stopJsCpuProfiling()
+      if (!protocol) { module.default.stopJsCpuProfiling() }
     }
     hilog.info(0x1200, 'DevProbe', 'cpu done %{public}d', value)
   } catch (err) {
@@ -253,7 +253,9 @@ struct Index {
         .fontColor('#102638').onClick(() => {
           this.taps++
           if (this.taps === 2 && AppStorage.get<boolean>('cpuProbe') === true) {
-            profileSlices()
+            profileSlices(false)
+          } else if (this.taps === 1 && AppStorage.get<boolean>('pausedCpu') === true) {
+            profileSlices(true)
           }
           if (this.web && this.browser) {
             this.browser.runJavaScript('window.verifyResume(' + this.taps + ')').catch(() => {

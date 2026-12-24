@@ -9,6 +9,8 @@ export default class EntryAbility extends UIAbility {
   onCreate(want: Want): void {
     if (want.parameters?.probe === 'cpu') {
       AppStorage.setOrCreate<boolean>('cpuProbe', true)
+    } else if (want.parameters?.probe === 'pausedCpu') {
+      AppStorage.setOrCreate<boolean>('pausedCpu', true)
     } else if (want.parameters?.probe === 'optical' || want.parameters?.probe === 'strips' ||
       want.parameters?.probe === 'mask' || want.parameters?.probe === 'edges' ||
       want.parameters?.probe === 'bias' || want.parameters?.probe === 'rgb' ||

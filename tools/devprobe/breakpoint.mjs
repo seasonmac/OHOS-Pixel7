@@ -1,13 +1,13 @@
 // Run against a fresh DevProbe started with aa start -D and two HDC forwards.
 import {createRequire, SourceMap} from 'node:module'
-import {readFileSync} from 'node:fs'
+import {readFileSync,writeFileSync} from 'node:fs'
 import {execFileSync} from 'node:child_process'
 import {join} from 'node:path'
 import {setTimeout as sleep} from 'node:timers/promises'
 import assert from 'node:assert/strict'
 const studio = process.env.STUDIO || '/Applications/DevEco-Studio.app/Contents'
 const WebSocket = createRequire(import.meta.url)(join(studio, 'tools/hvigor/hvigor/node_modules/ws'))
-const [target,pid,dir] = process.argv.slice(2)
+const [target,pid,dir,tmp] = process.argv.slice(2)
 assert(/^\d+$/.test(pid) && dir, 'expected HDC target, PID and compiler debug directory')
 const shell = cmd => execFileSync('hdc',['-t',target,'shell',cmd],{encoding:'utf8',timeout:6000}).trim()
 const maps = JSON.parse(readFileSync(join(dir,'sourceMaps.json')))
@@ -21,6 +21,8 @@ const ets = readFileSync(new URL('app/entry/src/main/ets/pages/Index.ets',import
 assert(ets.split('\n')[source.originalLine].includes('this.taps++'))
 console.log('Index.ets',source.originalLine+1,'Index.ts',line+1)
 const profilePath=process.env.CPU_PROFILE
+const pausedProfile=profilePath && process.env.ARK_PAUSED_PROFILE==='1'
+const checksum=pausedProfile ? 'cpu done 81796' : 'cpu done 71743'
 const sockets=[]
 function connect(port) {
  return new Promise((resolve,reject)=>{
@@ -49,6 +51,9 @@ async function run() {
  }
  let indexId, bound=false, clicked=false, failed=false
  let done,fail
+ let capture=false
+ let stopped,stopFail
+ const completed=new Promise((resolve,reject)=>{stopped=resolve;stopFail=reject})
  const hit=new Promise((resolve,reject)=>{done=resolve;fail=reject})
  debug.on('message',async data=>{
   try {
@@ -72,11 +77,37 @@ async function run() {
     console.log('paused',params.reason,JSON.stringify(loc),JSON.stringify(params.hitBreakpoints))
     if(clicked && loc.scriptId===indexId && loc.lineNumber===line) {
      assert(params.hitBreakpoints?.length)
+     if(pausedProfile) {
+      // Give WaitForDebugger time to enter its VM-thread command loop.
+      await sleep(150)
+      if(!capture) {
+       await call('Profiler.enable')
+       await call('Profiler.setSamplingInterval',{interval:500})
+       await call('Profiler.start')
+       capture=true
+      } else {
+       const {profile}=await call('Profiler.stop')
+       assert(profile?.nodes?.length && profile?.samples?.length,'no protocol samples')
+       for(const {callFrame:f} of profile.nodes) {
+        if(!f.url?.endsWith('/pages/Index.ts') || f.lineNumber<1) continue
+        const entry=map.findEntry(f.lineNumber-1,Math.max(0,f.columnNumber-1))
+        if(!entry.originalSource?.endsWith('/pages/Index.ets')) continue
+        f.url='entry/src/main/ets/pages/Index.ets'
+        f.lineNumber=entry.originalLine+1
+        f.columnNumber=entry.originalColumn+1
+       }
+       console.log('protocol profile',profile.tid,profile.samples.length)
+       writeFileSync(join(tmp,'devprobe.json'),JSON.stringify(profile),{flag:'wx',mode:0o600})
+       await call('Debugger.resume')
+       stopped()
+       return
+      }
+     }
      await call('Debugger.resume')
      done()
     } else await call('Debugger.resume')
    }
-  } catch(e) {failed=true;fail(e)}
+  } catch(e) {failed=true;fail(e);if(capture) stopFail(e)}
  })
  await call('Runtime.enable')
  await call('Debugger.enable')
@@ -100,16 +131,24 @@ async function run() {
   assert(log.includes('tap=1'),'missing click after resume')
   console.log('resumed tap=1')
   if(profilePath) {
-   await call('Debugger.disable')
-   assertFocus()
-   shell('uitest uiInput click 540 1667')
+   if(!pausedProfile) {
+    await call('Debugger.disable')
+    assertFocus()
+    shell('uitest uiInput click 540 1667')
+   }
    for(let i=0;i<30;i++) {
-    if(shell('hilog -x -P '+pid+' -T DevProbe').includes('cpu done 71743')) break
+    if(shell('hilog -x -P '+pid+' -T DevProbe').includes(checksum)) break
     await sleep(150)
    }
+   if(pausedProfile) {
+    assertFocus()
+    shell('uitest uiInput click 540 1667')
+    await completed
+    await sleep(400)
+   }
    const status=shell('hilog -x -P '+pid+' -T DevProbe')
-   assert(status.includes('tap=2') && status.includes('cpu done 71743'),'missing workload')
-   console.log('cpu done 71743')
+   assert(status.includes('tap=2') && status.includes(checksum),'missing workload')
+   console.log(checksum)
    assert.equal(shell('pidof org.panther.devprobe'),pid)
   }
  }

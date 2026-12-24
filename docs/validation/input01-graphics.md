@@ -46,3 +46,32 @@ switch2 中 8 次切换全部获焦。每次取命令前 uptime 起 800 ms 内�
 任一通道变化超过 40 的像素在 540×1200 和 270×600 分别有 117 和 27 个，
 全部位于计数数字区域。证明磁盘快照随应用内容更新。最近任务卡片实际显示、点击返回和截图延迟仍待验证。
 结束后卸载了本轮安装的 DevProbe。
+
+## 静止画面的 TE 引脚中断
+
+从仓库根目录执行，使用 cadence-build.sh 生成的 mode。初始档位须为 90。
+先切 60 预热，避免长期静止后中断被关闭。每次切档后等一秒，再取两个约一秒的区间。
+
+```sh
+sh tools/graphics/irq.sh "$SERIAL" > out/p2-input01/irq3.log
+python3 tools/graphics/irq.py out/p2-input01/irq3.log
+```
+
+|RS 与面板请求 Hz|GPIO IRQ/s|te_count/s|完成帧增量|
+|---:|---:|---:|---:|
+|90|60.98|60.49|0|
+|60|60.10|60.10|0|
+|90|60.87|60.39|0|
+
+三组 op_hz 均为 90，DSIM hs_clock 读数 1102。force_te_on 为 0。
+exynos_drm_decon.c 的 decon_request_te_irq 注册 GPIO 上升沿中断，
+decon_te_irq_handler 递增 te_cnt 并通知 DRM。对照 /proc/interrupts 的 gpp0 3
+exynos-crtc-0，汇总 8 个 CPU。两计数源来自同一中断，读取有时差。
+irq.log、irq2.log 首轮静止太久出现中断停计，未用于计算。irq3.log 显示退出已恢复 90。
+无连续应用绘制时 IRQ 仍只有约 60 Hz，单独优化应用绘制无法解决这项异常。
+
+启动日志显示 s6e3fc3-p10 上报未知版本 0x1c，debugfs rev 为 2147483648。
+pantah-stock 的 samsung/panel/panel-samsung-drv.c 对未知版本使用 PANEL_REV_LATEST。
+panel-samsung-s6e3fc3-p10.c 中 change_frequency 按目标频率发 0x60 和 0xF7，
+此处无版本判断。尚不能区分面板自身限制、初始化差异或信号传递问题。
+保留原驱动，未尝试改写面板寄存器。下步需要同面板原厂驱动的 TE 对照或该版本面板时序资料。

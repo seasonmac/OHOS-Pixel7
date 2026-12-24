@@ -13,7 +13,16 @@ static void sample(Sensor_Event *event)
     if (OH_SensorEvent_GetType(event, &type) ||
         OH_SensorEvent_GetTimestamp(event, &timestamp) ||
         OH_SensorEvent_GetData(event, &v, &n) || !v) return;
-#ifdef OPTICAL
+#ifdef PANEL_SWEEP
+    if (type != SENSOR_TYPE_AMBIENT_LIGHT || n != 3) return;
+    FILE *f = fopen("/sys/class/backlight/panel0-backlight/actual_brightness", "r");
+    int panel = -1;
+    if (f) {
+        if (fscanf(f, "%d", &panel) != 1) panel = -1;
+        fclose(f);
+    }
+    printf("als %" PRId64 " %d %.7f\n", timestamp, panel, v[0]);
+#elif defined(OPTICAL)
     if ((type == SENSOR_TYPE_PROXIMITY && n == 1) || (type == SENSOR_TYPE_AMBIENT_LIGHT && n == 3)) {
         printf("sample %d %" PRId64 " %u %.7f\n", type, timestamp, n, v[0]);
     }
@@ -38,7 +47,9 @@ int main(void)
         printf("sensor %d %.127s\n", type, name);
     }
     OH_Sensor_DestroyInfos(infos, count);
-#ifdef OPTICAL
+#ifdef PANEL_SWEEP
+    Sensor_Type types[] = {SENSOR_TYPE_AMBIENT_LIGHT};
+#elif defined(OPTICAL)
     Sensor_Type types[] = {SENSOR_TYPE_AMBIENT_LIGHT, SENSOR_TYPE_PROXIMITY};
 #else
     Sensor_Type types[] = {SENSOR_TYPE_ACCELEROMETER, SENSOR_TYPE_GYROSCOPE,
@@ -61,7 +72,11 @@ int main(void)
         active[i] = !rc;
         if (rc) result = 6;
     }
+#ifdef PANEL_SWEEP
+    sleep(22);
+#else
     sleep(6);
+#endif
     for (int i = 0; i < N; i++) {
         if (active[i]) {
             int rc = OH_Sensor_Unsubscribe(ids[i], users[i]);

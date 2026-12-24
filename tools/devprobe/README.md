@@ -87,3 +87,7 @@ python3 tools/graphics/rotation.py "$OUT/rotation.log"
 点击圆点区域中的 Touch pad，测试双指缩放、三指滑动。Auto rotate
 仅修改本应用窗口的方向策略，并订阅重力传感器。Portrait 停止订阅并恢复竖屏。
 详见[操作步骤和仪器读数](../../docs/validation/touch-rotation01.md)。
+
+## 光感和距离
+
+冷启动时为 EntryAbility 传入 `--ps probe optical` 以进入黑白背景测试，整个过程约 16 秒。结束或切后台时退订。启动参数只在 onCreate 处理，复测前先停止本次安装的 DevProbe。无参数时仍进入 Index。参见[固定背光测试](../../docs/validation/optical01.md#显示内容对照度的影响)。

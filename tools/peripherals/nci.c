@@ -1,4 +1,4 @@
-// ST21NFC NCI 2.x control-plane probe. No RF discovery or configuration writes.
+// ST21NFC NCI 2.x control-plane probe. No RF discovery. Default mode sends no configuration writes.
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -73,6 +73,46 @@ static int initialize(int fd, uint8_t *buf, long start)
     return pos == end ? 0 : -1;
 }
 
+#ifdef TEST_DURATION
+#include "../../ports/phone/nfc/duration.h"
+
+static int exchange(int fd, const uint8_t *cmd, size_t count, uint8_t *rsp)
+{
+    return write(fd, cmd, count) == (ssize_t)count ? packet(fd, rsp, 0x40, cmd[1], 1) : -1;
+}
+
+static int check_duration(int fd, uint8_t *buf, long start)
+{
+    uint16_t original, observed;
+    if (initialize(fd, buf, start) || get_duration(fd, exchange, &original)) return 8;
+    printf("original_ms=%u\n", original);
+    if (original > 60000) return 8;
+    uint16_t target = original + 10;
+    int ok = ensure_duration(fd, exchange, target) == 1;
+    printf("test_ms=%u verified=%d\n", target, ok);
+    if (ok) {
+        start = millis();
+        int cleared = reset(fd, buf);
+        ok = cleared >= 0 && !initialize(fd, buf, start) && !get_duration(fd, exchange, &observed);
+        if (ok) {
+            start = millis();
+            int changed = ensure_duration(fd, exchange, target);
+            printf("after_reset_ms=%u replay=%d elapsed_ms=%ld\n", observed, changed, millis()-start);
+            ok = changed == (observed != target) && ensure_duration(fd, exchange, target) == 0;
+        }
+    }
+    int restored = ensure_duration(fd, exchange, original);
+    if (restored < 0 || get_duration(fd, exchange, &observed) || observed != original) {
+        puts("restore failed");
+        return 9;
+    }
+    printf("restored_ms=%u\n", observed);
+    if (reset(fd, buf) < 0 || !ok) return 10;
+    puts("DURATION_OK");
+    return 0;
+}
+#endif
+
 int main(void)
 {
     setbuf(stdout, NULL);
@@ -85,6 +125,10 @@ int main(void)
     if (packet(fd, buf, 0x60, 0, 5)) return 3;
     printf("boot trigger=%u version=%02x\n", buf[3], buf[5]);
     if (buf[5] != 0x20 || buf[3] != 1 || buf[2] != 5 + buf[7]) return 4;
+#ifdef TEST_DURATION
+    int rc = check_duration(fd, buf, start);
+    return close(fd) ? 6 : rc;
+#else
     int cleared = 0;
     for (int i = 0; i < 2; ++i) {
         int status = initialize(fd, buf, start);
@@ -97,4 +141,5 @@ int main(void)
     puts("INIT_OK");
     printf("config_resets=%d\n", cleared);
     return cleared ? 7 : 0;
+#endif
 }

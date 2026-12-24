@@ -83,3 +83,27 @@ bash tools/peripherals/nci.sh "$serial" out/p1-peripherals/nci-new
 # 等待控制器空闲后检查状态
 hdc -t "$serial" shell cat /sys/bus/i2c/devices/8-0008/power_stats
 ```
+
+## NFC 复位后参数恢复
+
+2026-12-25，bus01，启动 6ad134d8。用 NCI 的 TOTAL_DURATION 验证一个运行时参数，单位毫秒，参考 [NCI 参数说明](https://www.nxp.com/docs/en/application-note/AN13892.pdf#page=34)。没有开启 RF 发现。默认探针仍只检查初始化和配置保留。显式使用 --duration 才会短暂改变轮询周期，须在控制器空闲且无服务占用时运行。
+
+[参数恢复代码](../../ports/phone/nfc/duration.h) 在控制器初始化后读取参数 0x00，仅在当前值不同于目标值时下发 CORE_SET_CONFIG，检查响应状态、失败参数数目，再用 CORE_GET_CONFIG 核对结果。读失败时不写，目标值相同时不重复下发。调用方负责串行化和分离异步通知。当前由独立探针调用，尚未接入系统服务。
+
+| out/p1-peripherals 下的记录 | 初值 | 写入并回读 | 复位后读值 | 重新写入并回读 | 恢复操作耗时 | 结束前核对原值 |
+|---|---:|---:|---:|---:|---:|---:|
+| duration1/run.log | 1000 | 1010 | 1000 | 1010 | 5 ms | 1000 |
+| duration2/run.log | 1000 | 1010 | 1000 | 1010 | 7 ms | 1000 |
+| duration3/run.log | 1000 | 1010 | 1000 | 1010 | 4 ms | 1000 |
+
+耗时从调用 ensure_duration 到返回，包含读值、写入与回读，不含复位及初始化。三次都收到 config=1，原生配置保留仍失败。三轮均验证了恢复后再调用无需写入，随后恢复原值、读回并复位。duration-power.log 显示控制器已空闲，读写器模式进入计数为零。没有验证其他参数、持久保存、应用读卡或模拟卡。
+
+```bash
+bash tools/peripherals/nci.sh "$serial" out/p1-peripherals/duration-new --duration
+```
+
+有效记录需同时包含 test_ms 对应 verified=1、复位后读值、replay 结果、与 original_ms 一致的 restored_ms、DURATION_OK 和 rc=0。发生超时或中断时不能假设已恢复。
+
+### 系统服务缺口
+
+在本机产品配置中未见显式 nfc 组件，真机 /system 和 /vendor 按文件名检索仅发现 st21nfc.ko，hidumper 未列出 NFC 服务。公开上游 [组件清单](https://github.com/openharmony/communication_nfc/blob/master/bundle.json) 列出服务、SA 配置和应用接口，[默认适配器](https://github.com/openharmony/communication_nfc/blob/master/services/src/nci_adapter/nci_native_default/BUILD.gn) 依赖 SN100x 协议栈。需按服务器实际源码版本核对默认协议栈与 ST 的兼容性及 [NFC HDI 生命周期](https://github.com/openharmony/drivers_interface/blob/master/nfc/v1_0/INfcInterface.idl)。本轮没有修改系统能力声明，也未验证上游 master 与本机版本一致。

@@ -70,3 +70,51 @@ int main(int argc, char **argv) {
                     run = subprocess.run([exe, mode], text=True, capture_output=True)
                     self.assertEqual(run.returncode, expected, run.stdout+run.stderr)
                     self.assertEqual('INIT_OK' in run.stdout, expected in (0, 7))
+
+    def test_duration_restore(self):
+        source = r'''
+#include <assert.h>
+#include <string.h>
+#include "duration.h"
+static unsigned requests, writes, fault;
+static uint16_t current = 1000;
+static int transact(int fd, const uint8_t *cmd, size_t count, uint8_t *rsp) {
+    assert(fd == 9);
+    ++requests;
+    if (fault == 1) return -1;
+    if (count == 5) {
+        assert(!memcmp(cmd, "\x20\x03\x02\x01\x00", 5));
+        uint8_t data[] = {0x40, 3, 6, 0, 1, 0, 2, (uint8_t)current, (uint8_t)(current >> 8)};
+        if (fault == 2) data[5] = 1;
+        if (fault == 3) data[2] = 5;
+        memcpy(rsp, data, sizeof data);
+        return 0;
+    }
+    assert(count == 8 && !memcmp(cmd, "\x20\x02\x05\x01\x00\x02", 6));
+    ++writes;
+    uint8_t ack[] = {0x40, 2, 2, 0, 0};
+    if (fault == 4) ack[3] = 1;
+    if (!fault) current = cmd[6] | (cmd[7] << 8);
+    memcpy(rsp, ack, sizeof ack);
+    return 0;
+}
+int main(void) {
+    assert(ensure_duration(9, transact, 1000) == 0 && requests == 1 && !writes);
+    assert(ensure_duration(9, transact, 1010) == 1 && current == 1010 && writes == 1);
+    current = 1000;
+    assert(ensure_duration(9, transact, 1010) == 1 && current == 1010 && writes == 2);
+    assert(ensure_duration(9, transact, 1010) == 0 && writes == 2);
+    assert(ensure_duration(9, transact, 1000) == 1 && current == 1000 && writes == 3);
+    for (fault = 1; fault <= 5; ++fault) {
+        assert(ensure_duration(9, transact, 1010) == -1);
+        assert(current == 1000);
+    }
+    assert(writes == 5);
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp)/'duration'
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
+                            '-I', ROOT/'ports/phone/nfc', '-x', 'c', '-', '-o', exe],
+                           input=source, text=True, check=True)
+            subprocess.run([exe], check=True)

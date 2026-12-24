@@ -6,12 +6,13 @@
 
 | 项目 | 状态 | 下一次验收 |
 |---|---|---|
+| A 槽启动确认 | [r2 已确认，重启后计数保持](validation/boot-r2.md) | 后续镜像独立验收，B 槽仍不可启动 |
 | HAP 构建 | 离线通过 | SDK 23 debug HAP、ArkTS 字节码、源码映射、模拟设备签名及验签通过 |
 | HDC 应用开发 | [r2 真机通过，含重启和卸载重装](validation/debug-r2.md) | 运行 [DevProbe](../tools/devprobe/README.md)，验证安装、启动、触控、日志、断点、卸载 |
 | Wi-Fi 和热点 | [连续三次 ARP 检查通过，开关重连有一次慢恢复](validation/development-1224.md#p1-更新镜像后的-wi-fi-重连) | 定位重复驱动重启，验证 AP 掉线后视频恢复和热点客户端 |
 | 扬声器、麦克风、蓝牙和 BLE | 静音播放至 PCM 已测，可闻输出及采集待测 | 录音回放，切换耳机和扬声器，验证音量、重连及 BLE 扫描和连接 |
 | 触控、按键、振动、传感器 | 四类传感器取得样本，软件点击通过 | 点击和多指滑动，旋转和亮度响应，按键事件、振动及传感器读数变化 |
-| 亮度、充电与唤醒 | 手动亮度及 5 轮息屏唤醒通过，[USB 满电读数一致](validation/development-1224.md#usb-满电读数)，深睡及实际充电待测 | 记录插拔前后充电状态、电量和温度，循环息屏唤醒，复查 HDC、音频与网络 |
+| 亮度、充电与唤醒 | 手动亮度及 5 轮息屏唤醒通过，[USB 满电读数一致](validation/development-1224.md#usb-满电读数)，[补充充电到满电已测](validation/development-1224.md#r2-usb-补充充电和充满切换)，深睡及插拔待测 | 记录插拔前后充电状态、电量和温度，循环息屏唤醒，复查 HDC、音频与网络 |
 | OTG、相机、GNSS | 待测 | 外设读写、前后摄像头拍照和录像回放、室外定位及连续轨迹 |
 | 蜂窝、通话短信、NFC、指纹 | 待测 | 准备测试 SIM、获准的测试号码及标签，验证数据与通信、读卡、用户本人录入和解锁 |
 | Mali、EGL、OpenGL ES、Vulkan、WebGL | [GLES 离屏绘制、Vulkan 计算、ArkWeb 回读通过](validation/development-1224.md#p2-原生渲染与-arkweb) | 验证 Vulkan 图形管线和交换链、独立浏览器、窗口恢复、HDR 上屏和 GPU 错误 |

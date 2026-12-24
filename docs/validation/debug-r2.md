@@ -31,7 +31,9 @@ DeliveryProfileToCodeSign 对调试配置提交证书。PerformCodeSignatureChec
 使用原配置，没有修改验签开关。安装后 verity-debug.log 记录 4 个 HAP 均为
 ENODATA。结果不能外推到其他 SDK、部分文件签名或完整 XPM。
 
-## 启动风险
+## 首次部署时的启动风险
+
+更新见 [r2 启动成功确认](boot-r2.md)。以下保留确认前的数据。
 
 B 槽不可启动，A 槽尚未自动标记 successful。普通 target boot -bootloader
 首次只触发重启。核对原厂 vendor_kernel_boot 中的 pixel-reboot.ko 与机上

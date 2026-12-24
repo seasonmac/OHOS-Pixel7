@@ -1,6 +1,6 @@
 # DevProbe
 
-用独立包 org.panther.devprobe 测试 ArkUI 开发流程。仅声明普通陀螺仪权限，不依赖 OHBili。Mac 需配置 DevEco Studio、OpenHarmony SDK 23 和 hdc。以下命令在仓库根目录运行。
+用独立包 org.panther.devprobe 测试 ArkUI 开发流程。仅声明陀螺仪和振动权限，不依赖 OHBili。Mac 需配置 DevEco Studio、OpenHarmony SDK 23 和 hdc。以下命令在仓库根目录运行。
 
 ```bash
 bash tools/devprobe/build.sh

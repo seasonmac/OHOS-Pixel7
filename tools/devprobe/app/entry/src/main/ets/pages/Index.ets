@@ -1,3 +1,4 @@
+import vibrator from '@ohos.vibrator'
 import webview from '@ohos.web.webview'
 import sensor from '@ohos.sensor'
 import hilog from '@ohos.hilog'
@@ -84,6 +85,16 @@ struct Index {
     }
   }
 
+  private async pulse(): Promise<void> {
+    hilog.info(0x1200, 'DevProbe', 'pulse request 160 ms')
+    try {
+      await vibrator.startVibration({ type: 'time', duration: 160 }, { usage: 'touch' })
+      hilog.info(0x1200, 'DevProbe', 'pulse accepted')
+    } catch (err) {
+      hilog.error(0x1200, 'DevProbe', 'pulse error %{public}s', JSON.stringify(err))
+    }
+  }
+
   private sweep(): void {
     if (this.running) {
       return
@@ -104,7 +115,8 @@ struct Index {
 
   build() {
     Column({ space: 26 }) {
-      Text('Pixel 7 · DevProbe').fontSize(25).fontColor('#F2FAFF')
+      Text('DevProbe · Vibrate 160 ms').fontSize(23).fontColor('#F2FAFF')
+        .id('probePulse').onClick(() => { this.pulse() })
       if (this.web) {
         Web({ src: $rawfile('webgl.html'), controller: this.browser })
           .width('100%').height(128)

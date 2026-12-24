@@ -32,3 +32,30 @@ cycle1 至 cycle6，先做三轮息屏，再做三轮亮屏。各轮保持同一
 六轮均只有一次停止、设置地址、重开。第 2、3 轮的 REQUEST 记录分别跨 813、816 ms，首个 ACK 较其他轮晚约 1.75 秒。无法从驱动日志判断延迟发生在终端、空口还是 DHCP 服务端。轮数少且顺序固定，不能归因于息屏。每轮还有 3.68–3.75 秒位于首次打开和设置地址前的停止之间，需进一步对齐扫描完成、选网和发起连接时间。
 
 StaStateMachine::SetMacToHal 每次连接都会调用 SetConnectMacAddr，mac1 至 mac6 的过滤日志用于核对连接流程。此次未复现 [之前的二次重开](development-1224.md#p1-更新镜像后的-wi-fi-重连)，不能认定慢恢复已修复。结束时 wlan0 为 up，已恢复息屏。尚未验证 AP 主动掉线、持续流媒体恢复或热点客户端。
+
+## fence01 扫描与 DHCP 分段
+
+2026-12-25，panther，OpenHarmony 7.0.0.39，6.1.162，bde5e630。Wi-Fi 服务 PID 925，bcmdhd4389，libwifi_scan_ability.z.so 与服务器 panther 构建一致，摘要前缀 0fff682b7e0d。按上文进行六轮开关，前三轮保持原息屏状态，后三轮每轮开始前 power-shell wakeup 并在前后核对 AWAKE。每轮都恢复原 AP、网关及新建 TCP 连接，只有一次设置地址和重新打开。结束时 wlan0 为 up，恢复 SLEEP。原始记录位于 out/p1-fence-wifi。
+
+|轮次|首次打开至首次停止 ms|首次扫描完成至停止 ms|首个 DHCP REQUEST 至 ACK ms|启用至 TCP 成功 ms|
+|---|---:|---:|---:|---:|
+|息屏 1|3701|80|30|5500|
+|息屏 2|3702|86|24|5600|
+|息屏 3|3635|64|25|5440|
+|亮屏 4|3648|88|52|5480|
+|亮屏 5|3637|110|31|5470|
+|亮屏 6|3669|112|1870|7290|
+
+息屏时，驱动打开至首个 WLC_E_PFN_PARTIAL_RESULT 为 1275–1319 ms，部分结果跨度 359–410 ms，最后一次部分结果到 WLC_E_PFN_SCAN_COMPLETE 仍有 1878–1943 ms。部分结果可能属于其他网络，不能据此判定原 AP 何时可用。第三轮服务日志中 ScanRequest 到 AutoConnect 约 2385 ms，随后 8 ms 出现 SetMacToHal。服务使用墙钟，未与内核时间直接相减。
+
+亮屏时，打开至 wl_run_escan 为 1288–1333 ms，随后 2226–2238 ms 出现 SCAN COMPLETE。第 5、6 轮重新打开后还有短扫描，不计入首次扫描。第 6 轮慢恢复主要增加在 DHCP 阶段，REQUEST 记录跨度 512 ms，不能从这些记录确定丢包位置。亮屏同样可能出现慢恢复。
+
+在仓库根目录复算，需用同一启动的日志。
+
+```bash
+d=out/p1-fence-wifi
+python3 tools/wifi/radio.py "$d/radio6.log" "$d"/cycle{1..6}.log
+python3 -m unittest discover -s tests -p 'test_wifi*.py'
+```
+
+当前系统 ScanService::CheckNeedFastScan 仅对手表和电视启用历史频率策略，息屏 BeginPnoScan 使用另一条路径。单独用 Shell 调用 AdvanceScan 进行当前频率对照，返回 -128，服务报 VerifyGetScanInfosPermission 拒绝，未修改授权或扫描策略。后续应在系统扫描服务中对照首次自动选网使用历史可用频点、未命中立即恢复全频扫描的效果，验证 AP 换信道和无历史记录的情况。当前未验证加速收益或 AP 断开时的持续视频恢复。

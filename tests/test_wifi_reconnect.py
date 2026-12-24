@@ -72,6 +72,34 @@ class WifiPhasesTest(unittest.TestCase):
 30.21 DHCP ACK
 """
         row = stages(LOG, radio)
+        self.assertNotIn('pfn_ms', row)
+        scan = '''24.6 WLC_E_PFN_PARTIAL_RESULT
+25.1 WLC_E_PFN_PARTIAL_RESULT
+27.2 WLC_E_PFN_SCAN_COMPLETE
+27.21 wl_cfgscan_notify_pfn_complete
+'''
+        traced = radio.replace('27.3 dhd_stop', scan+'27.3 dhd_stop')
+        self.assertEqual(stages(LOG, traced)['pfn_ms'], {
+            'open_to_first_result': 1000, 'result_span': 500,
+            'last_result_to_complete': 2100, 'complete_to_stop': 100})
+        for invalid in [traced.replace('27.2 WLC_E_PFN_SCAN_COMPLETE', '27.2 ESCAN ABORTED'),
+                        traced.replace('27.21 wl_cfgscan_notify_pfn_complete', '27.21 WLC_E_PFN_SCAN_COMPLETE'),
+                        traced.replace('25.1 WLC_E_PFN_PARTIAL_RESULT', '25.1 ESCAN ABORTED'),
+                        '1.0 PM: suspend entry\n'+traced]:
+            with self.assertRaises(ValueError):
+                stages(LOG, invalid)
+        active = '''24.9 wl_run_escan
+27.2 SCAN COMPLETE
+27.21 wl_notify_escan_complete
+'''
+        awake = radio.replace('27.3 dhd_stop', active+'27.3 dhd_stop')
+        awake = awake.replace('28.2 WLC', '27.8 wl_run_escan\n27.9 SCAN COMPLETE\n28.2 WLC')
+        self.assertEqual(stages(LOG, awake)['escan_ms'], {
+            'open_to_run': 1300, 'run_to_complete': 2300, 'complete_to_stop': 100})
+        for bad in [awake.replace('27.2 SCAN COMPLETE', '27.2 ESCAN ABORTED'),
+                    awake.replace('24.9 wl_run_escan', '24.9 WLC_E_PFN_PARTIAL_RESULT')]:
+            with self.assertRaises(ValueError):
+                stages(LOG, bad)
         self.assertEqual(row['reopens'], 1)
         self.assertEqual(row['request_span_ms'], 800)
         self.assertEqual(row['phases_ms']['to_ack'], 1800)

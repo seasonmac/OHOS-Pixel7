@@ -18,6 +18,12 @@ class PresentTest(unittest.TestCase):
             text += line(f'us[{i}]= ' + ' '.join(stamps[i:i+12]))
         text += line('presented=480 period=16623600')
         period, first, groups = times(text)
+        ten_bit = text.replace('format=37', 'format=64')
+        self.assertEqual(times(ten_bit, 64), (period, first, groups))
+        with self.assertRaises(ValueError):
+            times(ten_bit)
+        with self.assertRaises(ValueError):
+            times(text, 64)
         self.assertEqual((period, first), (16623600, 107999))
         self.assertEqual(groups, [[8000]*238, [16000]*238])
         self.assertEqual(stats(groups[1])['p95_us'], 16000)

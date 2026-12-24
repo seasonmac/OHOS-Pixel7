@@ -40,6 +40,7 @@ static void signalFrame(long long stamp, void *data) {
 static struct {
   void *window;
   uint32_t width, height;
+  VkFormat format;
 } target;
 static uint64_t now(void) {
   struct timespec t;
@@ -114,10 +115,14 @@ static void *render(void *unused) {
   VkSurfaceFormatKHR formats[64];
   n = 64;
   CHECK(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, surface, &n, formats));
-  uint32_t f = 0;
-  while (f < n && formats[f].format != VK_FORMAT_R8G8B8A8_UNORM &&
-         formats[f].format != VK_FORMAT_B8G8R8A8_UNORM)
-    f++;
+  uint32_t f = n;
+  for (uint32_t i = 0; i < n; ++i) {
+    OH_LOG_Print(LOG_APP, LOG_INFO, 0x1200, "DevFormat",
+                 "format=%{public}u space=%{public}u", formats[i].format, formats[i].colorSpace);
+    if (formats[i].format == target.format &&
+        formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
+      f = i;
+  }
   NEED(f < n);
   VkExtent2D size = caps.currentExtent;
   if (size.width == UINT32_MAX)
@@ -378,6 +383,27 @@ static void createSurface(OH_NativeXComponent *c, void *w) {
   if (OH_NativeXComponent_GetXComponentSize(c, w, &width, &height) != 0 ||
       !width || !height) {
     LOG("invalid size");
+    return;
+  }
+  char id[OH_XCOMPONENT_ID_LEN_MAX + 1];
+  memset(id, 0, sizeof(id));
+  uint64_t length = sizeof(id);
+  if (OH_NativeXComponent_GetXComponentId(c, id, &length) != 0)
+    return;
+  const VkFormat allowed[] = {
+      VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB,
+      VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_B8G8R8A8_SRGB,
+      VK_FORMAT_A2R10G10B10_UNORM_PACK32, VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+      VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R5G6B5_UNORM_PACK16};
+  target.format = VK_FORMAT_UNDEFINED;
+  for (size_t i = 0; i < sizeof(allowed) / sizeof(allowed[0]); ++i) {
+    char expected[32];
+    snprintf(expected, sizeof(expected), "vkSurface%u", (unsigned)allowed[i]);
+    if (!strcmp(id, expected))
+      target.format = allowed[i];
+  }
+  if (!target.format) {
+    LOG("invalid format id");
     return;
   }
   target.window = w;

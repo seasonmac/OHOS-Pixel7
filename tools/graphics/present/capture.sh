@@ -4,6 +4,8 @@ set -euo pipefail
 target=${1:?pass panther serial}
 out=${2:?new directory}
 mode=${3:-steady}
+format=${4:-37}
+[[ "$format" =~ ^(4|37|43|44|50|58|64|97)$ ]] || exit 2
 [[ "$mode" = steady || "$mode" = resume || "$mode" = wake ]] || exit 2
 mkdir "$out"
 phone() { hdc -t "$target" shell "$1"; }
@@ -32,10 +34,11 @@ sleep 2
 aa start -b org.panther.devprobe -a EntryAbility --ps probe present'
     fi
 fi
-phone 'aa force-stop org.panther.devprobe; power-shell wakeup; sleep 1; cat /proc/sys/kernel/random/boot_id; aa start -b org.panther.devprobe -a EntryAbility --ps probe present
+phone 'aa force-stop org.panther.devprobe; power-shell wakeup; sleep 1; cat /proc/sys/kernel/random/boot_id; aa start -b org.panther.devprobe -a EntryAbility --ps probe present --ps pixelFormat '"$format"'
 '"$interrupt"'
-sleep 9; p=$(pidof org.panther.devprobe); echo pid=$p; test -n "$p" || exit 1; grep VmRSS /proc/$p/status; hilog -x -P "$p" -T DevPresent,DevProbe,DevLife' > "$out/render.log"
+sleep 9; p=$(pidof org.panther.devprobe); echo pid=$p; test -n "$p" || exit 1; grep VmRSS /proc/$p/status; hilog -x -P "$p" -T DevPresent,DevProbe,DevLife,DevFormat' > "$out/render.log"
 tail -4 "$out/render.log"
+grep -q "swap=1080x2292 format=$format images=4" "$out/render.log"
 grep -q 'presented=480' "$out/render.log"
 focused() {
     phone "hidumper -s WindowManagerService -a '-a'|grep -E 'Focus window:|^devprobe0 '" |

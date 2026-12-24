@@ -78,3 +78,41 @@ python3 tools/graphics/present/check.py --resume "$out"/w{1,2,3}
 | 保留组件，息屏后显式拉起 | 3/3 | 52、73、35 | 238564–238884 | 17.493 / 19.797 | 1 / 3 |
 
 每种提交策略在条件渲染组有 476 个间隔，另两组各 714 个。最长 40.789 ms。条件渲染计时起点为页面显示，保留组件为原生 Surface 显示，日志精度为毫秒。两种回调层级不同，且旧方案画面不正确，不能据此声称提速。各轮完成后的 RSS 为快照。六轮均在原进程重建后提交 480 帧，采样时像素通过。收尾 dmesg 筛选未见本轮 GPU reset，测试包已卸载并息屏。未重启复测。
+
+## fence01 交换链格式
+
+2026-12-25，panther，OpenHarmony 7.0.0.39，6.1.162，启动 bde5e630。libpanther_icd.so 的 SHA-256 为 ff3a4ea88b6b2e2fa7a759dc53cf91330ef3fe8c23441a6684bda94ba4f44761。沿用上文同一套着色器和采样位置。只请求 VK_COLOR_SPACE_SRGB_NONLINEAR_KHR，检查创建时采用的确切格式，不回退到其他格式。
+
+| VkFormat | 绘制与截图 | 首次提交返回 ms | FIFO / 加 VSync 间隔 P95 ms | RSS KiB |
+|---|---|---:|---:|---:|
+| 37 R8G8B8A8_UNORM | 480 帧，五个色块通过 | 58.395 | 20.092 / 18.492 | 237908 |
+| 43 R8G8B8A8_SRGB | 480 帧，五个色块通过 | 76.216 | 14.897 / 18.844 | 236388 |
+| 43 切换恢复 | 同进程重建后 480 帧，五个色块通过 | 75.196 | 12.283 / 19.247 | 238684 |
+| 4 R5G6B5_UNORM_PACK16 | 创建交换链失败 | — | — | — |
+| 64 A2B10G10R10_UNORM_PACK32 | 两次创建交换链均失败 | — | — | — |
+
+首次提交返回从渲染线程开始计时。每组每种策略仅 238 个间隔，不据此比较格式优劣。色块为纯色，不能验证 sRGB 中间灰阶传递曲线。枚举还包含 HDR10 ST2084 和 HLG，未验证 HDR 上屏。
+
+### 失败定位
+
+4 和 64 都出现在 surface 的可选格式中，但 vkCreateSwapchainKHR 返回 -1000000000。VulkanSwapchainLayer 的 GetSwapchainGrallocUsageOHOS 返回 -11，与 [ICD 的 usage 白名单](../../performance/panther/native-vk/vkloader/native.h)一致。独立使用 OH_NativeBuffer_Alloc、1080×2292、usage 0x308 测试两轮，RGBA_8888 的 pitch 为 4352，释放返回 0。两轮 RGB_565 和 RGBA_1010102 均分配失败。GbmAllocMem 拒绝了原生格式 3 和 34。下一步需同时检查分配器格式映射、按字节对齐、ICD 对不同像素大小的导入检查及合成层通道顺序。未放宽现有校验。
+
+### 复测
+
+先按上文安装本次 WITH_VULKAN=1 的调试包。在仓库根目录执行，每轮使用新目录。以下命令保留失败结果并继续验证其他格式。原始记录在 out/p2-formats，含 f37、f43、r43、f4、f64、re64、allocator.log、buffers.log、alloc-repeat.log 和 tests.log。现场已卸载测试包，恢复息屏。
+
+```bash
+out=out/p2-formats
+mkdir -p "$out"
+for fmt in 37 43 4 64; do
+    if bash tools/graphics/present/capture.sh "$serial" "$out/f$fmt" steady "$fmt"; then
+        python3 tools/graphics/present/check.py --format "$fmt" "$out/f$fmt"
+    else
+        echo "capture failed for $fmt"
+    fi
+done
+bash tools/graphics/present/capture.sh "$serial" "$out/r43" resume 43
+python3 tools/graphics/present/check.py --resume --format 43 "$out/r43"
+# 任一原生格式分配、行跨度检查或释放失败时返回非零
+bash tools/graphics/present/buffers.sh "$serial"
+```

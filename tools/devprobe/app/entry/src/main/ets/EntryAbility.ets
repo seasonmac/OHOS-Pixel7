@@ -10,6 +10,8 @@ export default class EntryAbility extends UIAbility {
     if (want.parameters?.probe === 'optical') {
       this.page = 'pages/Optical'
     } else if (want.parameters?.probe === 'present') {
+      const format = want.parameters?.pixelFormat
+      AppStorage.setOrCreate<string>('vkFormat', typeof format === 'string' ? format : '37')
       this.page = 'pages/Present'
     } else if (want.parameters?.probe === 'video') {
       this.page = 'pages/Playback'

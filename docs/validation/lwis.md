@@ -42,3 +42,24 @@ hdc -t "$serial" shell bm uninstall -n org.panther.devprobe
 第二次启动初期约 28 秒电池状态仍为 Unknown，之后变为 Charging，电量 100%，温度 25.7 ℃。wake.log 中五次短休眠后首次 TCP 连接分别为 400、430、490、530、510 ms，原网关响应和第二次握手全部成功。与 snap02 的测试间隔较长，不作为性能优化对比。
 
 rotation.log 中四向截图尺寸符合逻辑显示，应用切换后同一进程 3217，5 次点击和 10 次 WebGL 恢复检查通过。第二次启动的内核日志中三个 EEPROM 仍有总线管理器和设备优先级 99/0 不一致告警。收尾时 24 个节点仍在，相机服务 PID 984、渲染服务 PID 978 未变。电池为 Full、100%、25.8 ℃，wlan0 为 up，已卸载测试包并恢复休眠。
+
+## fence01 传感器总线回归
+
+panther，OpenHarmony 7.0.0.39，6.1.162，启动 bde5e630，camera_service PID 1018。按原厂相机 APEX 的 panther 配置文件名对应位置，按设备树选择数据宽度。读地址参考同类传感器的识别区，广角参考 [GS201 Cheetah 只读验证](https://github.com/omamobile/omamobile/blob/main/device/cheetah/CAMERA-PLAN.md)。仅将下表作为本机测量基线，不据此推断具体商品型号。
+
+| 位置 | LWIS 节点 | I²C 地址 | 读取偏移与宽度 | 实测字 |
+|---|---|---|---|---|
+| 后置常规 | sensor-nagual | 0x3d | 0x0000 × 16 位 | 0x08e1 |
+| 前置 | sensor-dokkaebi | 0x10 | 0x0000 × 16 位 | 0x30a1 |
+| 后置广角 | sensor-sandworm | 0x1a | 0x0016、0x0017 各 8 位，高位在前 | 0x0386 |
+
+使用与内核匹配的 lwis_commands.h，在相机空闲时执行以下命令。identity 会短时上电，逐个核对设备名称、类型与关闭状态，启用后等待 20 ms，仅读上述地址，关闭后复查。默认 info 不上电。
+
+```bash
+LWIS_INCLUDE=out/p1-camera bash tools/camera/build.sh
+bash tools/camera/run.sh "$serial" info
+bash tools/camera/run.sh "$serial" identity
+bash tools/camera/run.sh "$serial" info
+```
+
+初测三轮及加入固定值断言后三轮全部一致。前后 top、CSI、三个传感器均关闭，启动与服务 PID 未变。初测前后内核 tainted 均为 4096。启动时 OIS 注册地址 0x24 报 -16，后续 probe 返回成功，防抖仍未验证。原始记录在 out/p1-camera/identity01 的 before.log、probe.log、after.log、bus.log、regression.log、final.log 与 tests.log。未写传感器寄存器、未读 EEPROM、未开流。CSI 接收、ISP、相机 HDI、应用拍照和录像仍待完成。

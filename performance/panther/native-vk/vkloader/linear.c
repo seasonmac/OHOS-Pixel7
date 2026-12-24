@@ -1,0 +1,150 @@
+// Isolated Mali test. Use only DMA-BUFs allocated by this process.
+#include <stdbool.h>
+#include "icd.c"
+#include <drm/drm.h>
+
+#define OK(call) do { int r_ = (call); if (r_) { printf("line=%d error=%d\n", __LINE__, r_); return 1; } } while (0)
+#define S(t) .sType = VK_STRUCTURE_TYPE_##t
+
+static int run(VkDevice d, VkQueue q, int card, VkFormat format, int native, int bytes, const uint32_t rgb[3])
+{
+    const int width = 1080, height = 2292;
+    int pitch = (width * bytes + 63) & ~63;
+    struct drm_mode_create_dumb dumb = {.width = pitch / bytes, .height = height, .bpp = bytes * 8};
+    OK(ioctl(card, DRM_IOCTL_MODE_CREATE_DUMB, &dumb));
+    printf("drm bpp=%u pitch=%u size=%llu\n", dumb.bpp, dumb.pitch, (unsigned long long)dumb.size);
+    if (dumb.size > INT32_MAX || dumb.pitch != pitch) return 2;
+    struct drm_prime_handle prime = {.handle = dumb.handle, .flags = DRM_CLOEXEC | DRM_RDWR};
+    OK(ioctl(card, DRM_IOCTL_PRIME_HANDLE_TO_FD, &prime));
+    struct drm_mode_destroy_dumb drop = {.handle = dumb.handle};
+    OK(ioctl(card, DRM_IOCTL_MODE_DESTROY_DUMB, &drop));
+    int size = dumb.size;
+    BufferHandle b = {.width = width, .height = height, .fd = prime.fd, .size = size, .stride = pitch, .format = native};
+    uint64_t flags;
+    VkImageUsageFlags uses = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    printf("format=%u native=%d pitch=%d\n", format, native, pitch);
+    OK(usage(d, format, uses, &flags));
+    b.usage = flags;
+    VkNativeBufferOHOS nb = {S(NATIVE_BUFFER_OHOS), .handle = (struct OHBufferHandle *)&b};
+    VkImageCreateInfo ci = {S(IMAGE_CREATE_INFO), .pNext = &nb, .imageType = VK_IMAGE_TYPE_2D,
+        .format = format, .extent = {width, height, 1}, .mipLevels = 1, .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT, .usage = uses};
+    VkImage img;
+    b.stride = pitch - 64;
+    if (image(d, &ci, NULL, &img) != VK_ERROR_INVALID_EXTERNAL_HANDLE) return 2;
+    b.stride = pitch;
+    b.size = pitch * height - 1;
+    if (image(d, &ci, NULL, &img) != VK_ERROR_INVALID_EXTERNAL_HANDLE) return 2;
+    b.size = size;
+    if (format != VK_FORMAT_R8G8B8A8_UNORM) {
+        b.format = NATIVEBUFFER_PIXEL_FMT_RGBA_8888;
+        if (image(d, &ci, NULL, &img) != VK_ERROR_INVALID_EXTERNAL_HANDLE) return 2;
+        b.format = native;
+    }
+    b.usage |= 1ULL << 11;
+    if (image(d, &ci, NULL, &img) != VK_ERROR_INVALID_EXTERNAL_HANDLE) return 2;
+    b.usage = flags;
+    OK(image(d, &ci, NULL, &img));
+    VkCommandPoolCreateInfo pci = {S(COMMAND_POOL_CREATE_INFO), .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT};
+    VkCommandPool pool;
+    OK(PROC(d, CreateCommandPool)(d, &pci, NULL, &pool));
+    VkCommandBufferAllocateInfo alloc = {S(COMMAND_BUFFER_ALLOCATE_INFO), .commandPool = pool, .commandBufferCount = 1};
+    VkCommandBuffer cmd;
+    OK(PROC(d, AllocateCommandBuffers)(d, &alloc, &cmd));
+    void *ptr = mmap(NULL, size, PROT_READ, MAP_SHARED, b.fd, 0);
+    if (ptr == MAP_FAILED) return 3;
+    int frames = format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ? 4 : 3;
+    for (int channel = 0; channel < frames; channel++) {
+        VkCommandBufferBeginInfo begin = {S(COMMAND_BUFFER_BEGIN_INFO)};
+        OK(PROC(d, BeginCommandBuffer)(cmd, &begin));
+        VkImageMemoryBarrier barrier = {S(IMAGE_MEMORY_BARRIER), .image = img,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+            .newLayout = VK_IMAGE_LAYOUT_GENERAL, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
+        PROC(d, CmdPipelineBarrier)(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+            0, 0, NULL, 0, NULL, 1, &barrier);
+        VkClearColorValue color = {.float32 = {0, 0, 0, 1}};
+        uint32_t expected;
+        if (channel == 3) {
+            color = (VkClearColorValue){.float32 = {1.0f/1023, 513.0f/1023, 1022.0f/1023, 2.0f/3}};
+            expected = 1u | (513u << 10) | (1022u << 20) | (2u << 30);
+        } else {
+            color.float32[channel] = 1;
+            expected = rgb[channel];
+        }
+        PROC(d, CmdClearColorImage)(cmd, img, VK_IMAGE_LAYOUT_GENERAL, &color, 1, &barrier.subresourceRange);
+        barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+        PROC(d, CmdPipelineBarrier)(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+            0, 0, NULL, 0, NULL, 1, &barrier);
+        OK(PROC(d, EndCommandBuffer)(cmd));
+        VkSubmitInfo submit = {S(SUBMIT_INFO), .commandBufferCount = 1, .pCommandBuffers = &cmd};
+        OK(realQueueSubmit(q, 1, &submit, VK_NULL_HANDLE));
+        OK(realQueueWaitIdle(q));
+        struct dma_buf_sync sync = {.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
+        OK(ioctl(b.fd, DMA_BUF_IOCTL_SYNC, &sync));
+        unsigned bad = 0;
+        for (int y = 0; y < height; y++) {
+            const uint8_t *row = (const uint8_t *)ptr + y * pitch;
+            for (int x = 0; x < width; x++) {
+                uint32_t value = 0;
+                memcpy(&value, row + x * bytes, bytes);
+                if (value != expected) {
+                    if (!bad) printf("first mismatch x=%d y=%d value=%x\n", x, y, value);
+                    bad++;
+                }
+            }
+        }
+        sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
+        OK(ioctl(b.fd, DMA_BUF_IOCTL_SYNC, &sync));
+        printf("channel=%d expected=%08x mismatch=%u\n", channel, expected, bad);
+        if (bad) return 4;
+    }
+    PROC(d, DestroyCommandPool)(d, pool, NULL);
+    destroyImage(d, img, NULL);
+    OK(munmap(ptr, size));
+    OK(close(b.fd));
+    return 0;
+}
+
+int main(void)
+{
+    setbuf(stdout, NULL);
+    alarm(30);
+    pthread_once(&once, open_hal);
+    if (!dev) return 1;
+    VkApplicationInfo app = {S(APPLICATION_INFO), .apiVersion = VK_API_VERSION_1_1};
+    VkInstanceCreateInfo info = {S(INSTANCE_CREATE_INFO), .pApplicationInfo = &app};
+    VkInstance instance;
+    OK(createInstance(&info, NULL, &instance));
+    uint32_t count = 1;
+    VkPhysicalDevice gpu;
+    OK(((PFN_vkEnumeratePhysicalDevices)dev->get(instance, "vkEnumeratePhysicalDevices"))(instance, &count, &gpu));
+    if (count != 1) return 1;
+    VkPhysicalDeviceProperties prop;
+    ((PFN_vkGetPhysicalDeviceProperties)dev->get(instance, "vkGetPhysicalDeviceProperties"))(gpu, &prop);
+    printf("gpu=%s\n", prop.deviceName);
+    if (strcmp(prop.deviceName, "Mali-G710")) return 1;
+    float priority = 1;
+    VkDeviceQueueCreateInfo queue = {S(DEVICE_QUEUE_CREATE_INFO), .queueCount = 1, .pQueuePriorities = &priority};
+    VkDeviceCreateInfo device = {S(DEVICE_CREATE_INFO), .queueCreateInfoCount = 1, .pQueueCreateInfos = &queue};
+    VkDevice d;
+    OK(createDevice(gpu, &device, NULL, &d));
+    VkQueue q;
+    PROC(d, GetDeviceQueue)(d, 0, 0, &q);
+    int card = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    if (card < 0) return 1;
+    int rc = run(d, q, card, VK_FORMAT_R8G8B8A8_UNORM, NATIVEBUFFER_PIXEL_FMT_RGBA_8888, 4,
+        (uint32_t[]){0xff0000ff, 0xff00ff00, 0xffff0000});
+    if (!rc) {
+        rc = run(d, q, card, VK_FORMAT_R5G6B5_UNORM_PACK16, NATIVEBUFFER_PIXEL_FMT_RGB_565, 2,
+            (uint32_t[]){0xf800, 0x07e0, 0x001f});
+        rc |= run(d, q, card, VK_FORMAT_A2B10G10R10_UNORM_PACK32, NATIVEBUFFER_PIXEL_FMT_RGBA_1010102, 4,
+            (uint32_t[]){0xc00003ff, 0xc00ffc00, 0xfff00000});
+    }
+    close(card);
+    PROC(d, DestroyDevice)(d, NULL);
+    ((PFN_vkDestroyInstance)dev->get(instance, "vkDestroyInstance"))(instance, NULL);
+    return rc;
+}

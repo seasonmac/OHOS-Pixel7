@@ -47,8 +47,28 @@ static VkResult createDevice(VkPhysicalDevice gpu,const VkDeviceCreateInfo* info
  VkResult rc=realCreateDevice(gpu,&ci,cb,out);free(ext);return rc;
 }
 #define PROC(d,n) ((PFN_vk##n)realGetDeviceProcAddr(d,"vk"#n))
+#ifdef PANTHER_EXTENDED_LINEAR
+#include <native_buffer/buffer_common.h>
+static int linearBytes(VkFormat fmt, const BufferHandle *handle) {
+ switch (fmt) {
+ case VK_FORMAT_R5G6B5_UNORM_PACK16:
+  return !handle || handle->format == NATIVEBUFFER_PIXEL_FMT_RGB_565 ? 2 : 0;
+ case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+  return !handle || handle->format == NATIVEBUFFER_PIXEL_FMT_RGBA_1010102 ? 4 : 0;
+ case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB:
+ case VK_FORMAT_B8G8R8A8_UNORM: case VK_FORMAT_B8G8R8A8_SRGB:
+  return 4;
+ default:
+  return 0;
+ }
+}
+#endif
 static VkResult usage(VkDevice d,VkFormat fmt,VkImageUsageFlags flags,uint64_t* u){
+#ifdef PANTHER_EXTENDED_LINEAR
+ if(!linearBytes(fmt,NULL))return VK_ERROR_FORMAT_NOT_SUPPORTED;
+#else
  if(fmt!=VK_FORMAT_R8G8B8A8_UNORM&&fmt!=VK_FORMAT_R8G8B8A8_SRGB&&fmt!=VK_FORMAT_B8G8R8A8_UNORM&&fmt!=VK_FORMAT_B8G8R8A8_SRGB)return VK_ERROR_FORMAT_NOT_SUPPORTED;
+#endif
  *u=0x308;return VK_SUCCESS;
 }
 static VkResult acquire(VkDevice d,VkImage img,int32_t fd,VkSemaphore sem,VkFence fence){
@@ -117,7 +137,13 @@ static VkResult image(VkDevice d,const VkImageCreateInfo *ci,const VkAllocationC
  const VkNativeBufferOHOS* nb=ci->pNext;
  if(!nb||nb->sType!=VK_STRUCTURE_TYPE_NATIVE_BUFFER_OHOS)return PROC(d,CreateImage)(d,ci,cb,out);
  const BufferHandle* b=(const BufferHandle*)nb->handle;
- if(!b||b->fd<0||b->width<=0||b->height<=0||b->stride<4LL*b->width||b->size<(int64_t)b->stride*b->height||
+#ifdef PANTHER_EXTENDED_LINEAR
+ int64_t bytes=linearBytes(ci->format,b);
+ if(!bytes || (b && b->stride % 64))return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+#else
+ const int64_t bytes=4;
+#endif
+ if(!b||b->fd<0||b->width<=0||b->height<=0||b->stride<bytes*b->width||b->size<(int64_t)b->stride*b->height||
     (b->usage&(1ULL<<11))||ci->flags&VK_IMAGE_CREATE_PROTECTED_BIT||ci->extent.width!=b->width||ci->extent.height!=b->height)
     return VK_ERROR_INVALID_EXTERNAL_HANDLE;
  VkSubresourceLayout plane={.rowPitch=b->stride};

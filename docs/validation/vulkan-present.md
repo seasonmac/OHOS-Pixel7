@@ -116,3 +116,32 @@ python3 tools/graphics/present/check.py --resume --format 43 "$out/r43"
 # 任一原生格式分配、行跨度检查或释放失败时返回非零
 bash tools/graphics/present/buffers.sh "$serial"
 ```
+
+## fence01 线性缓冲区候选
+
+2026-12-25，启动 bde5e630，OpenHarmony 7.0.0.39，6.1.162，Mali-G710。未改动手机分区和服务。上文普通 HAP 的格式 4 和 64 仍无法创建交换链。
+
+### 真机隔离验证
+
+在仓库根目录运行以下命令。使用新目录，脚本会编译原版和候选 ICD，核对原版与真机库摘要，再将静态包含候选导入代码的临时测试程序传到手机。测试结束后删除手机上的程序。
+
+```bash
+mkdir -p out/p2-linear
+bash performance/panther/native-vk/vkloader/linear.sh "$serial" out/p2-linear/check1
+```
+
+[测试程序](../../performance/panther/native-vk/vkloader/linear.c) 使用与设备分配器相同的 DRM CREATE_DUMB 和 PRIME 导出接口。只申请自身的缓冲区，不设置显示模式或扫描输出。根据每像素字节数把存储宽度对齐至 1088，保留可见尺寸 1080×2292。经候选 ICD 的 usage 和 image 路径导入，调用 vkCmdClearColorImage，等待队列完成并使用 DMA_BUF_IOCTL_SYNC 后按行回读。此处验证清屏写入与存储，未运行片段着色器、OHOS 交换链、窗口合成或 HDR 输出。
+
+| VkFormat | 原生格式 | 每行字节 | 分配字节 | 三轮回读 |
+|---|---|---:|---:|---|
+| 37 | RGBA_8888 | 4352 | 9977856 | 9 帧，零差异 |
+| 4 | RGB_565 | 2176 | 4988928 | 9 帧，零差异 |
+| 64 | RGBA_1010102 | 4352 | 9977856 | 12 帧，零差异 |
+
+每轮分别写入红、绿、蓝，格式 64 还写入 R=1、G=513、B=1022、A=2，期望值 0xbfe80401。共检查 74,260,800 个可见像素。过短行跨度、尺寸不足、受保护缓冲区及两种新增格式的错误原生格式均被拒绝。日志在 out/p2-linear/check1/test.log。未见 GPU reset，结束时 render_service PID 1017、wlan0 up、SLEEP。
+
+### 产物与边界
+
+- [ICD](../../performance/panther/native-vk/vkloader/native.h) 需要显式定义 PANTHER_EXTENDED_LINEAR。未定义时生成的原版库与真机一致。候选 SHA-256 为 a25e1d3c79dd19986b4bdd5c13357786ab3a2482f92b94de870bd5af58e40e57。
+- [分配器构建脚本](../../ports/phone/allocator/linear.sh) 在服务器 out/panther 下执行，使用同目录的模板和两份补丁。先验证原始源码并应用现有补丁，再给候选应用 [linear.patch](../../ports/phone/allocator/linear.patch)。保留原始 p0-core02/allocator 源路径生成对照，核对动态导出和对照库。服务器目录 linear.HnYbXDZB，原版 SHA-256 为 89272d5ec77e40efe7787843cdd6677db9abc07004253dce5e1ef65d057db3aa，与真机完全相同。候选为 0193c23ebdbf3c972fd0519a0d3fab214232b80377444c8f20af3f3dc8ee2022。原版和候选都保留了既有的有符号与无符号比较编译告警。
+- 候选分配器仅在服务器编译。下一步需联合部署两个候选，重复 buffers.sh、格式 4 和 64 交换链实测、截图颜色和唤醒检查，复测现有 RGBA8 与视频路径。默认构建尚未启用候选。

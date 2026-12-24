@@ -14,6 +14,7 @@ def parse(raw):
     offsets = []
     previous = []
     end_counts = []
+    torn = None
     last_count = 0
     for seq in range(1, 1001):
         header = next(lines, '')
@@ -41,19 +42,42 @@ def parse(raw):
             if not event:
                 raise ValueError('unexpected event format')
             t = int(event[1])*1000000 + int(event[2])
-            if current and t <= current[-1]:
+            if current and t <= current[-1] and not (len(current) == 1 and t < current[0]):
                 raise ValueError('duplicate or reversed timestamp')
             current.append(t)
         else:
             raise ValueError('truncated snapshot')
         if not current:
             raise ValueError('empty snapshot')
+        # debugfs may overwrite the first slot during a ring read. Only
+        # bypass a torn interior sample if both neighbours together prove
+        # its entire ordered tail and the newer event at the front.
+        if len(current) > 1 and current[0] > current[1]:
+            if not previous or torn or current[0] <= current[-1] or last_count == lo:
+                raise ValueError('invalid ring wrap')
+            torn_lo, torn_hi = lo, last_count
+            torn = current
+            end_counts.append(last_count)
+            continue
         if previous:
             if current[0] not in previous:
                 raise ValueError('no overlap between ring snapshots')
             overlap = previous[previous.index(current[0]):]
             if current[:len(overlap)] != overlap:
                 raise ValueError('inconsistent ring history')
+            if torn:
+                merged = previous + current[len(overlap):]
+                if torn[0] not in current or torn[1] not in previous:
+                    raise ValueError('unconfirmed ring wrap')
+                begin = previous.index(torn[1])
+                if merged[begin:begin+len(torn)-1] != torn[1:]:
+                    raise ValueError('inconsistent torn snapshot')
+                # Both observed tail and overwritten head must fit
+                # inside the torn sample's counter bracket.
+                base = len(times) - len(previous)
+                offsets.append((torn_lo - (base + begin + len(torn) - 1),
+                                torn_hi - (base + merged.index(torn[0]) + 1)))
+                torn = None
             times.extend(current[len(overlap):])
         else:
             times.extend(current)
@@ -62,6 +86,8 @@ def parse(raw):
         end_counts.append(last_count)
     else:
         raise ValueError('too many snapshots')
+    if torn:
+        raise ValueError('torn final snapshot')
     offset = max(x for x, _ in offsets)
     if offset != min(y for _, y in offsets):
         raise ValueError('counter offset inconsistent or ambiguous')
@@ -139,9 +165,11 @@ cd /sys/kernel/debug/dri/0/crtc-0
 for i in $(seq 1 21); do
   read up rest < /proc/uptime
   echo TE "$i" "$up" $(cat te_count)
-  echo SAMPLE "$i" $(cat frame_done_count)
+  read count < frame_done_count
+  echo SAMPLE "$i" "$count"
   grep DECON_FRAMEDONE event
-  echo END "$i" $(cat frame_done_count)
+  read count < frame_done_count
+  echo END "$i" "$count"
   sleep 0.2
 done
 echo COMPLETE""")

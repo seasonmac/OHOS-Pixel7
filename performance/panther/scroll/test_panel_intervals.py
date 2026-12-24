@@ -55,3 +55,15 @@ class PanelTest(unittest.TestCase):
         self.assertIsNone(analyze(legacy, 60)['long_percent'])
         with self.assertRaises(ValueError):
             analyze(raw.replace('TE 2 ', 'TE 1 '), 60)
+
+    def test_torn_ring_needs_complete_independent_overlap(self):
+        head = sample(1, 4, 4, [1, 2, 3, 4])
+        tail = sample(3, 8, 8, [4, 5, 6, 7, 8])
+        def trace(ids, end=tail):
+            return head + sample(2, 5, 7, ids) + end + 'COMPLETE'
+        self.assertEqual(parse(trace([7, 3, 4, 5])), list(range(1000005, 1000009)))
+        for ids in ([9, 3, 4, 5], [7, 3, 5], [7, 3, 4, 3], [7, 3, 4, 7]):
+            with self.assertRaises(ValueError):
+                parse(trace(ids))
+        with self.assertRaises(ValueError):
+            parse(trace([7, 3, 4, 5], ''))

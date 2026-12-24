@@ -305,7 +305,7 @@ def versions(elf):
     raise ValueError('missing symbol CRC table')
 
 
-def check_drivers(out, k):
+def check_drivers(out, k, *, extra_modules=None):
     modules = dict(READER['modules'](READER['ramdisk'](out/'init_boot.img')))
     pixel_reclaim.verify_layout(modules['vh_sched.ko'], modules['pixel_stat_mm.ko'])
     require(len(modules) == 81, 'early modules')
@@ -314,11 +314,14 @@ def check_drivers(out, k):
     with tempfile.TemporaryDirectory() as tmp:
         tool('debugfs', '-R', 'rdump /modules .', out/'vendor.img', cwd=tmp)
         vendor = {p.name: p.read_bytes() for p in (Path(tmp)/'modules').glob('*.ko')}
-    require(len(vendor) == 49 and not modules.keys() & vendor.keys(), 'vendor modules')
+    extra_modules = extra_modules or {}
+    for name, expected in extra_modules.items():
+        require(name in vendor and SHA(vendor[name]).hexdigest() == expected, 'unexpected module '+name)
+    require(len(vendor) == 49 + len(extra_modules) and not modules.keys() & vendor.keys(), 'vendor modules')
     require(SHA(vendor['mali_kbase.ko']).hexdigest() == pixel_mali.FIXED, 'CSF module')
     modules.update(vendor)
     names = {name[:-3].replace('-', '_') for name in modules}
-    require(names == set((BASE/'phone162.modules').read_text().split()), 'loaded module set')
+    require(names == set((BASE/'phone162.modules').read_text().split()) | {n[:-3].replace('-', '_') for n in extra_modules}, 'loaded module set')
     exports = {name.decode() for data in modules.values()
                for name in re.findall(rb'__ksymtab_([a-zA-Z_][a-zA-Z0-9_]*)\0', data)}
     for name, data in sorted(modules.items()):

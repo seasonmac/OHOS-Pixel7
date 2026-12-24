@@ -60,7 +60,7 @@ def build(current, lp, artifacts, driver, expected, dest):
     assemble(current, lp, artifacts, dest, R2, changes, 'capture.json')
 
 
-def assemble(current, lp, artifacts, dest, hashes, changes, manifest, *, executables=()):
+def assemble(current, lp, artifacts, dest, hashes, changes, manifest, *, executables=(), extra_modules=None):
     check_kernel(artifacts, read_hashes(BASE/'phone162.sha256'))
     for name, sha in hashes.items():
         require_hash(current/name if name != 'lp.bin' else lp, sha)
@@ -72,10 +72,13 @@ def assemble(current, lp, artifacts, dest, hashes, changes, manifest, *, executa
         for name in [p+'.img' for p in PARTS] + ['init_boot.img']:
             shutil.copyfile(current/name, out/name)
             require_hash(out/name, hashes[name])
+        additions = {'/vendor/modules/'+name for name in (extra_modules or {})}
         entries = {}
         for path, transform, label in changes:
             part = path.split('/')[1]
             old = tool('debugfs', '-R', 'cat '+inside(part, path), out/(part+'.img'))
+            if path in additions:
+                require(not old, 'module already exists '+path)
             new = transform(old)
             target = work/path[1:]
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -85,7 +88,7 @@ def assemble(current, lp, artifacts, dest, hashes, changes, manifest, *, executa
         for part in ('system','vendor'):
             img = out/(part+'.img')
             if any(path.startswith('/'+part+'/') for path in entries):
-                install(img, part, work, entries)
+                install(img, part, work, entries, additions=additions)
             tool('e2fsck', '-fn', img)
             for path, item in entries.items():
                 if not path.startswith('/'+part+'/'):
@@ -95,7 +98,7 @@ def assemble(current, lp, artifacts, dest, hashes, changes, manifest, *, executa
                 info = tool('debugfs','-R','stat '+dst,img)
                 require(item['label'].encode() in info and ('Mode:  '+item['mode'][-4:]).encode() in info and
                         b'User:     0   Group:     0' in info, 'metadata '+path)
-        drivers = check_drivers(out.resolve(), artifacts)
+        drivers = check_drivers(out.resolve(), artifacts, extra_modules=extra_modules)
         require(drivers['rfkill.ko']['sha256'] == digest(artifacts/'rfkill.ko'), 'rfkill')
         blob = lp.read_bytes()
         super_image(out, blob, geometry(blob))

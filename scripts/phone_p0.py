@@ -42,7 +42,7 @@ def debug(img, commands, work, write=False):
     return proc.stdout
 
 
-def install(img, part, inputs, entries):
+def install(img, part, inputs, entries, *, additions=()):
     # Only accept paths in the pinned manifest. Never touch the original image.
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -62,7 +62,7 @@ def install(img, part, inputs, entries):
                 name = 'file'+str(len(commands))
                 (work/name).symlink_to(src.resolve())
                 # New files have no inode in the original reference.
-                if path not in NEW:
+                if path not in NEW and path not in additions:
                     commands.append('rm '+dst)
                 commands.append(f'write {name} {dst}')
             label = 'label'+str(len(commands))

@@ -1,0 +1,12 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/../.."
+sdk=${OHOS_NATIVE_HOME:-"$HOME/Library/OpenHarmony/Sdk/23/native"}
+mkdir -p out/p1-camera
+"$sdk/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" -O2 \
+    -Wall -Wextra -Werror tools/camera/list.cpp -lohcamera -o out/p1-camera/list
+if [[ -n ${LWIS_INCLUDE:-} ]]; then
+    LC_ALL=C shasum -a 256 "$LWIS_INCLUDE/lwis_commands.h" |grep -q '^bea220cdbfbf5aa62220b35378ef0c2b5f1ce34ad06334f100e7bdd255aa6fe3 '
+    "$sdk/llvm/bin/clang" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" -O2 \
+        -Wall -Wextra -Werror -I"$LWIS_INCLUDE" tools/camera/info.c -o out/p1-camera/info
+fi

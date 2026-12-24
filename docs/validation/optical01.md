@@ -38,3 +38,34 @@ super SHA-256 为 `ddb460935155872f7ae2b28539efa01cdb571e7fe8ec8774fd1928b49af06
 ### 不重新刷写的重启复测
 
 经 bootloader 重启，确认 A 槽 successful。启动 81ef725f 的 sdk3/1.log 至 3.log 每轮均为 43 个有效照度样本，范围依次为 19.94–20.14、20.04–20.32、3.22–20.14 lux。距离每轮一个初值 5。六次订阅共取得 258 个照度样本，启停全部成功。after.log 确认版本及退订后只剩重力通道。
+
+## 自动亮度与唤醒
+
+2026-12-25，optical02，启动 81ef725f。真机 Settings.hap 的 screenAndBrightness 页面显示手动亮度与屏幕分辨率，未见自动开关。服务器 applications/standard/settings 的 BrightnessComponent 与该 HAP 页面不同。以下直接使用系统 DisplayPowerMgrClient，设置应用入口仍待适配。
+
+在已构建 power-shell 的服务器 OHOS 树执行以下操作。只生成独立工具。
+
+```sh
+d=$(mktemp -d out/panther/auto.XXXXXXXX)
+# 将本仓 tools/power 下 auto.cpp 和 build_auto.py 复制进上述目录
+python3 "$d/build_auto.py"
+sha256sum "$d/auto-test"
+```
+
+将工具取回 Mac 的 out/p1-als/auto-test，核对两端摘要。本次为 3709cacf8004cfcd97f10ddfb4f49bc5c182a8d98cae43b30f3f52c92dc90b10。初始条件为自动关闭、正常亮屏后设备亮度与配置相同、无其他环境光订阅。运行期间保持设备空闲。工具会唤醒屏幕，试验时临时启用自动调节 12 秒并由设备端恢复手动值。若自动本来开启则拒绝试验。意外中断需复查设置。
+
+```bash
+set -o pipefail
+bash tools/power/run_auto.sh "$serial" out/p1-als/auto-test --trial | tee out/p1-als/trial.log
+bash tools/power/run_auto.sh "$serial" out/p1-als/auto-test --cycle | tee out/p1-als/cycle.log
+```
+
+下表每项为设置值 / 设备值 / 面板 actual_brightness，日志位于 out/p1-als。三轮初始和结束均为 179 / 179 / 2521，自动模式关闭，退订后只余重力。
+
+| 日志 | 第 1 秒 | 第 12 秒 | 环境光订阅 |
+|---|---|---|---|
+| auto1.log | 30 / 30 / 418 | 30 / 30 / 418 | 亮屏开启，结束释放 |
+| auto2.log | 29 / 28 / 401 | 7 / 7 / 96 | 亮屏开启、息屏释放、唤醒重建、结束释放 |
+| auto3.log | 29 / 28 / 401 | 7 / 7 / 96 | 同上，完整脚本复测通过 |
+
+两轮唤醒后的亮度均显著低于首次启用，需在固定外部照度下同步采集 lux 和背光，排查屏幕自发光、滤波和唤醒首样本影响。当前仅确认系统自动调节及订阅生命周期，未验亮度曲线、物理屏幕亮度或深睡。测试结束另行确认设置为手动 179，恢复原息屏状态。

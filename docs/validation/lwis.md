@@ -17,7 +17,7 @@ info-live.log、installed.log、reboot.log 分别记录临时加载、刷后、�
 
 arkts.log 记录 lwis01 上普通调试 HAP 三次独立冷启动，均获焦并返回 count=0 front=0 back=0。CameraService 报 camera_host_proxy 获取远端对象失败、Failed to get ICameraHost。HdfDeviceServiceManager -query 列出 10 个用户态 host、12 个服务，未列出相机 host 服务。下一步需接入相机 HDI 及可驱动 GS201 LWIS 的采集和 ISP 管线。仅注册虚拟设备或复用 MFC 节点不能证明成像。
 
-另有独立故障。snap02 的原生 shell 探针三次创建和释放 CameraManager 成功，枚举返回 7400101、count=0，正常退出时三次 SIGSEGV，见 list.log 和对应 cppcrash 8740、8758、8775。日志包含 Invalid camera size，源码 camera_manager_impl.cpp 在列表为空时返回 CAMERA_INVALID_ARGUMENT。退出栈为 RefBase::DecStrongRef、__funcs_on_exit、exit。尚未定位导致析构出错的对象，未在新镜像重复触发。应用测试没有沿用此命令，不能据此认定已修复。
+另有独立故障。snap02 的原生 shell 探针三次创建和释放 CameraManager 成功，枚举返回 7400101、count=0，正常退出时三次 SIGSEGV，见 list.log 和对应 cppcrash 8740、8758、8775。日志包含 Invalid camera size，源码 camera_manager_impl.cpp 在列表为空时返回 CAMERA_INVALID_ARGUMENT。退出栈为 RefBase::DecStrongRef、__funcs_on_exit、exit。后续在 lwis01 复现并定位到图形库的重复全局对象，见 [fence01 修复和复测](fence.md)。
 
 ## 复现
 

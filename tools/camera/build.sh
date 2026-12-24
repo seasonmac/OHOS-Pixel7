@@ -10,3 +10,9 @@ if [[ -n ${LWIS_INCLUDE:-} ]]; then
     "$sdk/llvm/bin/clang" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" -O2 \
         -Wall -Wextra -Werror -I"$LWIS_INCLUDE" tools/camera/info.c -o out/p1-camera/info
 fi
+"$sdk/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" -O2 \
+    -Wall -Wextra -Werror tools/camera/fence.cpp -Wl,--no-as-needed -lohcamera -ldl -o out/p1-camera/fence-probe
+# Force the opposite dependency order relative to the regular Camera NDK app.
+"$sdk/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" -O2 \
+    -Wall -Wextra -Werror tools/camera/fence.cpp -Wl,--no-as-needed -lnative_fence -lohcamera -ldl \
+    -o out/p1-camera/fence-first

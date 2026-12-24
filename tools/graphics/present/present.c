@@ -56,7 +56,14 @@ static int compare_us(const void *a, const void *b) {
 }
 #endif
 
+#if AV_CLOCK
+#include "audio_clock.h"
+#endif
+
 static void *render(void *unused) {
+#if AV_CLOCK
+  SilentClock audio = {0};
+#endif
   (void)unused;
   OH_NativeVSync *vs = NULL;
   bool initialized = false;
@@ -271,20 +278,37 @@ static void *render(void *unused) {
   initialized = true;
   vs = OH_NativeVSync_Create("DevPresent", 10);
   NEED(vs);
+#if AV_CLOCK
+  CHECK(prepareClock(&audio));
+#endif
 #if VK_SOAK
   uint64_t previous = 0, intervals[300];
   for (uint32_t j = 0; j < 18000; j++) {
-    {
 #else
-  // Counterbalance the two submission policies in one surface lifetime.
   uint64_t times[480];
   for (uint32_t j = 0; j < 480; j++) {
-    if (j >= 120 && j < 360) {
 #endif
+    // Ordinary scans alternate policies. Continuous and A/V runs pace every frame.
+#if !VK_SOAK && !AV_CLOCK
+    if (j >= 120 && j < 360)
+#endif
+    {
       struct timespec deadline;
       CHECK(clock_gettime(CLOCK_REALTIME, &deadline));
       deadline.tv_sec++;
+#if !AV_CLOCK || AUDIO_OVERLAP
       CHECK(OH_NativeVSync_RequestFrame(vs, signalFrame, NULL));
+#endif
+#if AV_CLOCK
+      // In the control run, defer the VSync request until audio has started.
+      if (j == AUDIO_DELAY_FRAMES) {
+        CHECK(launchAudio(&audio));
+        LOG("audio_start=%{public}u", j);
+      }
+#endif
+#if AV_CLOCK && !AUDIO_OVERLAP
+      CHECK(OH_NativeVSync_RequestFrame(vs, signalFrame, NULL));
+#endif
       CHECK(sem_timedwait(&tick, &deadline));
     }
     if (atomic_load(&stop))
@@ -360,6 +384,10 @@ static void *render(void *unused) {
     }
 #else
     times[j] = now() - start;
+#if AV_CLOCK
+    if ((j+1) % 12 == 0 && j >= AUDIO_DELAY_FRAMES+5)
+      CHECK(readClock(&audio, j+1));
+#endif
 #endif
     if (j == 0 || j == 120)
       OH_LOG_Print(LOG_APP, LOG_INFO, 0x1200, "DevLife", "frame=%{public}u", j + 1);
@@ -367,6 +395,13 @@ static void *render(void *unused) {
     CHECK(vkResetFences(d, 1, &fence));
   }
   CHECK(vkQueueWaitIdle(queue));
+#if AV_CLOCK
+  struct timespec tail = {.tv_nsec = 200000000};
+  CHECK(nanosleep(&tail, NULL));
+  CHECK(readClock(&audio, 481));
+  CHECK(releaseClock(&audio));
+  LOG("audio_released");
+#endif
   long long period = 0;
   CHECK(OH_NativeVSync_GetPeriod(vs, &period));
 #if VK_SOAK
@@ -393,6 +428,9 @@ static void *render(void *unused) {
     pthread_cond_wait(&finished, &lock);
   pthread_mutex_unlock(&lock);
 done:
+#if AV_CLOCK
+  if (releaseClock(&audio)) LOG("audio_release_error");
+#endif
   if (vs)
     OH_NativeVSync_Destroy(vs);
   if (initialized)

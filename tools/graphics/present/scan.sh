@@ -9,6 +9,8 @@ case "$mode" in
     pilot|soak) sample=1 ;;
     *) exit 2 ;;
 esac
+events=${IJK_PANEL_EVENTS:-0}
+case "$events:$mode" in 0:*|1:ijk) ;; *) exit 2 ;; esac
 panel=${IJK_PANEL_MODE:-0}
 case "$panel:$mode" in 0:*|60:ijk|90:ijk) ;; *) exit 2 ;; esac
 ijk=0
@@ -20,7 +22,7 @@ fi
 mkdir "$out"
 sdk=${OHOS_NATIVE_HOME:-"$HOME/Library/OpenHarmony/Sdk/23/native"}
 "$sdk/llvm/bin/clang" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" \
-    -DIJK_CLOCK="$ijk" -DSAMPLE_SOAK="$sample" -O2 -Wall -Wextra -Werror "$(dirname "$0")/scan.c" -o "$out/scan"
+    -DPANEL_EVENTS="$events" -DIJK_CLOCK="$ijk" -DSAMPLE_SOAK="$sample" -O2 -Wall -Wextra -Werror "$(dirname "$0")/scan.c" -o "$out/scan"
 phone() { hdc -t "$target" shell "$1"; }
 test "$(phone 'param get ohos.boot.hardware'|tr -d '[:space:]')" = panther
 phone 'power-shell dump -a' |grep 'Current State: SLEEP'
@@ -45,4 +47,7 @@ grep -qx DONE "$out/run.log"
 if [[ $panel != 0 ]]; then
     test "$(grep -cx "active=$panel" "$out/run.log")" = 2
     grep -qx restored=90 "$out/run.log"
+fi
+if [[ $events == 1 ]]; then
+    grep -q '^panel_end ' "$out/run.log"
 fi

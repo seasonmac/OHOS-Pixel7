@@ -9,8 +9,7 @@ import sys
 from tools.video.check_clock import check, need
 
 
-def measure(text):
-    progress, gaps = check(text)
+def renderer_clock(text):
     pid, = re.findall(r'^pid=(\d+)$', text, re.M)
     sink = []
     for line in text.splitlines():
@@ -27,6 +26,20 @@ def measure(text):
         sink.append((stamp, pos))
     need(len(sink) >= 21, 'missing renderer positions')
     times = [t for t, _ in sink]
+
+    def offset(t, n):
+        t *= 1000
+        i = bisect_left(times, t)
+        need(0 < i < len(sink), 'outside renderer timeline')
+        a, x = sink[i-1]
+        b, y = sink[i]
+        return (x+(y-x)*(t-a)/(b-a))/48 - (n-1)*1000/30
+    return offset
+
+
+def measure(text):
+    progress, gaps = check(text)
+    offset = renderer_clock(text)
     offsets = []
     last = 0
     for line in text.splitlines():
@@ -36,12 +49,7 @@ def measure(text):
         if last == n:
             continue
         last = n
-        t *= 1000
-        i = bisect_left(times, t)
-        need(0 < i < len(sink), 'outside renderer timeline')
-        a, x = sink[i-1]
-        b, y = sink[i]
-        offsets.append((x+(y-x)*(t-a)/(b-a))/48 - (n-1)*1000/30)
+        offsets.append(offset(t, n))
     need(len(progress) == len(offsets), 'unmatched scans')
     return offsets, progress, gaps
 

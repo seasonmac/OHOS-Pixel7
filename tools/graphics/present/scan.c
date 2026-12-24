@@ -17,6 +17,11 @@ static long long now(void) {
     return t.tv_sec * 1000000LL + t.tv_nsec / 1000;
 }
 
+#if PANEL_EVENTS
+#include "panel_events.h"
+static int slot;
+#endif
+
 static int decode(int dev, unsigned id) {
     struct drm_mode_fb_cmd2 f = {.fb_id=id};
     if (ioctl(dev, DRM_IOCTL_MODE_GETFB2, &f) || !f.handles[0]) return -1;
@@ -25,6 +30,9 @@ static int decode(int dev, unsigned id) {
     int rc = ioctl(dev, DRM_IOCTL_PRIME_HANDLE_TO_FD, &h);
     ioctl(dev, DRM_IOCTL_GEM_CLOSE, &c);
     if (rc) return -1;
+#if PANEL_EVENTS
+    slot = buffer_slot(h.fd);
+#endif
     int value = -1;
     if ((f.width == 1080 || f.width == 1088) && f.height == 2400 &&
         f.pitches[0] == f.width*4 && !f.offsets[0] && !f.modifier[0] &&
@@ -86,6 +94,10 @@ static int decode(int dev, unsigned id) {
 int main(void) {
     int fd = open("/dev/dri/card0", O_RDWR|O_CLOEXEC);
     if (fd < 0) return 1;
+#if PANEL_EVENTS
+    pthread_t collector;
+    if (pthread_create(&collector,NULL,panel_events,NULL)) return 6;
+#endif
     unsigned last = 0;
     long long end = now()+10000000, prev = now(), gap = 0;
 #if IJK_CLOCK
@@ -108,9 +120,18 @@ int main(void) {
             char buf[32] = {0};
             int count = open("/sys/kernel/debug/dri/0/crtc-0/frame_done_count", O_RDONLY|O_CLOEXEC);
             if (count < 0) return 4;
+#if PANEL_EVENTS
+            long long beforeCount = now();
+#endif
             if (read(count,buf,sizeof(buf)-1) <= 0) return 5;
+#if PANEL_EVENTS
+            long long afterCount = now();
+#endif
             close(count);
             printf("scan %lld %d %lld %lld %lu\n", t, value, gap, now()-t, strtoul(buf,NULL,10));
+#if PANEL_EVENTS
+            printf("buffer %lld %d %lld %lld\n",t,slot,beforeCount,afterCount);
+#endif
             gap = 0;
             last = id;
 #if !SAMPLE_SOAK && !IJK_CLOCK
@@ -119,6 +140,9 @@ int main(void) {
         }
         usleep(1000);
     }
+#if PANEL_EVENTS
+    if (pthread_join(collector,NULL)) return 7;
+#endif
     close(fd);
     return 0;
 }

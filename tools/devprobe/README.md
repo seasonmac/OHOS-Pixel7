@@ -81,3 +81,9 @@ python3 tools/graphics/rotation.py "$OUT/rotation.log"
 ```
 
 此测试用系统注入点击。物理触摸、转动机身后的方向识别及实际面板像素需要单独验证。
+
+## 多指和自动旋转
+
+点击圆点区域中的 Touch pad，测试双指缩放、三指滑动。Auto rotate
+仅修改本应用窗口的方向策略，并订阅重力传感器。Portrait 停止订阅并恢复竖屏。
+详见[操作步骤和仪器读数](../../docs/validation/touch-rotation01.md)。

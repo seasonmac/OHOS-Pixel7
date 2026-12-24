@@ -1,3 +1,4 @@
+import { TouchPad } from './TouchPad'
 import window from '@ohos.window'
 import vibrator from '@ohos.vibrator'
 import webview from '@ohos.web.webview'
@@ -8,6 +9,7 @@ import hilog from '@ohos.hilog'
 @Component
 struct Index {
   private browser: webview.WebviewController = new webview.WebviewController()
+  @State pad: boolean = false
   @State web: boolean = false
   @State wide: boolean = false
   private turn: number = 0
@@ -151,6 +153,15 @@ struct Index {
   }
 
   build() {
+    if (this.pad) {
+      TouchPad({ visiblePad: $pad })
+    } else {
+      this.mainPage()
+    }
+  }
+
+  @Builder
+  mainPage() {
     Column({ space: this.wide ? 12 : 26 }) {
       Row({ space: 16 }) {
         Text('DevProbe · Vibrate').fontSize(21).fontColor('#F2FAFF')
@@ -169,9 +180,15 @@ struct Index {
             return false
           })
       } else {
-        Row() {
-          Circle().width(18).height(18).fill('#7AEBCD')
-        }.width(128).height(128).rotate({ angle: this.phase })
+        Stack() {
+          Row() {
+            Circle().width(18).height(18).fill('#7AEBCD')
+          }.width(128).height(128).rotate({ angle: this.phase })
+          if (!this.running) {
+            Text('Touch pad').fontSize(16).fontColor('#F2FAFF').id('probeOpenPad')
+              .onClick(() => { this.pad = true })
+          }
+        }.width(128).height(128)
       }
       Stack() {
         Button(this.web ? 'Close WebGL' : 'WebGL').id('probeWeb')

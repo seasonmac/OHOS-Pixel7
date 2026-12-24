@@ -38,23 +38,34 @@
 调试签名安装仍受阻。保留原机配置和数据。
 
 在服务器仓库根目录执行以下检查。输入为已有 GKI 构建目录和对应的 OHOS 源码，
-要求同级 pantah-stock 工具链、主机 g++、Python 3 和可写临时空间。
+要求同级 pantah-stock 工具链、OHOS SDK 26.0.0、Python 3 和可写临时空间。
 
 ```sh
 python3 kernel/check_codesign.py .build/gki.oaYXM64b .build/p0-1223/clean/.build/openharmony
 ```
 
-本次通过，服务器日志位于 `.build/p1-codesign.vHky7iSx/check.log`。
-脚本在临时副本中编译 misc、ioctl、证书链校验、描述符扩展、fs-verity、
-PKCS#7 解析及 SELinux。用 llvm-nm 核实 open.o 引用四个处理函数。
-跳过 ELF 加载器，未链接镜像，未刷机。原始 ELF 编译错误见同目录 build.log。
+服务器日志位于 `.build/p1-codesign.vHky7iSx/check.log`，初次失败记录在
+同目录 `build.log`。在临时 GKI 副本中执行，未改默认内核构建或手机。
 
-- 主机 C++ 用户态头和 ARM64 内核头的添加、删除请求均为 64 字节，
-  编号 0x40406b01 和 0x40406b02。前 32 字节布局一致。用户态从偏移 32
-  开始携带 app_id 和长度，内核为预留字段。还需核对实际调试请求是否依赖
-  应用 ID、证书激活或其他扩展命令。
-- GKI 缺少 fsverity_enable_with_descriptor，旧 ELF 读取路径使用已移除的
-  get_fs/set_fs。还需适配内嵌 Merkle 树、开发者状态来源、SELinux 策略和
-  设备节点权限。编译检查未启用 XPM，不能据此判断调试证书可被接受。
-- 完成接入后先检查内核符号、配套模块和回退路径，再用设备签名的 DevProbe
-  验证安装、启动、断点命中、继续运行、卸载和重启复测。
+| 检查 | 实际结果 |
+|---|---|
+| 证书接口 | OHOS ARM64 C++ 与 GKI 添加、删除命令均为 64 字节，编号 0x40406b01 和 0x40406b02。前 32 字节布局一致。用户态从偏移 32 开始携带 app_id 和长度，驱动仍为预留字段 |
+| 文件接口 | OHOS 6.6 预置头、SDK 和 GKI 均为 128 字节，命令 0x408066c8。tree_offset 从 96 开始。预置头将 80 至 95 字节保留，SDK 与内核在其中定义页类型信息 |
+| 编译 | 六个组件通过，包括证书设备、ioctl、证书链、描述符、ELF 读取和开发者状态读取。同步编译 F2FS、fs-verity、PKCS#7 及 SELinux |
+| 局部链接 | ld.lld -r 合并 16 个 ARM64 对象。llvm-nm 核对 F2FS 的两种入口、ELF 对 kernel_read 及描述符启用函数的引用、开发者状态读取、原始签名校验与四个 OHOS 处理函数。未链接 vmlinux 或运行驱动 |
+
+`services/key_enable/src/profile_utils.rs` 的普通 debug 分支传入 Developer
+类型 0x103，链长上限 3。若 profile 缺少 app-identifier，传入空字符串。
+`code_sign_utils.cpp` 依据 cs_version 选择标准或扩展 ioctl。
+这些是源码路径，实际设备请求内容未抓取。补齐 ELF 的短读错误返回，
+修正扩展描述符返回 1 时被误拒绝的问题，保留 GKI 的哈希请求与签名校验。
+
+仍需解决以下问题才能进入真机调试验证。
+
+- 探测分支保留整文件长度检查，文件内携带 Merkle 树的部分签名仍受阻。
+  在支持部分文件前需要同步验证映射范围和尾部数据处理。
+- 已编入 DSMM 参数读取逻辑，未启用完整 XPM。当前命令行缺少 buildvariant，
+  该读取逻辑会报告关闭。核对启动参数和用户态配置来源、应用 ID 及证书激活需求。
+- 核对 SELinux 和节点权限，完成默认构建之外的候选镜像链接、符号和配套模块检查。
+  确认回退路径后用设备签名 DevProbe 验证安装、启动、命中断点、继续运行、
+  卸载和重启复测。

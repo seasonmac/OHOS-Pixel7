@@ -52,6 +52,47 @@ def build():
     shutil.copy(src/'hardware_video.cpp',core/'ohos/ffpipenode_ohos_mediacodec_vdec.cpp')
     play=core/'ff_ffplay.c'
     play.write_text(audio_swr(play.read_text()))
+    trace = os.getenv('IJK_PCM_TRACE') == '1'
+    block = os.getenv('IJK_PCM_BLOCK_MS', '0')
+    if block not in ('0', '40'):
+        raise ValueError('unsupported PCM block')
+    if trace or block != '0':
+        if trace and (os.getenv('IJK_CLOCK') != '1' or not os.getenv('VIDEO_CLIP')):
+            raise ValueError('renderer diagnostics require the isolated clock HAP')
+        audio = cpp/'ijksdl/audio/ijksdl_aout_android_opensles.c'
+        # The ordinary build imports the factory from prebuilt libijksdl.
+        # Rename the local factory so the pipeline cannot pick up the prebuilt one.
+        temporary = work/'trace-native'
+        temporary.mkdir()
+        for name in ('CMakeLists.txt', 'secondary.cpp', 'surface.h'):
+            shutil.copy(src/name, temporary)
+        src = temporary
+        with (src/'CMakeLists.txt').open('a') as cm:
+            cm.write("""
+target_sources(ijkplayer PRIVATE "${WORK}/upstream/ijkplayer/src/main/cpp/ijksdl/audio/ijksdl_aout_android_opensles.c")
+target_compile_definitions(ijkplayer PRIVATE SDLAoutCreateForOpenSLES=PantherClockCreate
+    SDL_AoutAndroid_IsObjectOfOpenSLES=PantherClockIsObject)
+target_link_libraries(ijkplayer PRIVATE ohaudio)
+""")
+        text = audio.read_text()
+        if block == '40':
+            start = '    OH_AudioStreamBuilder_GenerateRenderer('
+            if text.count(start) != 1:
+                raise ValueError('renderer generation changed')
+            text = text.replace(start, """    // Request a 40 ms callback. A rejected hint keeps the system default.
+    OH_AudioStreamBuilder_SetFrameSizeInCallback(opaque->rendererBuilder, desired->freq / 25);
+""" + start)
+        audio.write_text(text)
+    if trace:
+        marker = '    opaque->lastCalcTime = nowTime;'
+        if text.count(marker) != 1:
+            raise ValueError('renderer timestamp calculation changed')
+        audio.write_text(text.replace(marker, marker + """
+    OH_LOG_Print(LOG_APP, LOG_INFO, 0x1200, "IJKClock",
+        "sink pos=%{public}lld ns=%{public}lld hz=%{public}d now=%{public}lld "
+        "written=%{public}lld latency=%{public}lld",
+        (long long)framePosition, (long long)timestamp, (int)opaque->formatPcm.samplesRate,
+        (long long)nowTime, (long long)writtenTime, (long long)opaque->framesWrittenNeedTime);"""))
     for dep in ('ff','sound'):
         folder=dep+'-src'
         Path(folder).mkdir()
@@ -77,6 +118,12 @@ def build():
         '-DCMAKE_SKIP_RPATH=ON',f'-DCMAKE_PROJECT_INCLUDE={work}/paths.cmake',
         f'-DCMAKE_TOOLCHAIN_FILE={sdk}/build/cmake/ohos.toolchain.cmake','-DOHOS_ARCH=arm64-v8a','-DCMAKE_BUILD_TYPE=Release')
     run(cmake,'--build','build','--target','ijkplayer','-j8')
+    if trace or block != '0':
+        binary = Path('build/libijkplayer.so').read_bytes()
+        if (b'PantherClockCreate' not in binary or b'SDLAoutCreateForOpenSLES' in binary or
+                (b'sink pos=' in binary) != trace or
+                (b'OH_AudioStreamBuilder_SetFrameSizeInCallback' in binary) != (block == '40')):
+            raise ValueError('unexpected renderer in player library')
     shutil.copy('build/libijkplayer.so',libs)
     run('tar','czf',dest,'package')
 

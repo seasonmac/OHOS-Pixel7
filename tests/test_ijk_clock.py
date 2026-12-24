@@ -32,3 +32,21 @@ class ClockTest(unittest.TestCase):
                         ('tick=2000','tick=1950'),('swap=601','swap=1')]:
             with self.subTest(src=src), self.assertRaises(ValueError):
                 check(fixture().replace(src,dst))
+
+
+class SinkTest(unittest.TestCase):
+    def test_audio_positions(self):
+        from tools.video.check_sink import measure
+        rows = []
+        for n in range(1, 24):
+            us = (n + 1) * 1000000
+            rows.append(f'date time 38 40 I A01200/IJKClock: sink pos={48000*n} ns={us*1000} '
+                        f'hz=48000 now={us} written={1000000*n+50000} latency=50000')
+        text = fixture().replace('DONE', '\n'.join(rows) + '\nDONE')
+        offsets, progress, gaps = measure(text)
+        self.assertEqual(len(offsets), 495)
+        self.assertLess(max(abs(x-50) for x in offsets), 0.001)
+        for old, new in [('38 40', '39 40'), ('hz=48000', 'hz=44100'),
+                         ('latency=50000', 'latency=0'), (rows[9], ''), ('ns=3000000000', 'ns=2000000000')]:
+            with self.assertRaises(ValueError):
+                measure(text.replace(old, new))

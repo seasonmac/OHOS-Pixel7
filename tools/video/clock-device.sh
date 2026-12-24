@@ -53,5 +53,5 @@ hilog -x -P "$p" |grep -Ei 'SDL_OpenAudio|audio-->func_open|audio->SDL|OH_Audio|
 ./scan
 check
 sleep 3
-hilog -x -P "$p" |grep -E 'LocalIJK (tick|state)=|OES swap=|OMX.Exynos.AVC.Decoder SetSurface|GPU=Mali-G710'
+hilog -x -P "$p" |grep -E 'IJKClock: sink |LocalIJK (tick|state)=|OES swap=|OMX.Exynos.AVC.Decoder SetSurface|GPU=Mali-G710'
 echo DONE

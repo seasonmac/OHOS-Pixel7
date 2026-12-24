@@ -6,6 +6,12 @@ if [[ ${IJK_LOOPBACK:-0} == 1 && -z ${VIDEO_CLIP:-} ]]; then
   echo 'Loopback testing requires VIDEO_CLIP' >&2
   exit 2
 fi
+if [[ ${IJK_PCM_TRACE:-0} == 1 || ${IJK_PCM_BLOCK_MS:-0} != 0 ]]; then
+  if [[ -z ${IJK_CACHE:-} || -n ${IJK_SWR_HAR:-} || ${IJK_CONTROL:-0} == 1 ]]; then
+    echo 'PCM options require a fresh IJK_CACHE build without IJK_SWR_HAR or IJK_CONTROL' >&2
+    exit 2
+  fi
+fi
 src=${IJK_ROOT:?absolute path to OHBili-SecondaryRender}
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d /private/tmp/ohbili-fit.XXXXXXXX)

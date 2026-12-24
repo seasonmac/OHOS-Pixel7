@@ -57,3 +57,32 @@ python3 tools/video/check_clock.py "$d/new-run/run.log"
 原版只可用 --video-only 分析，默认验收必须拒绝。时差按约一秒一次的 IJK getCurrentPosition、查询前后 ACTIVE 时间中点、扫描缓冲区编号的单调时钟线性插值，减去编号对应的 (n−1)/30 秒。横屏取样约 16.5 秒。此处是播放器进度与画面的偏差，未直接取得 IJK 内部 OHAudio 硬件时间戳。不能把原版的偏差当成有效音画同步对照。PCM 请求计数包含重试，不能证明每次成功、可闻输出或物理声画同步。
 
 最终移除主机 RUNPATH 并统一工作目录映射。clean 下独立编译与 final 下完整构建所得原始 libijkplayer.so SHA-256 均为 0d7a43504a0d5df55a2c54be4796701c7df0a9f4ae174f95927a35ac69e9715e。签名测试包与完整未签名 HAP 内的播放器库摘要均为 ed86ac73b7b8a87cd300233987f65a709ba2de007e0867fdf8aa8049fa583b97。完整包位于 final/OHBili-SecondaryRender-unsigned.hap，通过原工程 HAR/HAP 渲染库校验。完整包未安装。已卸载独立测试副本，原两版应用仍在，HDC 可用，设备息屏，wlan0 up，硬解实例与本轮跟踪实例均归零。
+
+## OHAudio 位置与画面编号对照
+
+Pixel 7 bus01，启动 6ad134d8，沿用上述 24 秒静音 AAC 编号片。初次尝试 base/a 只有 IJK 进度，因原工程链接预编译 libijksdl.so，修改的音频文件没有参与构建。该轮不计。新实验用固定版本的 IJK 源码编译同一 OHAudio 输出实现，重命名工厂函数，让 libijkplayer.so 内部直接调用它。两组均在原有的延迟计算处记录每秒一次的 OH_AudioRenderer_GetTimestamp，无额外位置查询。唯一实验变量为是否请求 40 ms 回调块。未设置实验变量的日常构建仍沿用原音频库。
+
+在两条相邻的 CLOCK_MONOTONIC 音频时间戳间插值帧位置，除以 48 kHz，再减去首次观察到该编号时对应的视频时间 (n−1)/30 秒。负值表示音频位置落后于画面。片源两条轨道均从 0 开始，未单独测量 AAC 起始填充、渲染器内部补零、物理发声及面板发光时刻。每轮均得到 23 个位置样本。时钟数据不能用于推断蓝牙耳机延迟。
+
+| 回调设置 | 画面编号数 | 偏差中位 ms | 绝对偏差 P95 ms | IJK 进度减音频位置中位 ms | 编号更新间隔 P95 ms | 超过 50 ms | 扫描结束 RSS 中位 KiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 默认 | 1477 | −36.612 | 57.842 | 97.075 | 50.953 | 112/1474 (7.60%) | 294136 |
+| 40 ms | 1476 | −5.191 | 24.908 | 41.308 | 51.653 | 121/1473 (8.21%) | 294016 |
+
+每组三轮，先默认后 40 ms，统计合并有效编号和各轮内相邻间隔。默认组三轮绝对偏差 P95 为 63.175、46.996、41.830 ms，候选为 21.105、36.656、16.032 ms。候选改善了本场景的时钟对齐，长间隔比例略升。留作可选构建，待测长播、拖动、倍速和不同采样率。请求值不保证所有设备均采纳。六轮每轮空闲时 PCM 请求为零，播放时每秒 100 次，MFC 解码和释放均通过。结束后两个原应用仍在，临时包、扫描目录和跟踪实例均无残留，设备息屏、wlan0 up，内核日志未匹配 GPU reset 或 Mali 故障。
+
+### 复测与产物
+
+沿用上文 IJK_ROOT、IJK_CACHE 和签装流程。不要设置 IJK_SWR_HAR 或 IJK_CONTROL。两组各用新的独立测试包，每轮先运行 scan.sh 再运行 release.sh，测试完卸载该临时包。
+
+```bash
+# 默认对照取 0，候选取 40
+IJK_PCM_BLOCK_MS=40 IJK_PCM_TRACE=1 IJK_CLOCK=1 VIDEO_CLIP="$d/clock.mp4" bash tools/video/ohbili-build.sh
+# 本机日志位于 out/p2-sink，trace 为对照，short 为候选
+python3 -m tools.video.check_sink out/p2-sink/trace/{a,b,c}/run.log
+python3 -m tools.video.check_sink out/p2-sink/short/{a,b,c}/run.log
+# 不含测试片和时间戳日志的完整未签名候选
+IJK_PCM_BLOCK_MS=40 bash tools/video/ohbili-build.sh
+```
+
+完整候选在 out/p2-sink/full/OHBili-SecondaryRender-40ms-unsigned.hap，SHA-256 为 5a80915714983d62cfb90d7abe20e40cb34ecfeb16bb5987d5cf2803358b5c19。HAR/HAP 可执行段匹配，含帧块设置函数，未包含诊断日志格式串，独立重编所得 libijkplayer.so 逐字节相同。完整包未安装。没有验证 OHBili 主版或 SA30 译音。

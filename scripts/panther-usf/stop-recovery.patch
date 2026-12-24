@@ -1,0 +1,21 @@
+--- a/bridge.cpp
++++ b/bridge.cpp
+@@ -10,6 +10,7 @@
+ #include <dlfcn.h>
+ #include <sys/socket.h>
+ #include <unistd.h>
++#include "stop_sampling.h"
+ 
+ namespace {
+ struct Packet {
+@@ -109,9 +110,7 @@
+         if (!c || period < 0 || period > 1000000000) return 16;
+         int rc = 0;
+         if (!period && c->handle) {
+-            c->period.store(0);
+-            rc = stop(api, c->handle);
+-            if (!rc) c->handle = 0;
++            rc = StopChannel(*c, api, stop);
+         } else if (period && !c->handle) {
+             uint64_t id = 0;
+             rc = start(api, c->type, nullptr, 20000000, 0, 1, &id, 0, 0, false);

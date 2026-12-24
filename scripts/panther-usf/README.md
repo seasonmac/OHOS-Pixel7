@@ -16,3 +16,11 @@
 开机后确认两个 /dev/acd-com.google.usf 节点（含 .non_wake_up）属于 root:sensor，权限为 0660。用 hidumper -s SensorService -a "-l" 核对枚举。用 OpenHarmony SDK 的 clang++ 和 base/sensors/sensor/interfaces/inner_api 头文件编译 verify-sensors.cpp，链接 libdl。通过已授权的测试环境运行，将输出保存到本机。HDC 直接运行可能返回 201。在工程机上可使用 verify-sensors --native-test 为专用测试进程 PantherSensorValidation 申请加速度和陀螺仪权限。测试工具不打包进镜像。测试时先静置手机。运行 python3 scripts/panther-usf/score.py 采样日志，检查样本数量、有限值、时间戳、启停返回码和静置加速度模长。单独验证运动响应和坐标方向。test.cpp 是 Android 侧的独立桥接通道测试，不能替代上述系统级验收。
 
 禁止将构建结果直接当作已验证的真机固件。磁场读数受环境和原厂校准影响，当前没有校准精度验收。
+
+## 反复订阅与停采恢复
+
+已装版本的桥接进程在调用 StopSampling 前把上报周期设为零。调用失败时上层仍保留订阅，桥接进程却停止发送。候选补丁在停采期间仍阻断回调，失败后恢复原周期和句柄，以便继续接收并重试。能否继续收到物理样本取决于厂商库失败后的状态，需要真机复测。
+
+在 Mac 上执行 `bash scripts/panther-usf/build-candidate.sh`。脚本先在主机注入一次停采失败并验证重试，再用 NDK 30.0.16248370 构建对照版本并与固定哈希核对，最后在独立临时目录应用补丁并交叉编译。首行是产物目录，control 和 bridge 分别为原版和候选版。脚本不修改已锁定的输入或真机。常规 compile.sh 继续复现原版。
+
+score.py 仅接受一次 verify-sensors.cpp 的完整输出。保留 sensor、activate、sample、stop 四类行，不能只筛选成功记录或将多轮相连。它检查四类传感器枚举、每次返回值、时间戳单调性、数值变化和静置重力范围，报告样本间隔中位数与最大值。各轮分别保存并比较，额外检查息屏唤醒、前后台切换及重新订阅后的样本连续性。主机注入失败仅验证状态恢复逻辑。

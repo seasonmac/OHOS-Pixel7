@@ -10,7 +10,7 @@ export default class EntryAbility extends UIAbility {
     if (want.parameters?.probe === 'optical' || want.parameters?.probe === 'strips' ||
       want.parameters?.probe === 'mask' || want.parameters?.probe === 'edges' ||
       want.parameters?.probe === 'bias' || want.parameters?.probe === 'rgb' ||
-      want.parameters?.probe === 'mix') {
+      want.parameters?.probe === 'mix' || want.parameters?.probe === 'scene') {
       AppStorage.setOrCreate<string>('lightPattern', String(want.parameters?.probe))
       AppStorage.setOrCreate<string>('lightLevel', String(want.parameters?.level))
       this.page = 'pages/Optical'

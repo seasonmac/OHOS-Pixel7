@@ -16,8 +16,8 @@ def measure(text):
             if 'DevProbe: ' in line and line.split()[2] == pid]
     require('load status=0' in rows and rows[-1] == 'opt stop 20', 'incomplete scan')
     patterns = [r.split()[-1] for r in rows if r.startswith('opt pattern ')]
-    require(patterns in (['mask'], ['strips'], ['edges'], ['bias'], ['rgb'], ['mix']), 'pattern missing or repeated')
-    allowed = ('2521','418','96') if patterns in (['rgb'], ['mix']) else ('2521',)
+    require(patterns in (['mask'], ['strips'], ['edges'], ['bias'], ['rgb'], ['mix'], ['scene']), 'pattern missing or repeated')
+    allowed = ('2521','418','96') if patterns in (['rgb'], ['mix'], ['scene']) else ('2521',)
     require(len(panels) == 20 and len(set(panels)) == 1 and panels[0] in allowed, 'panel changed')
     groups = [[] for _ in range(20)]
     last = phase = 0
@@ -44,7 +44,7 @@ if __name__ == '__main__':
     for path in sys.argv[1:]:
         kind, data = measure(Path(path).read_text())
         print(path, kind, 'black/white', data[:2], 'white/black', data[18:])
-        if kind == 'mix':
+        if kind in ('mix', 'scene'):
             print('mixed', data[2:18])
         elif kind == 'rgb':
             print('R G B mixtures', data[2:6], data[6:10], data[10:14], data[14:18])

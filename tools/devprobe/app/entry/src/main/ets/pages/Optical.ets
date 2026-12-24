@@ -107,7 +107,24 @@ struct Optical {
 
   build() {
     Stack() {
-      if (this.pattern === 'mix') {
+      if (this.pattern === 'scene') {
+        if (this.phase >= 2 && this.phase < 18) {
+          Column({ space: 8 }) {
+            Row() {
+              Text('Library').fontSize(19).fontWeight(FontWeight.Bold).fontColor(MIX[17 - this.phase % 16])
+              Blank()
+              Button('View ' + (this.phase - 1)).backgroundColor(MIX[(this.phase + 7) % 16 + 2])
+            }.width('92%').height('9%')
+            ForEach([0, 1, 2, 3, 4, 5], (i: number) => {
+              Row({ space: 14 }) {
+                Column().width('20%').height('76%').borderRadius(8).backgroundColor(MIX[i + 9])
+                Text('Sample ' + (i + 1)).fontSize(18).fontColor('#101820')
+              }.width('92%').height('12%').borderRadius(12).padding(6)
+                .backgroundColor(MIX[(this.phase + i + 2) % 16 + 2])
+            })
+          }.width('100%').height('100%').backgroundColor(MIX[this.phase])
+        }
+      } else if (this.pattern === 'mix') {
         Column().width('100%').height('100%').backgroundColor(MIX[this.phase % 20])
       } else if (this.pattern === 'rgb') {
         Column().width('100%').height('100%').backgroundColor(SWATCHES[this.phase % 20])
@@ -144,6 +161,13 @@ struct Optical {
         .backgroundColor(this.phase % 2 === 0 ? Color.Black : Color.White)
       }
     }.width('100%').height('100%')
+    .onAreaChange((_old: Area, area: Area) => {
+      if (this.pattern === 'scene') {
+        hilog.info(0x1200, 'DevProbe', 'opt area %{public}d %{public}d %{public}d',
+          Math.round(vp2px(Number(area.globalPosition.y))), Math.round(vp2px(Number(area.width))),
+          Math.round(vp2px(Number(area.height))))
+      }
+    })
     .backgroundColor(this.phase === 1 || this.phase === 18 ||
       (this.pattern === 'bias' && this.phase >= 10 && this.phase < 18) ||
       (this.pattern === 'mask' && this.phase > 1 && this.phase < 18) ? Color.White : Color.Black)

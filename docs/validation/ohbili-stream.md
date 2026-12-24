@@ -6,7 +6,7 @@
 
 服务端支持 HTTP Range，发送 2106646 字节、24 秒的 1080p30 AVC 文件。在已声明整个剩余长度后，分别于 655360、1310720 字节处提前断开 TCP 连接。原版只请求一次，在首个中断后报 ERROR，MFC-0 计数从 193、318 到 356 后不再增长。进度回调仍继续至 25818 ms，已超过片长。仅依据进度或仍能看到白边会误判。记录在 out/p2-stream/base/a/run.log。
 
-[播放器补丁](../../tools/video/ohbili-reconnect.patch) 在 HTTP(S) 数据源上设置 reconnect 和 reconnect_delay_max，延迟上限 4 秒。没有启用正常 EOF 后重连，也未为不可定位的流强制重播。错误回调先停止进度定时器。网络持续不可用时仍然返回错误。应用侧没有实现跨网络重试队列。
+[播放器补丁](../../tools/video/ohbili-reconnect.patch) 在 HTTP(S) 数据源上设置 reconnect 和 reconnect_delay_max，初版单次延迟上限 4 秒（下文断流复测改为 7 秒）。没有启用正常 EOF 后重连，也未为不可定位的流强制重播。错误回调先停止进度定时器。网络持续不可用时仍然返回错误。应用侧没有实现跨网络重试队列。
 
 ## 复测
 
@@ -75,3 +75,28 @@ python3 tools/video/check_seek.py "$seekRun/run.log"
 两轮均回到原 AP，按两个精确偏移续传，后段黄、品红、青色扫描输出与边界通过，OES 达到第 601 帧，正常 DONE，退出后释放 MFC。完整未签名 HAP 通过 IJK SurfaceImage GLES 和 HAR/HAP 一致性检查，详见 full.log。没有将完整包安装到手机。
 
 seek4/a/run.log 通过应用播放器接口在 11868 ms 主动跳至 2000 ms，收到 onSeekComplete，下一秒采样为 2865 ms，随后单调增至 23878 ms 并进入 DONE。此项覆盖方法调用，未模拟手指拖动。已卸载独立测试包，原有两个 OHBili 包均在，设备息屏，wlan0 up，MFC 实例为零。
+
+## bus01 断流期间拒绝新连接
+
+Pixel 7，OpenHarmony 7.0.0.39，6.1.162，启动 6ad134d8。本机与手机使用不同 IPv4 子网。新建仅绑定 Mac 本地接口的临时 TCP 监听，手机绑定 wlan0 的连接 2.5 秒后超时。以下测试仍在手机回环服务上发送固定测试视频。Wi-Fi 开关、重新关联原 AP 与访问网关均为真实操作。没有模拟 AP 本身掉电，不能据此证明跨网媒体恢复。
+
+旧 --wlan 在重新联网前允许客户端建立连接，只延后回复。新增 --outage 在手机 Wi-Fi 已关且 wlan0 不再 up 后，先关闭监听，再断开首条连接。只有网关恢复应答后才重新绑定端口。这样客户端在中断期间连不上服务端。两种模式保留同一分段方案。验证脚本核对监听开关顺序、连续两个 Range 断点、解码中断、后段黄紫青画面、播放器完成状态及进度。
+
+原 4 秒配置下，网关在启用后 4960 ms 可达，播放器已报 ERROR，最后进度 6804 ms，只收到首段 655360 字节，重连后 MFC 中断未增长。记录见 out/p1-lan/base/a/run.log。现将仓库 OHBili 二次渲染构建补丁的 HTTP(S) reconnect_delay_max 调到 7 秒。该值限制单次等待，不是总中断时间。未改动相邻应用源码或手机原应用。
+
+|日志 out/p1-lan/fix|启用至网关 ms|底层最大回退 ms|界面最大回退 ms|最后进度 ms|MFC 中断增量|
+|---|---:|---:|---:|---:|---:|
+|a/run.log|4860|5662|0|23108|508|
+|b/run.log|6720|5438|0|23450|508|
+
+两次均从 655360 及 1310720 字节恢复，最终收到 2106646 字节并进入 DONE。底层时钟仍有回退，UI 由原有缓存上限补丁保护。持续不可用的 --offline 对照中，进入播放至报错耗时 13.417 秒，最后进度 7522 ms，此后再无进度回调。此前 4 秒配置的历史记录约为 6.983 秒。等待更久是本次扩大重试范围的代价，未覆盖其他 HTTP 服务端或用户手动退出。
+
+复测使用上文 IJK_LOOPBACK=1 与固定 edge.mp4，构建签装独立包并准备 station、resolve，确保可以短暂关闭 Wi-Fi。每次执行前确认设备已息屏。持续离线对照使用 --offline 和 check_offline.py。复测后卸载临时包。
+
+```bash
+bash tools/video/stream.sh "$serial" "$run" "$VIDEO_CLIP" --outage
+bash tools/video/release.sh "$serial"
+python3 tools/video/check_wlan.py --fixed --outage "$run/run.log"
+```
+
+四轮均确认硬解资源释放，退出后 wlan0 up、原有两个 OHBili 包在，临时包和目录无残留。另以 IJK_CACHE 和 IJK_PCM_BLOCK_MS=40 构建完整未签名候选，out/p1-lan/fix/OHBili-SecondaryRender-reconnect-unsigned.hap 通过 HAR/HAP 一致性检查。完整包未签装，断流数据来自使用原 HAR 的独立测试版。

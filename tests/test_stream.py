@@ -60,6 +60,18 @@ class StreamTest(unittest.TestCase):
         clocks = ''.join(f'date time 45 46 I x: LocalIJK clock={i*1000} packets={i} cached=500\n' for i in range(1,25))
         fixed = raw.replace('DONE', clocks+'DONE').replace('clock=8000 ', 'clock=6450 ')
         self.assertEqual(wlan(fixed, fixed=True)['raw_rollback_ms'],550)
+        samples = ''.join(f'sample={i+1}\nDEC Normal, H264 Encoded Stream\n'
+                          f'356: {i*90} 0 0 0 0 0 0 0 1c8d0000.MFC-0\n' for i in range(7,10))
+        outage = fixed.replace(
+            'bytes=239',samples+'bytes=239').replace(
+            'closed offset=655360','listener down\nclosed offset=655360\nlistener up')
+        self.assertEqual(wlan(outage, fixed=True, outage=True)['irq_delta'],810)
+        for bad in [fixed, outage.replace('listener down',''), outage.replace('listener up',''),
+                    outage.replace('request start=655360','request start=0')]:
+            with self.assertRaises(ValueError):
+                wlan(bad, fixed=True, outage=True)
+        with self.assertRaises(ValueError):
+            wlan(outage, fixed=True)
         self.assertEqual(wlan(raw.replace('8.00 reassociated','8.32 reassociated'))['gateway_ms'],5000)
         with self.assertRaises(ValueError):
             wlan(fixed.replace('packets=2 ', 'packets=1 '), fixed=True)

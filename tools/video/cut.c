@@ -8,10 +8,25 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+static int listener(void)
+{
+    int s = socket(AF_INET, SOCK_STREAM, 0), one = 1;
+    struct sockaddr_in addr = {.sin_family=AF_INET, .sin_port=htons(38137),
+                               .sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
+    if (s < 0) return -1;
+    if (setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one) ||
+        bind(s, (struct sockaddr *)&addr, sizeof addr) || listen(s, 2)) {
+        close(s);
+        return -1;
+    }
+    return s;
+}
+
 int main(int argc, char **argv)
 {
     int offline = argc == 2 && !strcmp(argv[1], "--offline");
-    int wlan = argc == 2 && !strcmp(argv[1], "--wlan");
+    int outage = argc == 2 && !strcmp(argv[1], "--outage");
+    int wlan = outage || (argc == 2 && !strcmp(argv[1], "--wlan"));
     int seek = argc == 2 && !strcmp(argv[1], "--seek");
     signal(SIGPIPE, SIG_IGN);
     alarm(55);
@@ -19,11 +34,8 @@ int main(int argc, char **argv)
     FILE *clip = fopen("clip.mp4", "rb");
     if (!clip || fseek(clip, 0, SEEK_END)) return 1;
     long total = ftell(clip);
-    int s = socket(AF_INET, SOCK_STREAM, 0), one = 1;
-    struct sockaddr_in addr = {.sin_family=AF_INET, .sin_port=htons(38137),
-                               .sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
-    if (s < 0 || setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one) ||
-        bind(s, (struct sockaddr *)&addr, sizeof addr) || listen(s, 2)) return 2;
+    int s = listener();
+    if (s < 0) return 2;
     printf("ready total=%ld\n", total);
     for (int i = 0; i < 8; ++i) {
         int c = accept(s, NULL, NULL);
@@ -63,8 +75,18 @@ int main(int argc, char **argv)
             puts("pause");
             while (access("down", F_OK)) usleep(20000);
         }
+        if (outage && !start) {
+            close(s);
+            puts("listener down");
+        }
         close(c);
         printf("closed offset=%ld\n", end);
+        if (outage && !start) {
+            while (access("online", F_OK)) usleep(20000);
+            s = listener();
+            if (s < 0) return 9;
+            puts("listener up");
+        }
         if (seek) continue;
         if (offline || end == total) return 0;
     }

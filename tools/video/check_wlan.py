@@ -4,7 +4,7 @@ import re
 import sys
 
 
-def check(raw, fixed=False):
+def check(raw, fixed=False, outage=False):
     def stamp(name):
         value, = re.findall(r'^([0-9.]+) '+name+'$', raw, re.M)
         return float(value)
@@ -23,9 +23,19 @@ def check(raw, fixed=False):
                   'request start=655360 end=1310720', 'resume', 'closed offset=1310720',
                   'request start=1310720 end=2106646', 'resume', 'closed offset=2106646']:
         raise ValueError('transport did not resume')
+    if outage:
+        if ('pause\nlistener down\nclosed offset=655360\nlistener up\n'
+                'request start=655360 end=1310720\nresume\n' not in raw or
+                raw.count('listener down') != 1 or raw.count('listener up') != 1):
+            raise ValueError('missing listener outage')
+    elif 'listener down' in raw or 'listener up' in raw:
+        raise ValueError('unexpected outage')
+    samples = 10 if outage else 7
+    if [int(n) for n in re.findall(r'^sample=(\d+)$', raw, re.M)] != list(range(1, samples+1)):
+        raise ValueError('missing or repeated polling sample')
     pid, = re.findall(r'^pid=(\d+)$', raw, re.M)
     # Only use the final ordered history. Polling above repeats the latest log.
-    history = raw.split('sample=7\n')[-1]
+    history = raw.split(f'sample={samples}\n')[-1]
     history = '\n'.join(line for line in history.splitlines() if re.match(r'^\S+\s+\S+\s+'+pid+r'\s+', line))
     states = re.findall(r'LocalIJK state=(\d+)', history)
     if states[:4] != ['0','1','2','4'] or any(s != '4' for s in states[4:]):
@@ -34,7 +44,7 @@ def check(raw, fixed=False):
     if len(pos) < 20 or not 23000 <= pos[-1] <= 24000:
         raise ValueError('playback progress')
     irqs = [sum(map(int, line.split()[1:9])) for line in raw.splitlines() if line.endswith('MFC-0')]
-    if len(irqs) != 7 or irqs[-1]-irqs[0] < 400 or raw.count('DEC Normal, H264') < 5:
+    if len(irqs) != samples or irqs[-1]-irqs[0] < 400 or raw.count('DEC Normal, H264') < 5:
         raise ValueError('missing hardware progress')
     if 'OMX.Exynos.AVC.Decoder SetSurface=0' not in history or 'OES swap=601 1920x1080 DMA-BUF' not in history:
         raise ValueError('missing decoder or rendering')
@@ -73,8 +83,9 @@ def check(raw, fixed=False):
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser()
+    parser.add_argument('--outage', action='store_true')
     parser.add_argument('--fixed', action='store_true')
     parser.add_argument('logs', nargs='+', type=Path)
     args = parser.parse_args()
     for path in args.logs:
-        print(path, check(path.read_text(), args.fixed))
+        print(path, check(path.read_text(), args.fixed, args.outage))

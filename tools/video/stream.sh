@@ -4,7 +4,7 @@ target=${1:?serial}
 out=${2:?new directory}
 clip=${3:?edge.mp4}
 mode=${4:-}
-[[ -z "$mode" || "$mode" == --offline || "$mode" == --wlan || "$mode" == --seek ]] || exit 2
+[[ -z "$mode" || "$mode" == --offline || "$mode" == --wlan || "$mode" == --outage || "$mode" == --seek ]] || exit 2
 hash=8f58b7a9c93527c2bba598f0550745e845999559874c094e95f94c718c4d9351
 test "$(LC_ALL=C shasum -a 256 "$clip"|cut -d' ' -f1)" = "$hash"
 mkdir "$out"
@@ -20,7 +20,7 @@ dir=$(phone 'mktemp -d /data/local/tmp/stream.XXXXXXXX'|tr -d '\r')
 trap 'phone "rm -f $dir/cut $dir/edge $dir/clip.mp4 $dir/events $dir/monitor $dir/online $dir/down $dir/station $dir/resolve; rmdir $dir"' EXIT
 cp "$clip" "$out/clip.mp4"
 files=(cut edge clip.mp4)
-if [[ "$mode" == --wlan ]]; then
+if [[ "$mode" == --wlan || "$mode" == --outage ]]; then
     cp out/wifi/{resolve,station} "$out/"
     files+=(resolve station)
 fi

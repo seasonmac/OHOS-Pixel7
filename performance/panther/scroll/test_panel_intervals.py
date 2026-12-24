@@ -40,3 +40,18 @@ class PanelTest(unittest.TestCase):
         raw += sample(3, 49, 49, range(10, 50))
         with self.assertRaisesRegex(ValueError, 'stall'):
             parse(raw+'COMPLETE')
+
+    def test_te_threshold(self):
+        from panel_intervals import analyze
+        raw = ''
+        for i in range(1, 22):
+            raw += f'TE {i} {i * 0.2:.2f} {12 * i}\n'
+            raw += sample(i, 2*i, 2*i, range(2*i-2, 2*i+1))
+        raw += 'COMPLETE'
+        self.assertEqual(analyze(raw, 60)['long_percent'], 0)
+        self.assertEqual(analyze(raw, 90)['te_hz'], 60)
+        self.assertIsNone(analyze(raw, 90)['long_percent'])
+        legacy = '\n'.join(s for s in raw.splitlines() if not s.startswith('TE '))
+        self.assertIsNone(analyze(legacy, 60)['long_percent'])
+        with self.assertRaises(ValueError):
+            analyze(raw.replace('TE 2 ', 'TE 1 '), 60)

@@ -24,3 +24,32 @@
 | motion02.trace | 278 | 4616.482 | 16.604 | 16.757 | 16.996 |
 
 panel-rate.log 独立复测，系统启动后 523.98 至 534.03 秒，面板 refresh_rate 与 op_hz 均显示 90，TE 从 5422 增至 6028，完成计数从 1457 增至 2060。折合每秒约 60.30 个 TE 和 60.00 个帧完成事件。不能因此认定面板达到 90 Hz，也不能把按 90 Hz 阈值统计的长间隔比例解释为真实掉帧率。534.03 到 536.04 秒期间 TE 继续增长，完成计数保持不变。动画配置为 10 秒，三次 onFinish 日志约 20 秒才出现。需分别检查面板时序及动画完成通知，不能将回调耗时当作可见动画持续时长。
+
+### 同步 TE 采样复测
+
+按 [DevProbe 步骤](../../tools/devprobe/README.md)重新安装同一测试包，点击 Motion test 后以 --hz 90 采集 motion03.trace。21 个快照间 TE 平均 60.13 Hz，281 个完成间隔覆盖 4682.21 ms，中位 16.605 ms，P95 16.740 ms，最大 33.121 ms。工具已将长间隔比例置空。该轮只核对到 sweep start，卸载前未确认完成回调，不用于回调耗时统计。已卸载并确认测试包不在列表中，设备恢复息屏。
+
+## P1 亮度和唤醒
+
+- backlight.log。自动亮度关闭，power-shell wakeup 后依次执行 power-shell display -o N，每档等待一秒。N 为 60、125、180、90 时 /sys/class/backlight/panel0-backlight 下 brightness 与 actual_brightness 同步为 851、1750、2521、1269。power-shell display -r 后两者回到 2521，hidumper -s 3308 的 DeviceBrightness 前后均为 179。未测物理照度及自动亮度。
+- wake.log。交替执行 power-shell wakeup 和 power-shell suspend 各五次，每步等待两秒，用 hidumper -s PowerManagerService -a "-s" 确认五次 AWAKE 和五次 SLEEP。CRTC 0 frame_done_count 从 2217 到 2227，每次唤醒增加 2。underrun_cnt、ecc_cnt、idma_err_cnt 均为零。render_service、composer_host 和 hdcd 进程号保持不变。/sys/power/suspend_stats 的 success 和 fail 均保持零，深度休眠未验证。USB 接入时电池为 100% 且显示 Charging，未验证充电电流或插拔。
+
+## P1 静音播放
+
+在无其他播放的开发机上执行以下命令。探针仅填零，不调整音量，不读取麦克风。需要访问独立 ftrace 实例，探针退出时移除临时文件和实例。
+
+```bash
+sdk=$HOME/Library/OpenHarmony/Sdk/23/native
+mkdir -p out/p1-live
+"$sdk/llvm/bin/clang" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" \
+  -Wall -Wextra -Werror -O2 tools/audio/render.c -lohaudio -o out/p1-live/render
+sh tools/audio/probe.sh "$SERIAL" out/p1-live/render
+```
+
+audio-trace4.txt。6 秒空闲期 audio_host 对 pcmC0D5p 的 WRITEI_FRAMES 为 0 次。48 kHz 双声道 S16LE 静音播放 6 秒，67 次回调，写入 298686 帧，位置从 48672 到 289632，欠载为 0。含停止后 1 秒共记录 730 次请求，367 次返回 0，363 次 EAGAIN，其中 362 次随后在同一线程观察到成功写入，末尾 1 次未观察到后续结果。成功写入跨度 7.263 秒，最大间隔 22.503 ms。前两次按线程检查也各有 1 次尾部未决。不能由此证明声学输出或末尾请求恢复。
+
+脚本将成功写入跨度不足 5 秒、间隔超过 100 ms、连续 EAGAIN、末尾未决超过 1 次、其他错误以及空闲期有写入等情况标为非零退出。上述阈值用于筛查停顿。仅统计调用结果，无法逐帧关联应用与混音器。
+
+## 调试安装阻塞定位
+
+构建机 base/security/code_signature/services/key_enable/utils 下 include/cert_path.h 和 src/cert_path.cpp 指向 /dev/code_sign。真机该节点缺失，/proc/misc 未注册对应设备，与 installd 的 errno 2 一致。GKI 配置含 FS_VERITY，未见 SECURITY_CODE_SIGN。下一步核对 kernel/linux/common_modules/code_sign 依赖的 HCK、XPM 和 fs-verity 接口，集成后复测调试签名安装和断点。保留现有签名检查。

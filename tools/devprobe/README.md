@@ -35,8 +35,10 @@ python3 performance/panther/scroll/panel_intervals.py "$run/panel.txt" --target 
 python3 performance/panther/scroll/panel_intervals.py "$run/panel.txt" --hz 60
 ```
 
-采集器在目标机上只读访问 CRTC 0 的调试事件和完成计数，约 4 秒抓取 21 个快照。核对日志中 sweep start 和 sweep complete 之间覆盖整个采集时段，记录应用版本和启动 ID。采样首尾没有进展时检查动画是否停止、是否出现卡死，保留异常记录。禁止将异常轮次当作正常样本删除。
+采集器在目标机上只读访问 CRTC 0 的调试事件、TE 和完成计数，约 4 秒抓取 21 个快照。核对日志中 sweep start 和 sweep complete 之间覆盖整个采集时段，记录应用版本和启动 ID。采样首尾没有进展时检查动画是否停止、是否出现卡死，保留异常记录。禁止将异常轮次当作正常样本删除。
 
 报告以 DECON_FRAMEDONE 时间差为准，P95 使用向上取整的百分位序号，长间隔严格大于标称刷新周期的 1.5 倍。它反映整屏提交完成节奏，无法单独证明应用内容变化、输入延迟或实际像素点亮时间。设备未提供调试节点时记录受阻，不能用 RenderFrame 耗时替代。
 
 Pixel 7 当前模式字段显示 90 Hz，但实测 TE 每秒约 60 次。模式与实际节奏不符时请保留间隔分布，勿使用基于标称模式的长帧率作性能判据。10 秒动画在本机的完成回调约 20 秒才到达，请在前 10 秒连续运动时取样。
+
+工具仅在同窗口 TE 平均频率与 --hz 相差不超过 2 Hz，且各段偏差均不超过 10 Hz 时计算长间隔比例。超出范围或旧记录没有 TE 时，threshold_verified 为 false，长间隔数量和比例均为 null。保留原始 P95 和最大间隔。阈值用于排除明显模式不符，不能证明面板全程固定刷新。

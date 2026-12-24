@@ -89,6 +89,42 @@ def summarize(times, hz):
                 long_percent=round(100*long_count/n, 3))
 
 
+def analyze(raw, hz):
+    """Only apply a fixed-mode threshold if the same window supports it."""
+    lines = raw.splitlines()
+    rates = []
+    if lines and lines[0].startswith('TE '):
+        records = [line for line in lines if line.startswith('TE ')]
+        pairs = re.findall(r'^TE (\d+) [^\n]+\nSAMPLE (\d+) ', raw, re.M)
+        if len(records) != 21 or pairs != [(str(i), str(i)) for i in range(1, 22)]:
+            raise ValueError('incomplete TE capture')
+        previous = None
+        for i, line in enumerate(records, 1):
+            match = re.fullmatch(r'TE (\d+) (\d+\.\d+) (\d+)', line)
+            if not match or int(match[1]) != i:
+                raise ValueError('invalid TE sample')
+            now, count = float(match[2]), int(match[3])
+            if previous is not None:
+                dt = now - previous[0]
+                if dt <= 0 or count < previous[1]:
+                    raise ValueError('TE clock or count regressed')
+                rates.append((count-previous[1])/dt)
+            else:
+                start, base = now, count
+            previous = now, count
+        raw = '\n'.join(line for line in lines if not line.startswith('TE '))
+    result = summarize(parse(raw), hz)
+    verified = False
+    if rates:
+        mean = (count-base)/(now-start)
+        result['te_hz'] = round(mean, 2)
+        verified = abs(mean-hz) <= 2 and all(abs(r-hz) <= 10 for r in rates)
+    result['threshold_verified'] = verified
+    if not verified:
+        result['long_percent'] = result['long_intervals'] = None
+    return result
+
+
 def capture(target, out):
     def shell(command):
         return subprocess.check_output(['hdc', '-t', target, 'shell', command],
@@ -101,6 +137,8 @@ def capture(target, out):
     raw = shell("""set -e
 cd /sys/kernel/debug/dri/0/crtc-0
 for i in $(seq 1 21); do
+  read up rest < /proc/uptime
+  echo TE "$i" "$up" $(cat te_count)
   echo SAMPLE "$i" $(cat frame_done_count)
   grep DECON_FRAMEDONE event
   echo END "$i" $(cat frame_done_count)
@@ -123,7 +161,7 @@ if __name__ == '__main__':
     cli.add_argument('--target', help='capture a new trace via HDC before analysis')
     opts = cli.parse_args()
     boot = capture(opts.target, opts.trace) if opts.target else None
-    result = summarize(parse(opts.trace.read_text()), opts.hz)
+    result = analyze(opts.trace.read_text(), opts.hz)
     if boot:
         result['boot_id'] = boot
     print(json.dumps(result, indent=2))

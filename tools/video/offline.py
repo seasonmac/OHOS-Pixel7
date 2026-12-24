@@ -112,17 +112,18 @@ if loopback:
     s = s.replace("globalThis.filesDir + '/clip.mp4'", "'http://127.0.0.1:38137/clip.mp4'")
     if s.count('http://127.0.0.1:38137/clip.mp4') != 1:
         raise ValueError('loopback source not set')
-    if os.getenv("IJK_SEEK") == "1":
-        anchor = '      onTimeUpdate(current: number, total: number): void {'
-        if s.count(anchor) != 1:
-            raise ValueError('seek callback missing')
-        s = s.replace(anchor, """      private requested: boolean = false
+if os.getenv("IJK_SEEK") == "1" and (loopback or os.getenv("IJK_CLOCK") == "1"):
+    anchor = '      onTimeUpdate(current: number, total: number): void {'
+    if s.count(anchor) != 1:
+        raise ValueError('seek callback missing')
+    s = s.replace(anchor, """      private requested: boolean = false
 """ + anchor + """
         if (!this.requested && current >= 11000) {
           this.requested = true;
           console.info('LocalIJK seek=2000');
           thisClass.player.seekTo(2000);
         }""")
+if loopback:
     ijk = main/'ets/player/IjkPlayer.ets'
     js = ijk.read_text()
     js = js.replace('      onInfo(what: number, extra: number) {', '''      onInfo(what: number, extra: number) {

@@ -86,3 +86,43 @@ IJK_PCM_BLOCK_MS=40 bash tools/video/ohbili-build.sh
 ```
 
 完整候选在 out/p2-sink/full/OHBili-SecondaryRender-40ms-unsigned.hap，SHA-256 为 5a80915714983d62cfb90d7abe20e40cb34ecfeb16bb5987d5cf2803358b5c19。HAR/HAP 可执行段匹配，含帧块设置函数，未包含诊断日志格式串，独立重编所得 libijkplayer.so 逐字节相同。完整包未安装。没有验证 OHBili 主版或 SA30 译音。
+
+## 回退后的音频校准
+
+在同一启动、相同 40 ms 回调和 glFinish 下，独立包首次进度达到 11 秒后调用 seekTo(2000)。回退完成通知只说明接口响应。另从 DRM 平面编号确认画面回退，从 IJK 回调的媒体末尾时间减去累计写入时长，得到 OHAudio 第一个采样点对应的媒体时间。回退时写入计数可能清零，也可能延续，需分开判断。用 48 kHz 的采样位置和单调时钟拟合时间轴。若各次推算的起点极差达到 10 ms，拒绝给出偏差结果。
+
+沿用上文缓存、静音编号片源和独立包签装流程。另设以下变量。对照组将 IJK_EARLY_CLOCK 改为 0。每次测试结束后检查 MFC 释放并卸载测试包。
+
+```bash
+export VIDEO_CLIP="$d/clock.mp4" IJK_CLOCK=1 IJK_SEEK=1 IJK_FRAME_TRACE=1 IJK_PCM_TRACE=1
+export IJK_GPU_SYNC=finish IJK_PCM_BLOCK_MS=40 IJK_EARLY_CLOCK=1
+bash tools/video/ohbili-build.sh
+# 签装后，run 指向新的输出目录
+bash tools/graphics/present/scan.sh "$serial" "$run" ijk
+bash tools/video/release.sh "$serial"
+python3 -m tools.video.check_seek_clock "$run/run.log"
+```
+
+观察区间从第一张回退画面开始，分前 2 秒和后续约 8 秒。下表单位均为 ms。首帧从发起请求前一次进度查询结束起算。偏差为媒体时间与编号帧时间的绝对差 P95，基于软件时间戳和 DRM 轮询。首个有效音频位置之前的偏差由稳定采样时钟反推。此实验未测物理声光、手势响应或回退后直至播完的表现。
+
+| 日志目录 out/p2-sink 下 | 计数清零 | 首帧 | 前段偏差 | 后段偏差 | 前段最大换帧间隔 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| refseek/a | 否 | 247.61 | 24.97 | 25.07 | 83.02 |
+| refseek/b | 是 | 212.20 | 133.43 | 19.57 | 101.21 |
+| refseek/c | 是 | 256.05 | 124.37 | 24.69 | 67.43 |
+| refseek/d | 是 | 263.59 | 119.35 | 21.28 | 66.34 |
+| warm/a | 是 | 311.94 | 63.28 | 21.72 | 68.18 |
+| warm/b | 是 | 328.70 | 71.27 | 21.69 | 69.67 |
+| warm/c | 是 | 304.26 | 59.56 | 22.35 | 83.09 |
+
+运行顺序为 seek 两轮初查、refseek 两轮、early 三轮、warm 三轮、refseek 两轮补测。每轮保留 run.log 和 release.log，12 轮均确认 MFC 实例归零。初查无媒体时间映射。early 以经过 120 ms 为门槛，首次读取仅写入 80 ms，延迟约 46 ms，随后约 106 ms。三轮时钟起点极差均超限，已弃用。
+
+warm 仅在延迟为零时等累计写入至少 240 ms 再读时间戳，后续仍按原间隔更新。清零组各三轮，按轮取中位数。从请求到首次回读由 1119.15 降至 364.77 ms，前段偏差由 124.37 降至 63.28 ms，后段由 21.28 变为 21.72 ms。首帧耗时由 256.05 增至 311.94 ms，旧画面最后一次换帧到新画面首次出现的间隔由 132.53 增至 165.44 ms。暂不默认启用。下一步分离启动和清零后的校准策略，并检查旧帧在请求后的滞留。
+
+另在不带任何测试环境变量的新 shell 中，仅设置上文 IJK_ROOT 和 IJK_CACHE，运行以下命令可构建完整候选。
+
+```bash
+IJK_PCM_BLOCK_MS=40 IJK_EARLY_CLOCK=1 IJK_GPU_SYNC=finish bash tools/video/ohbili-build.sh
+```
+
+本机 out/p2-sink/warm/OHBili-SecondaryRender-warm-unsigned.hap 通过 HAR/HAP 一致性检查，无测试片、音频映射和 GPUBlock 日志标记。此完整包未签装，真机使用独立测试副本。

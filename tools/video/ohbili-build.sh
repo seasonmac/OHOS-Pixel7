@@ -2,6 +2,7 @@
 # Isolated build of SecondaryRender. No source, profile or installed package changes.
 set -euo pipefail
 umask 077
+if [[ ${IJK_EARLY_CLOCK:-0} == 1 && ${IJK_PCM_BLOCK_MS:-0} != 40 ]]; then exit 2; fi
 if [[ ${IJK_LOOPBACK:-0} == 1 && -z ${VIDEO_CLIP:-} ]]; then
   echo 'Loopback testing requires VIDEO_CLIP' >&2
   exit 2

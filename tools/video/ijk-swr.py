@@ -138,7 +138,32 @@ target_link_libraries(ijkplayer PRIVATE ohaudio)
             text = text.replace(start, """    // Request a 40 ms callback. A rejected hint keeps the system default.
     OH_AudioStreamBuilder_SetFrameSizeInCallback(opaque->rendererBuilder, desired->freq / 25);
 """ + start)
+        if os.getenv('IJK_EARLY_CLOCK') == '1':
+            gate = 'nowTime - opaque->lastCalcTime < MIN_CALC_INTERVAL_TIME'
+            if block != '40' or text.count(gate) != 1:
+                raise ValueError('early calibration requires pinned 40 ms renderer')
+            text = text.replace(gate, """opaque->framesWrittenNeedTime == 0
+        ? opaque->writtenLen * US_TO_S <
+            240000LL * opaque->formatPcm.samplesRate * opaque->bytes_per_frame
+        : nowTime - opaque->lastCalcTime < MIN_CALC_INTERVAL_TIME""")
         audio.write_text(text)
+    if trace and os.getenv('IJK_SEEK') == '1':
+        anchor = '        set_clock_at(&is->audclk, is->audio_clock -'
+        written = '    opaque->writtenLen += bufferLen;'
+        code = play.read_text()
+        if code.count(anchor) != 1 or text.count(written) != 1:
+            raise ValueError('missing audio mapping anchor')
+        play.write_text('__thread long long pantherMediaEnd;\n' + code.replace(anchor, """
+        pantherMediaEnd = (long long)((is->audio_clock -
+            (double)is->audio_write_buf_size / is->audio_tgt.bytes_per_sec) * 1000000);
+""" + anchor))
+        text = 'extern __thread long long pantherMediaEnd;\n' + text.replace(written, written + """
+    if (opaque->writtenLen % (bufferLen * 10) == 0)
+        OH_LOG_Print(LOG_APP, LOG_INFO, 0x1200, "IJKClock",
+            "map end=%{public}lld us=%{public}lld now=%{public}lld", pantherMediaEnd,
+            (long long)(opaque->writtenLen * US_TO_S /
+                (opaque->formatPcm.samplesRate * opaque->bytes_per_frame)),
+            (long long)av_gettime_relative());""")
     if trace:
         marker = '    opaque->lastCalcTime = nowTime;'
         if text.count(marker) != 1:

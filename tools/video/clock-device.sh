@@ -85,5 +85,5 @@ hilog -x -P "$p" |grep -Ei 'SDL_OpenAudio|audio-->func_open|audio->SDL|OH_Audio|
 ./scan
 check
 sleep 3
-hilog -x -P "$p" |grep -E 'FramePath: |GPUBlock |release failed|draw failed|fence timeout|acquire failed|DMA import failed|IJKClock: sink |LocalIJK (tick|state)=|OES swap=|OMX.Exynos.AVC.Decoder SetSurface|GPU=Mali-G710'
+hilog -x -P "$p" |grep -E 'FramePath: |GPUBlock |release failed|draw failed|fence timeout|acquire failed|DMA import failed|IJKClock: (map|sink) |IjkPlayer onSeekComplete|LocalIJK (tick|state|seek)=|OES swap=|OMX.Exynos.AVC.Decoder SetSurface|GPU=Mali-G710'
 echo DONE

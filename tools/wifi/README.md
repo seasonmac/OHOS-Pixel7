@@ -31,3 +31,22 @@ python3 tools/wifi/reconnect.py out/wifi/periodic.log --cycle-usb "$SERIAL" --pe
 默认用 Wi-Fi C 接口关闭 Wi-Fi，确认关闭后等 3 秒再开启。监控进程以约 100 ms 间隔查询 GetLinkedInfo，仅在内存中比较 BSSID。重连到不同接入点或网关会判为不可比。接口 up、系统报告连接、路由、网关 ICMP 及新建 TCP 连接分别计时，时间原点是启用请求。各时间为首次观测值，包含轮询和探针本身开销。TCP 套接字绑定 wlan0，连接 api.bilibili.com 解析到的第一个 IPv4 地址的 443 端口，不发送 HTTP 请求。over_8s 标记用于保留早期约 8 秒观察窗口的对照。域名解析可能命中缓存。
 
 --periodic 模式不切换网络，临时延长亮屏超时并恢复。验证 36 个网关和 TCP 样本以及同一亮屏窗口内三个约 60 秒间隔的系统 ARP 探测事件，日志事件按时间去重。信号弱、息屏或自愈正在运行时系统可以跳过探测，缺少事件不能判为通过。两种模式均保留失败日志，需另行测试真实 AP 掉线和流媒体续播。
+
+## 唤醒和重连分段
+
+先按上节编译三个助手。初始状态须为已联网、息屏、USB HDC 可用。--wake 不切换 Wi-Fi，先验证一次基线，再执行五轮息屏等待 8 秒和唤醒。唤醒命令返回后立即尝试新建 TCP 连接，之后检查原网关并再次建立 TCP 连接。首次失败就退出并请求恢复息屏。时钟采用 /proc/uptime，分辨率 10 ms。SLEEP 仅表示系统电源管理状态，未验证 SoC 深睡。
+
+```bash
+python3 tools/wifi/reconnect.py wake.log --cycle-usb "$SERIAL" --wake
+python3 tools/wifi/reconnect.py wake.log --wake
+```
+
+以下是独立的开关重连测试，会中断 Wi-Fi。仅在没有活跃下载、共享和通话时执行。保持同一次启动，未发生内核挂起时才直接对齐驱动时间与 uptime。驱动日志仅导出固定事件和时间，禁止将原始 dmesg 提交仓库。
+
+```bash
+python3 tools/wifi/reconnect.py cycle.log --cycle-usb "$SERIAL"
+hdc -t "$SERIAL" shell "$(cat tools/wifi/radio.sh)" > radio.log
+python3 tools/wifi/radio.py radio.log cycle.log
+```
+
+radio.py 提取从启用到新连接成功的片段，校验打开、停止、设置地址、重新打开、授权、DHCP REQUEST 与 ACK 的先后顺序。若使用静态地址、没有完整日志或发生多次授权，需另行分析。重复的 REQUEST、ACK 日志可能来自不同驱动观测点，不能按行数认定重传次数。

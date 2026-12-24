@@ -66,7 +66,32 @@ def periodic(raw):
     return dict(checks=len(times), samples=len(samples), max_tcp_us=max(int(x[3]) for x in samples))
 
 
-def run(target, log, screen=False):
+def wake(raw):
+    if not re.search(r'^COMPLETE\nRC:0\nactive=1\nup\n\d+\s*\Z', raw, re.M):
+        raise ValueError('incomplete wake test')
+    events = re.findall(r'^(\d+\.\d+) (\w+)$', raw, re.M)
+    expected = ['SLEEP', 'gateway', 'connected'] + [
+        'SLEEP', 'wake_request', 'wake_return', 'first_tcp', 'gateway', 'connected', 'AWAKE', 'SLEEP'] * 5
+    stamps = [float(t) for t, _ in events]
+    if [name for _, name in events] != expected or stamps != sorted(stamps):
+        raise ValueError('invalid wake sequence')
+    probes = re.findall(r'^dns_us=(\d+) tcp_us=(\d+) error=(\d+)$', raw, re.M)
+    if len(probes) != 11 or any(err != '0' for _, _, err in probes):
+        raise ValueError('missing TCP probe')
+    rows = []
+    for i, (dns, tcp, _) in enumerate(probes[1::2]):
+        j = 3 + 8*i
+        asleep, request, returned, first, gateway, connected = stamps[j:j+6]
+        if asleep - stamps[j-1] < 7.99:
+            raise ValueError('short sleep window')
+        rows.append(dict(wake_return_ms=round(1000*(returned-request)),
+                         first_tcp_ms=round(1000*(first-request)),
+                         gateway_ms=round(1000*(gateway-request)),
+                         connected_ms=round(1000*(connected-request)), dns_us=int(dns), tcp_us=int(tcp)))
+    return rows
+
+
+def run(target, log, screen=False, waking=False):
     hdc = ['hdc','-t',target]
 
     def shell(cmd, timeout=20):
@@ -80,7 +105,7 @@ def run(target, log, screen=False):
     boot = shell('cat /proc/sys/kernel/random/boot_id')
     if not re.fullmatch('[a-f0-9-]{36}', boot):
         raise ValueError('missing boot ID')
-    script = 'periodic.sh' if screen else 'reconnect.sh'
+    script = 'wake.sh' if waking else 'periodic.sh' if screen else 'reconnect.sh'
     files = [BIN/'station', BIN/'connect', BIN/'resolve', HERE/script]
     with log.open('x') as out:
         folder = shell('umask 077; mktemp -d /data/local/tmp/station.XXXXXX')
@@ -101,15 +126,17 @@ def run(target, log, screen=False):
                 raise ValueError('boot changed')
         finally:
             shell(f'cd {folder} && rm -f station connect resolve {script} && cd / && rmdir {folder}')
-    return periodic(raw) if screen else analyze(raw)
+    return wake(raw) if waking else periodic(raw) if screen else analyze(raw)
 
 
 if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('log', type=Path)
     cli.add_argument('--cycle-usb', metavar='SERIAL', help='temporarily turn Wi-Fi off and back on')
-    cli.add_argument('--periodic', action='store_true',
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument('--wake', action='store_true', help='five wakeups without Wi-Fi toggles')
+    mode.add_argument('--periodic', action='store_true',
                      help='measure three screen-on ARP cycles instead of toggling Wi-Fi')
     args = cli.parse_args()
-    check = periodic if args.periodic else analyze
-    print(json.dumps(run(args.cycle_usb, args.log, args.periodic) if args.cycle_usb else check(args.log.read_text())))
+    check = wake if args.wake else periodic if args.periodic else analyze
+    print(json.dumps(run(args.cycle_usb, args.log, args.periodic, args.wake) if args.cycle_usb else check(args.log.read_text())))

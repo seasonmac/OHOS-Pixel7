@@ -55,3 +55,42 @@ class ReconnectTest(unittest.TestCase):
                          ('AWAKE','SLEEP'), ('up 0','down 0')]:
             with self.assertRaises(ValueError):
                 periodic(raw.replace(old,new))
+
+
+class WifiPhasesTest(unittest.TestCase):
+    def test_driver_phases(self):
+        from tools.wifi.radio import stages
+        radio = """1.0 dhd_open: ENTER
+23.6 dhd_open: ENTER
+27.3 dhd_stop: ENTER
+27.6 dhd_set_mac_address
+27.61 dhd_open: ENTER
+28.2 WLC_SCB_AUTHORIZE
+28.4 DHCP REQUEST
+29.2 DHCP REQUEST
+30.2 DHCP ACK
+30.21 DHCP ACK
+"""
+        row = stages(LOG, radio)
+        self.assertEqual(row['reopens'], 1)
+        self.assertEqual(row['request_span_ms'], 800)
+        self.assertEqual(row['phases_ms']['to_ack'], 1800)
+        for old, new in [('27.6 ', '27.7 '), ('DHCP ACK', 'DHCP NAK'),
+                         ('dhd_stop', 'unknown'), ('28.2', '22.0')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                stages(LOG, radio.replace(old, new))
+
+    def test_wake(self):
+        from tools.wifi.reconnect import wake
+        ok = 'dns_us=4000 tcp_us=31000 error=0\n'
+        raw = '1.0 SLEEP\n1.1 gateway\n'+ok+'1.2 connected\n'
+        for n in range(10, 60, 10):
+            raw += (f'{n}.0 SLEEP\n{n}.1 wake_request\n{n}.2 wake_return\n'+ok+
+                    f'{n}.3 first_tcp\n{n}.5 gateway\n'+ok+
+                    f'{n}.6 connected\n{n}.7 AWAKE\n{n+1}.0 SLEEP\n')
+        raw += 'COMPLETE\nRC:0\nactive=1\nup\n0\n'
+        self.assertEqual([r['first_tcp_ms'] for r in wake(raw)], [200]*5)
+        for old, new in [('AWAKE', 'SLEEP'), ('10.0', '8.0'), ('error=0', 'error=1'),
+                         ('active=1', 'active=0'), ('50.2', '50.9')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                wake(raw.replace(old, new, 1))

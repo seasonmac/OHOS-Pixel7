@@ -56,17 +56,29 @@ def build():
     block = os.getenv('IJK_PCM_BLOCK_MS', '0')
     if block not in ('0', '40'):
         raise ValueError('unsupported PCM block')
-    if trace or block != '0':
+    gpu = os.getenv('IJK_GPU_SYNC', '')
+    if gpu not in ('', 'finish', 'fence'):
+        raise ValueError('unsupported GPU sync mode')
+    if gpu or trace or block != '0':
         if trace and (os.getenv('IJK_CLOCK') != '1' or not os.getenv('VIDEO_CLIP')):
             raise ValueError('renderer diagnostics require the isolated clock HAP')
-        audio = cpp/'ijksdl/audio/ijksdl_aout_android_opensles.c'
-        # The ordinary build imports the factory from prebuilt libijksdl.
-        # Rename the local factory so the pipeline cannot pick up the prebuilt one.
         temporary = work/'trace-native'
         temporary.mkdir()
         for name in ('CMakeLists.txt', 'secondary.cpp', 'surface.h'):
             shutil.copy(src/name, temporary)
+        if gpu:
+            patch = Path(__file__).resolve().with_name('ohbili-fence.patch')
+            run('patch', '-s', '-F0', '-d', temporary, '-p1', '-i', patch)
+            with (temporary/'CMakeLists.txt').open('a') as cm:
+                if trace:
+                    cm.write('\ntarget_compile_definitions(ijkplayer PRIVATE PANTHER_GPU_TRACE)\n')
+                if gpu == 'fence':
+                    cm.write('\ntarget_compile_definitions(ijkplayer PRIVATE PANTHER_GPU_FENCE)\n')
         src = temporary
+    if trace or block != '0':
+        audio = cpp/'ijksdl/audio/ijksdl_aout_android_opensles.c'
+        # The ordinary build imports the factory from prebuilt libijksdl.
+        # Rename the local factory so the pipeline cannot pick up the prebuilt one.
         with (src/'CMakeLists.txt').open('a') as cm:
             cm.write("""
 target_sources(ijkplayer PRIVATE "${WORK}/upstream/ijkplayer/src/main/cpp/ijksdl/audio/ijksdl_aout_android_opensles.c")
@@ -118,8 +130,11 @@ target_link_libraries(ijkplayer PRIVATE ohaudio)
         '-DCMAKE_SKIP_RPATH=ON',f'-DCMAKE_PROJECT_INCLUDE={work}/paths.cmake',
         f'-DCMAKE_TOOLCHAIN_FILE={sdk}/build/cmake/ohos.toolchain.cmake','-DOHOS_ARCH=arm64-v8a','-DCMAKE_BUILD_TYPE=Release')
     run(cmake,'--build','build','--target','ijkplayer','-j8')
+    binary = Path('build/libijkplayer.so').read_bytes()
+    if gpu and ((b'eglDupNativeFenceFDANDROID' in binary) != (gpu == 'fence') or
+                (b'GPUBlock end=' in binary) != trace):
+        raise ValueError('unexpected GPU sync configuration')
     if trace or block != '0':
-        binary = Path('build/libijkplayer.so').read_bytes()
         if (b'PantherClockCreate' not in binary or b'SDLAoutCreateForOpenSLES' in binary or
                 (b'sink pos=' in binary) != trace or
                 (b'OH_AudioStreamBuilder_SetFrameSizeInCallback' in binary) != (block == '40')):

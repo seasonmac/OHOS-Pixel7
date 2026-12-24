@@ -1,0 +1,111 @@
+--- a/secondary.cpp
++++ b/secondary.cpp
+@@ -3,6 +3,9 @@
+ #include <EGL/eglext.h>
+ #include <native_buffer/native_buffer.h>
+ #include <poll.h>
++#include <cstring>
++#include <chrono>
++#include <algorithm>
+ #include <unistd.h>
+ #include <GLES2/gl2.h>
+ #include <GLES2/gl2ext.h>
+@@ -68,6 +71,39 @@
+     std::thread worker;
+     bool ready = false;
+     unsigned frames = 0;
++#ifdef PANTHER_GPU_TRACE
++    using Clock = std::chrono::steady_clock;
++    unsigned syncUs[120]{}, submitUs[120]{}, exported = 0;
++    static unsigned micros(Clock::time_point begin) {
++        return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-begin).count();
++    }
++#endif
++#ifdef PANTHER_GPU_FENCE
++    PFNEGLCREATESYNCKHRPROC createSync = nullptr;
++    PFNEGLDESTROYSYNCKHRPROC destroySync = nullptr;
++    PFNEGLDUPNATIVEFENCEFDANDROIDPROC duplicate = nullptr;
++
++    void initFence() {
++        const char *ext = eglQueryString(display, EGL_EXTENSIONS);
++        const char *name = "EGL_ANDROID_native_fence_sync";
++        if (!ext) return;
++        const auto *p = std::strstr(ext, name);
++        if (!p || (p != ext && p[-1] != ' ') || (p[std::strlen(name)] && p[std::strlen(name)] != ' ')) return;
++        createSync = reinterpret_cast<PFNEGLCREATESYNCKHRPROC>(eglGetProcAddress("eglCreateSyncKHR"));
++        destroySync = reinterpret_cast<PFNEGLDESTROYSYNCKHRPROC>(eglGetProcAddress("eglDestroySyncKHR"));
++        duplicate = reinterpret_cast<PFNEGLDUPNATIVEFENCEFDANDROIDPROC>(eglGetProcAddress("eglDupNativeFenceFDANDROID"));
++    }
++
++    int exportFence() {
++        if (!createSync || !destroySync || !duplicate) return -1;
++        EGLSyncKHR sync = createSync(display,EGL_SYNC_NATIVE_FENCE_ANDROID,nullptr);
++        if (sync == EGL_NO_SYNC_KHR) return -1;
++        glFlush();
++        int fd = duplicate(display,sync);
++        destroySync(display,sync);
++        return fd;
++    }
++#endif
+ 
+     explicit Renderer(OHNativeWindow *w) : output(w) {
+         OH_NativeWindow_NativeObjectReference(output);
+@@ -95,6 +131,9 @@
+         surface = eglCreateWindowSurface(display,config,reinterpret_cast<EGLNativeWindowType>(output),nullptr);
+         if (!context || !surface || !eglMakeCurrent(display,surface,surface,context)) return false;
+         LOG("GPU=%{public}s GL=%{public}s", glGetString(GL_RENDERER), glGetString(GL_VERSION));
++#ifdef PANTHER_GPU_FENCE
++        initFence();
++#endif
+         glGenTextures(1,&texture);
+         glBindTexture(GL_TEXTURE_EXTERNAL_OES, texture);
+         glTexParameteri(GL_TEXTURE_EXTERNAL_OES,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+@@ -143,7 +182,10 @@
+         OHNativeWindowBuffer *buffer = nullptr;
+         int fence = -1;
+         ~Lease() {
+-            if (buffer) OH_NativeImage_ReleaseNativeWindowBuffer(owner,buffer,fence);
++            if (buffer) {
++                int rc = OH_NativeImage_ReleaseNativeWindowBuffer(owner,buffer,fence);
++                if (rc) LOG("release failed %{public}d",rc);
++            }
+             else if (fence >= 0) close(fence);
+         }
+     };
+@@ -194,14 +236,34 @@
+         static const GLfloat points[] = {-1,-1,1,-1,-1,1,1,1};
+         glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,0,points);
+         glEnableVertexAttribArray(0);
++#ifdef PANTHER_GPU_TRACE
++        auto begin = Clock::now();
++#endif
+         glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+-        // The decoder can reuse the slot as soon as the lease is released.
+-        glFinish();
++        // ReleaseNativeWindowBuffer takes ownership of a valid release fd.
++#ifdef PANTHER_GPU_FENCE
++        lease.fence = exportFence();
++#endif
++        if (lease.fence < 0) glFinish();
++#ifdef PANTHER_GPU_TRACE
++        syncUs[frames%120] = micros(begin);
++        if (lease.fence >= 0) ++exported;
++#endif
+         GLenum error = glGetError();
+         if (error || !eglSwapBuffers(display,surface)) {
+             LOG("draw failed gl=%{public}x egl=%{public}x",error,eglGetError());
+             return;
+         }
++#ifdef PANTHER_GPU_TRACE
++        submitUs[frames%120] = micros(begin);
++        if (frames%120 == 119) {
++            std::sort(syncUs,syncUs+120);
++            std::sort(submitUs,submitUs+120);
++            LOG("GPUBlock end=%{public}u exports=%{public}u sync95=%{public}u submit95=%{public}u",
++                frames+1,exported,syncUs[113],submitUs[113]);
++            exported = 0;
++        }
++#endif
+         if (frames++ % 120 == 0) LOG("OES swap=%{public}u %{public}dx%{public}d DMA-BUF",
+             frames,w,h);
+     }

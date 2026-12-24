@@ -44,6 +44,7 @@ check() {
     window_ok || { sleep 0.4; window_ok || exit 1; }
     echo focused
     grep VmRSS /proc/$p/status
+    echo "fd_count=$(ls /proc/$p/fd | wc -l) sync_files=$(ls -l /proc/$p/fd | grep -c 'sync_file' || true)"
     grep 'MFC-0$' /proc/interrupts
     grep 'DEC Normal' /sys/kernel/debug/mfc/mfc_info
 
@@ -53,5 +54,5 @@ hilog -x -P "$p" |grep -Ei 'SDL_OpenAudio|audio-->func_open|audio->SDL|OH_Audio|
 ./scan
 check
 sleep 3
-hilog -x -P "$p" |grep -E 'IJKClock: sink |LocalIJK (tick|state)=|OES swap=|OMX.Exynos.AVC.Decoder SetSurface|GPU=Mali-G710'
+hilog -x -P "$p" |grep -E 'GPUBlock |release failed|draw failed|fence timeout|acquire failed|DMA import failed|IJKClock: sink |LocalIJK (tick|state)=|OES swap=|OMX.Exynos.AVC.Decoder SetSurface|GPU=Mali-G710'
 echo DONE

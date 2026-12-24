@@ -6,7 +6,7 @@ if [[ ${IJK_LOOPBACK:-0} == 1 && -z ${VIDEO_CLIP:-} ]]; then
   echo 'Loopback testing requires VIDEO_CLIP' >&2
   exit 2
 fi
-if [[ ${IJK_PCM_TRACE:-0} == 1 || ${IJK_PCM_BLOCK_MS:-0} != 0 ]]; then
+if [[ -n ${IJK_GPU_SYNC:-} || ${IJK_PCM_TRACE:-0} == 1 || ${IJK_PCM_BLOCK_MS:-0} != 0 ]]; then
   if [[ -z ${IJK_CACHE:-} || -n ${IJK_SWR_HAR:-} || ${IJK_CONTROL:-0} == 1 ]]; then
     echo 'PCM options require a fresh IJK_CACHE build without IJK_SWR_HAR or IJK_CONTROL' >&2
     exit 2

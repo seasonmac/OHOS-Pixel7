@@ -21,3 +21,8 @@ patch -s -F0 -d "$work" -p1 <stop-recovery.patch
 build_worker "$work/bridge.cpp" "$work/bridge"
 if cmp -s "$work/control" "$work/bridge"; then exit 1; fi
 shasum -a 256 "$work/bridge"
+if [[ ${1:-} == optical ]]; then
+    patch -s -F0 -d "$work" -p1 <optical.patch
+    build_worker "$work/bridge.cpp" "$work/optical-bridge"
+    shasum -a 256 "$work/optical-bridge"
+fi

@@ -36,3 +36,11 @@ mkdir -p out
 ```
 
 本程序使用 OH_Sensor_Subscribe 和 OH_Sensor_Unsubscribe。日志为单次 unsubscribe 状态，不适用于只接受旧接口双返回值的 score.py。某通道无法订阅时其余通道仍采集，最终返回非零。当前 shell 无陀螺仪权限，返回 201。可在 [DevProbe](../../tools/devprobe/README.md) 中以正常应用权限测试陀螺仪。
+
+## 环境光与距离
+
+[optical02 构建与真机记录](../../docs/validation/optical01.md)列出了增量镜像的依赖与命令。使用 `bash build-candidate.sh optical` 时在原版和停采恢复版之外额外构建 optical-bridge。服务端和桥接端必须配套。
+
+在仓库根目录运行 `sh scripts/panther-usf/optical.sh "$serial"` 可绕过 OHOS 服务独立检查 USF 22、9、3、48，当前 9 使用连续模式。先确保系统重力通道已开启并加载注册表。此诊断不代表应用订阅正常。
+
+运行 `bash scripts/panther-usf/check-optical.sh "$serial" out/p1-als/new-test` 检查公共 SDK。三次独立订阅，每轮 6 秒要求至少 20 个有效照度样本、至少一个距离状态、时间戳严格递增、启停和进程均成功。没有光照变化和遮挡动作时只验数据通路。

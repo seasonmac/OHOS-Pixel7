@@ -1,0 +1,40 @@
+# optical01 与 optical02 环境光与距离
+
+2026-12-25，Pixel 7 panther，OpenHarmony 7.0.0.39，6.1.162。以 rotation01 为回退镜像。私有日志和二进制仅放在本机 out/p1-als 下。
+
+## 底层采样
+
+在 rotation01 运行 `sh scripts/panther-usf/optical.sh "$serial"`，息屏与唤醒后分别保存 sleep.log 和 awake.log。使用已加载的 USF 注册表。每次采样 6 秒，两次 USF 3 和 9 都各收到一个 15 浮点数的初始事件，首值分别为 5 和 0.81266 / 19.80885。USF 48 首值分别为 0.91408 / 19.85442，仅作对照。屏幕自身发光可能影响读数。
+
+首版按变化上报，USF 9 对应 OHOS 5，照度取第一个值，色温及红外两个位置填零，表示未实现。USF 3 对应 OHOS 12，只返回一个浮点数，正数表示远。没有把其余原始通道解释为校准量。保留原有四个向量通道。包含停采失败时恢复周期的修复，未在真机注入停采失败。
+
+## optical01 真机失败记录
+
+A 槽启动后 readback.log 中 system、vendor、init_boot、LP 和两个 DLKM 摘要全部匹配。sdk1 三轮退订均成功，但第二轮环境光没有回调。第一轮 19.98 lux，第三轮从 14.06 降至 3.10 lux，三轮距离均为 5。连续模式 USF 9 六秒取得 43 个样本，见 continuous.log。故 optical02 改为仅在订阅期间连续采集环境光，距离仍按变化上报。下列构建命令使用修订后的源码。首版 super 摘要为 `925bc2520ba8ceef85b6e15a7a6ac24a963daef00f6f29aad5dce73fce17f496`，刷写记录见 flash.log。
+
+## optical02 增量构建和验证
+
+1. 在 Mac 运行 `bash scripts/panther-usf/build-candidate.sh optical`，将输出目录的 optical-bridge 复制为 out/p1-als/bridge。
+2. 在已有 0051 补丁的服务器 OHOS 树 out/panther 下新建独立子目录，复制 scripts/panther-usf/build-optical.py 到该目录并执行 `python3 build-optical.py ../../..`。仅重新编译 HDI 实现并链接已有对象，取回 libsensor_service.z.so 至 out/p1-als。增量脚本校验原始源码和两份新旧二进制摘要。
+3. 将 e2fsprogs 的 sbin 加入 PATH，执行 `python3 scripts/optical_incremental.py out/p2-rotate/rotation01 out/p1-rs/stock/lp.bin out/p1-kernel/link02 out/p1-als out/p1-als/optical02`。刷写前核对 A 槽成功标志、当前各分区及 LP。
+4. 运行 `bash scripts/panther-usf/check-optical.sh "$serial" out/p1-als/sdk2`，每轮启动独立 SDK 客户端，订阅 6 秒并退订。对照前后 `hidumper -s SensorService -a "-o"`。
+
+## optical02 真机结果
+
+super SHA-256 为 `ddb460935155872f7ae2b28539efa01cdb571e7fe8ec8774fd1928b49af06ad8`。仅写 super，7 段成功。A 槽启动 ea7ca21c，HDC、Launcher、RenderService 正常。system、vendor、两个 DLKM、init_boot、LP 以及两份替换文件回读摘要均匹配。见 flash2.log、readback2.log。
+
+| SDK 23 轮次 | 6 秒照度样本 | 范围（lux） | 距离初值 | 启停 |
+|---|---:|---:|---:|---|
+| sdk2/1.log | 43 | 19.97–20.11 | 5 | 成功 |
+| sdk2/2.log | 43 | 19.99–20.12 | 5 | 成功 |
+| sdk2/3.log | 43 | 3.14–20.04 | 5 | 成功 |
+
+退订后仅余系统重力订阅。显示电源服务报告支持环境光，自动调节保持关闭。近距离、遮挡恢复、照度标定、应用层 HAP 权限和自动亮度曲线均待测。下一步在固定屏幕亮度下用不透光物靠近再移开，检查距离正值到零再恢复、照度下降和回升，然后单独验证自动调节并恢复原设置。
+
+### P2 回归
+
+同次启动执行 `sh tools/graphics/build.sh` 和 `sh tools/graphics/run.sh "$serial"`，见 gpu2.log。Mali-G710 上 EGL 1.5 / GLES 3.2 离屏 32 × 256 × 256 RGBA8 校验通过，RGB565、RGB10_A2、RGBA16F 各 4 × 64 × 64 回读通过，Vulkan 计算 8 × 1080 × 2400 个结果一致。仅验证正确性，未测交换链、HDR 上屏、帧时间或启动性能变化。
+
+### 不重新刷写的重启复测
+
+经 bootloader 重启，确认 A 槽 successful。启动 81ef725f 的 sdk3/1.log 至 3.log 每轮均为 43 个有效照度样本，范围依次为 19.94–20.14、20.04–20.32、3.22–20.14 lux。距离每轮一个初值 5。六次订阅共取得 258 个照度样本，启停全部成功。after.log 确认版本及退订后只剩重力通道。

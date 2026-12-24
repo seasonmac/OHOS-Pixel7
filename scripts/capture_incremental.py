@@ -60,7 +60,7 @@ def build(current, lp, artifacts, driver, expected, dest):
     assemble(current, lp, artifacts, dest, R2, changes, 'capture.json')
 
 
-def assemble(current, lp, artifacts, dest, hashes, changes, manifest):
+def assemble(current, lp, artifacts, dest, hashes, changes, manifest, *, executables=()):
     check_kernel(artifacts, read_hashes(BASE/'phone162.sha256'))
     for name, sha in hashes.items():
         require_hash(current/name if name != 'lp.bin' else lp, sha)
@@ -80,7 +80,7 @@ def assemble(current, lp, artifacts, dest, hashes, changes, manifest):
             target = work/path[1:]
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(new)
-            entries[path] = dict(mode='0o100644', uid=0, gid=0, sha256=digest(target),
+            entries[path] = dict(mode='0o100755' if path in executables else '0o100644', uid=0, gid=0, sha256=digest(target),
                                  label='u:object_r:'+label+':s0', before=SHA(old).hexdigest())
         for part in ('system','vendor'):
             img = out/(part+'.img')
@@ -93,7 +93,7 @@ def assemble(current, lp, artifacts, dest, hashes, changes, manifest):
                 dst = inside(part,path)
                 require(SHA(tool('debugfs','-R','cat '+dst,img)).hexdigest() == item['sha256'], path)
                 info = tool('debugfs','-R','stat '+dst,img)
-                require(item['label'].encode() in info and b'Mode:  0644' in info and
+                require(item['label'].encode() in info and ('Mode:  '+item['mode'][-4:]).encode() in info and
                         b'User:     0   Group:     0' in info, 'metadata '+path)
         drivers = check_drivers(out.resolve(), artifacts)
         require(drivers['rfkill.ko']['sha256'] == digest(artifacts/'rfkill.ko'), 'rfkill')

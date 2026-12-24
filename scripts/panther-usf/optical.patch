@@ -1,0 +1,40 @@
+--- a/bridge.cpp
++++ b/bridge.cpp
+@@ -34,3 +34,3 @@
+ };
+-Channel channels[] = {{1}, {2}, {22}, {6}};
++Channel channels[] = {{1}, {2}, {22}, {6}, {9}, {3}};
+ constexpr int SOCKET_FD = 0;
+@@ -45,2 +45,4 @@
+ 
++bool OpticalType(unsigned type) { return type == 9 || type == 3; }
++
+ struct Receiver {
+@@ -50,6 +52,8 @@
+         auto *c = Find(type);
+-        if (!c || !v.values || v.size < 3 || time <= 0) return;
++        const bool scalar = OpticalType(type);
++        if (!c || !v.values || (scalar ? v.size != 15 : v.size < 3) || time <= 0) return;
++        if (scalar && v.values[0] < 0) return;
+         int64_t period = c->period.load();
+         int64_t last = c->last.load();
+-        if (!period || time <= last || time - last < period * 9 / 10) return;
++        if (!period || time <= last || (type != 3 && time - last < period * 9 / 10)) return;
+         Packet p{};
+@@ -57,3 +61,3 @@
+         p.timestamp = time;
+-        for (int i = 0; i < 3; ++i) {
++        for (int i = 0; i < (scalar ? 1 : 3); ++i) {
+             if (!std::isfinite(v.values[i])) return;
+@@ -116,3 +120,10 @@
+             uint64_t id = 0;
+-            rc = start(api, c->type, nullptr, 20000000, 0, 1, &id, 0, 0, false);
++            const bool scalar = OpticalType(c->type);
++            if (scalar) {
++                c->last.store(0);
++                c->period.store(period); // USF may deliver the initial state inline.
++            }
++            rc = start(api, c->type, nullptr, scalar ? 100000000 : 20000000, 0,
++                c->type == 3 ? 2 : 1, &id, 0, 0, false);
++            if (rc) c->period.store(0);
+             if (!rc) c->handle = id;

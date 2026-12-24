@@ -9,6 +9,8 @@ case "$mode" in
     pilot|soak) sample=1 ;;
     *) exit 2 ;;
 esac
+panel=${IJK_PANEL_MODE:-0}
+case "$panel:$mode" in 0:*|60:ijk|90:ijk) ;; *) exit 2 ;; esac
 ijk=0
 script=scan-device.sh
 if [[ "$mode" == ijk ]]; then
@@ -24,11 +26,23 @@ test "$(phone 'param get ohos.boot.hardware'|tr -d '[:space:]')" = panther
 phone 'power-shell dump -a' |grep 'Current State: SLEEP'
 dir=$(phone 'mktemp -d /data/local/tmp/vkscan.XXXXXXXX'|tr -d '\r')
 [[ "$dir" =~ ^/data/local/tmp/vkscan\.[a-zA-Z0-9]{8}$ ]]
-trap 'phone "rm -f $dir/scan; rmdir $dir"' EXIT
+trap 'phone "rm -f $dir/scan $dir/mode; rmdir $dir"' EXIT
 hdc -t "$target" file send "$out/scan" "$dir/scan" >/dev/null
+if [[ $panel != 0 ]]; then
+    bin=out/p1-live/mode
+    hash=$(LC_ALL=C shasum -a 256 "$bin" | cut -d' ' -f1)
+    hdc -t "$target" file send "$bin" "$dir/mode" >/dev/null
+    phone "sha256sum $dir/mode" | grep -q "^$hash "
+fi
 phone "cd $dir && chmod 700 scan || exit 1
+panel=$panel
 mode=$mode
 $(cat "$(dirname "$0")/soak-device.sh")
 $(cat "$(dirname "$0")/$script")" >"$out/run.log"
 grep -E '^pid=|^VmRSS|presented=|^DONE' "$out/run.log"
 grep -qx DONE "$out/run.log"
+
+if [[ $panel != 0 ]]; then
+    test "$(grep -cx "active=$panel" "$out/run.log")" = 2
+    grep -qx restored=90 "$out/run.log"
+fi

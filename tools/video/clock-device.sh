@@ -1,5 +1,26 @@
 set -eu
-trap 'aa force-stop org.panther.devprobe; power-shell suspend' EXIT
+changed=0
+panel=${panel:-0}
+rate=/sys/class/drm/card0-DSI-1/panel/refresh_rate
+active() {
+    test "$(cat "$rate")" = "$1" &&
+        hidumper -s RenderService -a screen | grep -Fq "activeMode: 1080x2400, refreshRate=$1"
+}
+cleanup() {
+    aa force-stop org.panther.devprobe || true
+    if test "$changed" = 1; then
+        ./mode 90 || true
+        sleep 1
+    fi
+    if test "$panel" != 0 && active 90; then echo restored=90; fi
+    power-shell suspend
+}
+trap cleanup EXIT
+if test "$panel" != 0; then
+    chmod 700 mode
+    active 90 || exit 1
+    hidumper -s RenderService -a screen | grep -Fq 'supportedMode[1]: 1080x2400, refreshRate=60'
+fi
 # Private trace instance. Count PCM write requests only; never export trace data.
 pcm() (
     host=$(pidof audio_host)
@@ -29,6 +50,11 @@ pcm idle
 grep 'num_inst: 0,' /sys/kernel/debug/mfc/mfc_info
 power-shell wakeup
 sleep 1
+if test "$panel" = 60; then
+    changed=1
+    ./mode 60
+    sleep 1
+fi
 aa start -a EntryAbility -b org.panther.devprobe
 sleep 4.5
 pcm active
@@ -43,6 +69,11 @@ window_ok() {
 check() {
     window_ok || { sleep 0.4; window_ok || exit 1; }
     echo focused
+    if test "$panel" != 0; then
+        active "$panel" || exit 1
+        echo active=$panel
+        echo te=$(cat /sys/kernel/debug/dri/0/crtc-0/te_count) time=$(cut -d' ' -f1 /proc/uptime)
+    fi
     grep VmRSS /proc/$p/status
     echo "fd_count=$(ls /proc/$p/fd | wc -l) sync_files=$(ls -l /proc/$p/fd | grep -c 'sync_file' || true)"
     grep 'MFC-0$' /proc/interrupts
@@ -54,5 +85,5 @@ hilog -x -P "$p" |grep -Ei 'SDL_OpenAudio|audio-->func_open|audio->SDL|OH_Audio|
 ./scan
 check
 sleep 3
-hilog -x -P "$p" |grep -E 'GPUBlock |release failed|draw failed|fence timeout|acquire failed|DMA import failed|IJKClock: sink |LocalIJK (tick|state)=|OES swap=|OMX.Exynos.AVC.Decoder SetSurface|GPU=Mali-G710'
+hilog -x -P "$p" |grep -E 'FramePath: |GPUBlock |release failed|draw failed|fence timeout|acquire failed|DMA import failed|IJKClock: sink |LocalIJK (tick|state)=|OES swap=|OMX.Exynos.AVC.Decoder SetSurface|GPU=Mali-G710'
 echo DONE

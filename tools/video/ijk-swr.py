@@ -31,6 +31,42 @@ def audio_swr(source):
     return source[:a]+direct(source[a:b])+source[b:c]+direct(source[c:d])+source[d:]
 
 
+def frame_trace(source, native, pace):
+    def apply(path, changes):
+        text = path.read_text()
+        for before, after in changes:
+            if text.count(before) != 1:
+                raise ValueError('unexpected frame trace anchor: ' + before)
+            text = text.replace(before, after)
+        include = '#include "frame_trace.h"\n'
+        path.write_text(text if text.startswith(include) else include + text)
+
+    shutil.copy(Path(__file__).with_name('frame_trace.h'), native)
+    apply(source, [
+        ('unsigned rendered = 0;', 'unsigned rendered = 0; PantherFrameTrace trace;'),
+        ('bool consumed = false;', 'long long pts, ready; bool consumed = false;'),
+        ('new Ticket{generation, slot.index}', 'new Ticket{generation, slot.index, attr.pts, PantherFrameTrace::now()}'),
+        ('int result = display ?', 'const auto begin = PantherFrameTrace::now(); int result = display ?'),
+        ('if (result || (display &&', 'if (!result && display) generation->trace.record("codec",pts,ready,begin);\n        if (result || (display &&'),
+    ])
+    if pace:
+        # Diagnostic control for the pinned 30 fps clip. Never pace other media.
+        apply(native/'secondary.cpp', [
+            ('if (error || !eglSwapBuffers(display,surface))', '''if (!error) {
+            const auto remaining = 10000 - (PantherFrameTrace::now() - ready);
+            if (remaining > 0 && remaining <= 10000)
+                std::this_thread::sleep_for(std::chrono::microseconds(remaining));
+        }
+        if (error || !eglSwapBuffers(display,surface))'''),
+        ])
+    apply(native/'secondary.cpp', [
+        ('unsigned frames = 0;', 'unsigned frames = 0; PantherFrameTrace trace;'),
+        ('Lease lease{image};', 'const auto ready = PantherFrameTrace::now(); Lease lease{image};'),
+        ('glDrawArrays(GL_TRIANGLE_STRIP,0,4);', 'const auto drawStart = PantherFrameTrace::now(); glDrawArrays(GL_TRIANGLE_STRIP,0,4);'),
+        ('if (frames++ % 120', 'trace.record("swap",0,ready,drawStart);\n        if (frames++ % 120'),
+    ])
+
+
 def build():
     src = Path(os.environ['IJK_ROOT']).resolve()/'native'
     cache = Path(os.environ['IJK_CACHE']).resolve()
@@ -56,7 +92,13 @@ def build():
     block = os.getenv('IJK_PCM_BLOCK_MS', '0')
     if block not in ('0', '40'):
         raise ValueError('unsupported PCM block')
+    stages = os.getenv('IJK_FRAME_TRACE') == '1'
+    if stages and not trace:
+        raise ValueError('frame tracing requires the isolated PCM trace build')
     gpu = os.getenv('IJK_GPU_SYNC', '')
+    pace = os.getenv('IJK_PACE_TEST') == '1'
+    if pace and (not stages or gpu != 'finish'):
+        raise ValueError('pacing control requires frame tracing and glFinish')
     if gpu not in ('', 'finish', 'fence'):
         raise ValueError('unsupported GPU sync mode')
     if gpu or trace or block != '0':
@@ -74,6 +116,8 @@ def build():
                     cm.write('\ntarget_compile_definitions(ijkplayer PRIVATE PANTHER_GPU_TRACE)\n')
                 if gpu == 'fence':
                     cm.write('\ntarget_compile_definitions(ijkplayer PRIVATE PANTHER_GPU_FENCE)\n')
+        if stages:
+            frame_trace(core/'ohos/ffpipenode_ohos_mediacodec_vdec.cpp', temporary, pace)
         src = temporary
     if trace or block != '0':
         audio = cpp/'ijksdl/audio/ijksdl_aout_android_opensles.c'

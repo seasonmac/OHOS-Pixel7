@@ -28,7 +28,8 @@ Mac 需要相邻 OHBili-SecondaryRender 工程和已经安装的 oh_modules，�
 
 ```bash
 export IJK_ROOT="$PWD/../OHBili-SecondaryRender"
-unset VIDEO_CLIP IJK_CONTROL
+unset VIDEO_CLIP IJK_CONTROL IJK_LOOPBACK
+export IJK_RETRY=0  # 重现早期仅修改布局的版本
 bash tools/video/ohbili-build.sh
 mkdir -p out/p2-ijk
 export VIDEO_CLIP="$PWD/out/p2-ijk/test-edge.mp4"

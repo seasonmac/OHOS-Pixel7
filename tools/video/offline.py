@@ -1,5 +1,6 @@
 """Use only in the temporary full project copy created by ohbili-build.sh."""
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -18,6 +19,9 @@ module = main/'module.json5'
 data = json.loads(module.read_text())
 probe = Path(__file__).resolve().parents[1]/'devprobe/app/entry/src/main/module.json5'
 data['module']['requestPermissions'] = json.loads(probe.read_text())['module']['requestPermissions']
+loopback = os.environ.get('IJK_LOOPBACK') == '1'
+if loopback:
+    data['module']['requestPermissions'] = [{'name': 'ohos.permission.INTERNET'}]
 module.write_text(json.dumps(data))
 (main/'resources/rawfile').mkdir(exist_ok=True)
 shutil.copyfile(clip, main/'resources/rawfile/avc.mp4')
@@ -85,6 +89,11 @@ s = s[:a] + """              this.mPlayUrl = globalThis.filesDir + '/clip.mp4';
 """ + s[b:]
 s = s.replace('        if (total > 0) {', """        console.info('LocalIJK position=' + current + ' total=' + total);
         if (total > 0) {""")
+if loopback:
+    s = s.replace("globalThis.filesDir + '/clip.mp4'", "'http://127.0.0.1:38137/clip.mp4'")
+    if s.count('http://127.0.0.1:38137/clip.mp4') != 1:
+        raise ValueError('loopback source not set')
+    s = s.replace('thisClass.mState = status;', "thisClass.mState = status; console.info('LocalIJK state=' + status);")
 p.write_text(s)
 # The bundled danmaku library requests network access even with no comments.
 # Restrict the disposable copy to the normal DevProbe manifest.

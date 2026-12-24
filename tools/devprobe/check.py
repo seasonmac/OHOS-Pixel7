@@ -13,6 +13,8 @@ def check(path):
                 else ['ohos.permission.GYROSCOPE', 'ohos.permission.VIBRATE'])
     if os.environ.get('PERIPHERAL_STATUS') == '1':
         expected = ['ohos.permission.ACCESS_BIOMETRIC', 'ohos.permission.GET_NETWORK_INFO']
+    if os.environ.get('IJK_LOOPBACK') == '1':
+        expected = ['ohos.permission.INTERNET']
     with zipfile.ZipFile(path) as hap:
         names = hap.namelist()
         if len(names) != len(set(names)) or hap.testzip() is not None:

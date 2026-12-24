@@ -1,0 +1,18 @@
+--- a/entry/src/main/ets/player/IjkPlayer.ets
++++ b/entry/src/main/ets/player/IjkPlayer.ets
+@@ -88,4 +88,9 @@
+     // 设置超时
+     mIjkMediaPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "timeout", "10000000");
++    // Only resume seekable HTTP media on premature disconnect, never at normal EOF.
++    if (this.mUrl.startsWith("https://") || this.mUrl.startsWith("http://")) {
++      mIjkMediaPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect", "1");
++      mIjkMediaPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect_delay_max", "4");
++    }
+     mIjkMediaPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "connect_timeout", "10000000");
+     mIjkMediaPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "addrinfo_timeout", "10000000");
+@@ -152,4 +157,5 @@
+       onError(what: number, extra: number) {
+         console.info("IjkPlayer onError");
++        thisClass.stopProgressTask();
+         thisClass.updateState(IPlayStatus.ERROR);
+       }

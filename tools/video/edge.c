@@ -34,6 +34,13 @@ int main(void) {
   if (px==MAP_FAILED) return 3;
   struct dma_buf_sync sync={.flags=DMA_BUF_SYNC_READ|DMA_BUF_SYNC_START};
   CHECK(ioctl(h.fd,DMA_BUF_IOCTL_SYNC,&sync));
+#ifdef CHECK_PHASE
+  unsigned sums[4]={0};
+  for (int i=0;i<800;i++) {
+    uint32_t p=px[(800+i)*f.width+108];
+    for(int j=0;j<4;j++) sums[j]+=(p>>(8*j))&255;
+  }
+#endif
   int edge[4]={0}, black=0;
   for(int i=0;i<800;i++){
     int x=140+i,y=800+i;
@@ -48,6 +55,9 @@ int main(void) {
   CHECK(ioctl(h.fd,DMA_BUF_IOCTL_SYNC,&sync));
   CHECK(ioctl(dev, DRM_IOCTL_MODE_GETPLANE, &plane));
   if (plane.fb_id != f.fb_id) return 4;
+#ifdef CHECK_PHASE
+  printf("bytes=%u,%u,%u,%u\n",sums[0]/800,sums[1]/800,sums[2]/800,sums[3]/800);
+#endif
   printf("edges=%d,%d,%d,%d bars=%d n=800\n",edge[0],edge[1],edge[2],edge[3],black);
   munmap((void *)px,size);
   close(h.fd);

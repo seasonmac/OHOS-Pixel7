@@ -1,0 +1,74 @@
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_scan/scan_service.h
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_scan/scan_service.h
+@@ -1063,4 +1063,5 @@
+     void GetSavedNetworkFreq(std::vector<int> &scanFreqs);
++    bool TryPantherHistoryScan(int scanStyle);
+ };
+ }  // namespace Wifi
+ }  // namespace OHOS
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_scan/scan_service.cpp
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_scan/scan_service.cpp
+@@ -1581,7 +1581,50 @@
+     pScanStateMachine->StopTimer(static_cast<int>(RESTART_PNO_SCAN_TIMER));
+     return;
+ }
+-
++
++bool ScanService::TryPantherHistoryScan(int scanStyle)
++{
++#ifndef OHOS_ARCH_LITE
++    auto &center = WifiConfigCenter::GetInstance();
++    char hardware[32] = {};
++    if (m_instId != 0 || GetParamValue("ohos.boot.hardware", "", hardware, sizeof(hardware)) <= 0 ||
++        std::string(hardware) != "panther" ||
++        !center.IsNeedFastScan() || center.GetScreenState() != MODE_STATE_OPEN ||
++        staStatus != static_cast<int>(OperateResState::DISCONNECT_DISCONNECTED)) {
++        return false;
++    }
++    // Consume the first automatic scan only. A retry must cover all allowed channels.
++    center.SetFastScan(false);
++    if (!scanStartedFlag || scanStyle != SCAN_DEFAULT_TYPE ||
++        ScanControlInner(ScanType::SCAN_TYPE_SYSTEMTIMER, scanStyle) != WIFI_OPT_SUCCESS ||
++        scanStyle != SCAN_DEFAULT_TYPE) {
++        return false;
++    }
++    ScanConfig config;
++    if (!GetHiddenNetworkSsidList(config.hiddenNetworkSsid) || !config.hiddenNetworkSsid.empty()) {
++        return false;
++    }
++    GetSavedNetworkFreq(config.scanFreqs);
++    constexpr size_t maxHistoryChannels = 4;
++    if (config.scanFreqs.empty() || config.scanFreqs.size() > maxHistoryChannels) {
++        WIFI_LOGI("Panther history unavailable, using full scan");
++        return false;
++    }
++    config.scanType = ScanType::SCAN_TYPE_SYSTEMTIMER;
++    config.scanBand = SCAN_BAND_UNSPECIFIED;
++    config.scanStyle = scanStyle;
++    // Route results through the system auto-selection path, as for CheckNeedFastScan.
++    config.fullScanFlag = true;
++    if (!SingleScan(config)) {
++        return false;
++    }
++    WIFI_LOGI("Panther history scan queued");
++    return true;
++#else
++    return false;
++#endif
++}
++
+ void ScanService::StartSystemTimerScan(bool scanAtOnce)
+ {
+     WIFI_LOGI("Enter StartSystemTimerScan, scanAtOnce: %{public}d.", scanAtOnce);
+@@ -1612,6 +1655,10 @@
+         if (scanAtOnce || (lastSystemScanTime == 0) ||
+             (sinceLastScan / SECOND_TO_MILLI_SECOND >= systemScanIntervalMode.scanIntervalMode.interval)) {
+-            if (Scan(ScanType::SCAN_TYPE_SYSTEMTIMER) != WIFI_OPT_SUCCESS) {
++            if (TryPantherHistoryScan(scanStyle)) {
++                // Selection failure already triggers a full scan. Bound the wait if no callback arrives.
++                // STA state changes cancel this timer through StopSystemScan().
++                scanTime = 1;
++            } else if (Scan(ScanType::SCAN_TYPE_SYSTEMTIMER) != WIFI_OPT_SUCCESS) {
+                 WIFI_LOGE("Scan failed.");
+             }
+             lastSystemScanTime = nowTime;

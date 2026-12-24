@@ -9,7 +9,7 @@
 | A 槽启动确认 | [r2 已确认，重启后计数保持](validation/boot-r2.md) | 后续镜像独立验收，B 槽仍不可启动 |
 | HAP 构建 | 离线通过 | SDK 23 debug HAP、ArkTS 字节码、源码映射、模拟设备签名及验签通过 |
 | HDC 应用开发 | [r2 真机通过，含重启和卸载重装](validation/debug-r2.md) | 运行 [DevProbe](../tools/devprobe/README.md)，验证安装、启动、触控、日志、断点、卸载 |
-| Wi-Fi 和热点 | [连续三次 ARP 检查通过，开关重连有一次慢恢复](validation/development-1224.md#p1-更新镜像后的-wi-fi-重连)，[snap02 五轮唤醒及六轮开关重连通过，两轮 DHCP 应答较慢](validation/wifi-snap02.md)，[fence01 重连 6/6，首次扫描完成至驱动停止 64–112 ms，亮屏也有慢 DHCP](validation/wifi-snap02.md#fence01-扫描与-dhcp-分段) | 定位重复驱动重启，验证 AP 掉线后视频恢复和热点客户端 |
+| Wi-Fi 和热点 | [连续三次 ARP 检查通过，开关重连有一次慢恢复](validation/development-1224.md#p1-更新镜像后的-wi-fi-重连)，[snap02 五轮唤醒及六轮开关重连通过，两轮 DHCP 应答较慢](validation/wifi-snap02.md)，[fence01 重连 6/6，首次扫描完成至驱动停止 64–112 ms，亮屏也有慢 DHCP](validation/wifi-snap02.md#fence01-扫描与-dhcp-分段) | [亮屏首扫候选已编译，待真机验证](validation/wifi-snap02.md#首次历史频率扫描候选)，验证 AP 掉线后视频恢复和热点客户端 |
 | 扬声器、麦克风、蓝牙和 BLE | [input01 已枚举 MIC，静音播放回归通过](validation/audio-input.md)，实际收音和可闻输出待测，[蓝牙 HAP 权限检查通过，扫描待授权](validation/ble-launch.md) | 录音回放，切换耳机和扬声器，验证音量、重连及 BLE 扫描和连接 |
 | 触控、按键、振动、传感器 | 原四类传感器取得样本，[普通 HAP 光感 345 个样本和距离初值通过](validation/optical01.md#显示内容对照度的影响)，[多指注入 18/18，自动模式恢复竖屏](validation/touch-rotation01.md)，[四向旋转及横屏点击通过](validation/rotation01.md)，[HAP 定时振动、主动停止、重启及唤醒复测通过](validation/haptic-input01.md#haptic01-真机修复) | 实体触摸和机身转动、亮度响应，按键事件、预设振动及传感器读数变化 |
 | 亮度、充电与唤醒 | [自动调节和两轮唤醒重订阅通过，设置入口缺失、屏幕内容干扰照度](validation/optical01.md#自动亮度与唤醒)，手动亮度及 5 轮息屏唤醒通过，[USB 满电读数一致](validation/development-1224.md#usb-满电读数)，[补充充电到满电已测](validation/development-1224.md#r2-usb-补充充电和充满切换)，深睡及插拔待测 | 记录插拔前后充电状态、电量和温度，循环息屏唤醒，复查 HDC、音频与网络 |

@@ -59,3 +59,20 @@ python3 -m unittest discover -s tests -p 'test_wifi*.py'
 ```
 
 当前系统 ScanService::CheckNeedFastScan 仅对手表和电视启用历史频率策略，息屏 BeginPnoScan 使用另一条路径。单独用 Shell 调用 AdvanceScan 进行当前频率对照，返回 -128，服务报 VerifyGetScanInfosPermission 拒绝，未修改授权或扫描策略。后续应在系统扫描服务中对照首次自动选网使用历史可用频点、未命中立即恢复全频扫描的效果，验证 AP 换信道和无历史记录的情况。当前未验证加速收益或 AP 断开时的持续视频恢复。
+
+## 首次历史频率扫描候选
+
+服务器已验证 ARM64 编译，未部署。实际扫描服务由 wifi_scan_service 静态库链接到 libwifi_manager_service.z.so。真机 const.product.devicetype 为 default，候选用 ohos.boot.hardware 匹配 panther。仅当 Wi-Fi 打开后主接口亮屏、未连接、扫描策略允许且没有隐藏网络时，尝试已有的 GetSavedNetworkFreq。存在 1 至 4 个当前允许的历史频率才发起这次扫描。记录频点来自已保存网络，不一定是上次连接的 AP。
+
+这次操作消耗原有的一次性快速扫描标记。没有历史、频点过多、存在隐藏网络或提交失败时走原有路径。排队成功后将下次系统计时器设为 1 秒，防止选网失败通知缺失时继续等一个常规扫描周期。连接状态改变时沿用 StopSystemScan 取消定时器。下一次扫描仍受系统扫描控制约束，不能保证恰好一秒获得结果。未变更 PNO、应用请求、DHCP、MAC 地址策略或权限。
+
+### 编译与回归
+
+[构建脚本](../../ports/phone/wifi/build.sh) 从构建机 out/panther 执行，参数为 [0077 补丁](../../patches/0077-panther-wifi-history.patch) 的绝对路径。使用原构建树及原 Ninja 规则，仅在独立目录编译和链接。补丁暂未加入默认 patches/series。原版对照必须使用原始源文件路径，复制到新路径会改变 LLVM bitcode 和最终库。候选从临时目录构建，摘要仅用于本次产物。
+
+- 构建目录 history.JXyMzxFu，补丁 SHA-256 为 99ce18e27da22f83d773d368c547e3860ffe8e63427ad30aa3c6c5924e667ddd。
+- 原版对象、归档及最终库逐字节一致。原版动态库与真机 SHA-256 均为 6b8be89442af7dbd7be93484d3ba2167ce5ec3f99f9c211d5bbcfa60aca7fd9f。
+- 候选 SHA-256 为 46282208d02d318e4f11b6b9070ece7a74c78145d9b088d0356eb129cde1d44b。528 个已定义动态符号的名称、类别以及 NEEDED 和 SONAME 清单均与原版一致。
+- 在仓库根目录执行 `python3 -m unittest discover -s tests -p 'test_wifi_history.py'`。测试从补丁提取决策函数和调度分支，使用模拟状态执行。仅覆盖调用选择和设置的间隔，未验证真实定时器和射频行为。
+
+上机需确认服务实际映射候选、Panther history scan queued 出现、首扫频率限制生效，并对照上表测量重连。额外测试原 AP 换信道、隐藏网络和空历史回退，检查重复扫描与唤醒。完成验证前不计入真机修复。

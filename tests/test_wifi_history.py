@@ -1,0 +1,107 @@
+"""Compile the actual candidate policy with stand-ins for OHOS state and scan dispatch."""
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+class HistoryScanTest(unittest.TestCase):
+    def test_one_shot_and_fallback(self):
+        root = Path(__file__).resolve().parents[1]
+        patch = (root/'patches/0077-panther-wifi-history.patch').read_text()
+        additions = '\n'.join(line[1:] for line in patch.splitlines()
+                              if line.startswith('+') and not line.startswith('+++'))
+        body = additions[additions.index('bool ScanService::'):additions.index('#endif')+len('#endif')]
+        dispatch = additions[additions.index('if (TryPantherHistoryScan'):]
+        source = HARNESS.replace('POLICY_BODY', body).replace('DISPATCH_BODY', dispatch)
+        with tempfile.TemporaryDirectory() as folder:
+            exe = Path(folder)/'history'
+            subprocess.run(['c++', '-std=c++17', '-Wall', '-Werror', '-x', 'c++', '-',
+                            '-o', exe], input=source, text=True, check=True)
+            subprocess.run([exe], check=True)
+
+
+HARNESS = r"""
+#include <cassert>
+#include <cstring>
+#include <string>
+#include <vector>
+#define WIFI_LOGI(message) ((void)0)
+enum { MODE_STATE_OPEN = 1, SCAN_DEFAULT_TYPE = 0, SCAN_BAND_UNSPECIFIED = 5, WIFI_OPT_SUCCESS = 0 };
+enum class ScanType { SCAN_TYPE_SYSTEMTIMER };
+enum class OperateResState { DISCONNECT_DISCONNECTED };
+struct ScanConfig {
+    std::vector<int> scanFreqs, hiddenNetworkSsid;
+    ScanType scanType;
+    int scanBand, scanStyle;
+    bool fullScanFlag;
+};
+struct WifiConfigCenter {
+    bool pending = true;
+    int screen = MODE_STATE_OPEN;
+    static WifiConfigCenter &GetInstance() { static WifiConfigCenter c; return c; }
+    bool IsNeedFastScan() { return pending; }
+    void SetFastScan(bool state) { pending = state; }
+    int GetScreenState() { return screen; }
+};
+struct ScanService {
+    int m_instId = 0, staStatus = 0, full = 0, attempts = 0, count = 1, control = 0;
+    bool scanStartedFlag = true, hidden = false, queue = true;
+    std::string board = "panther";
+    int GetParamValue(const char*, const char*, char *buf, size_t len) {
+        board.copy(buf, len - 1);
+        return board.size();
+    }
+    int ScanControlInner(ScanType, int&) { return control; }
+    bool GetHiddenNetworkSsidList(std::vector<int>& out) {
+        if (hidden) out.push_back(1);
+        return true;
+    }
+    void GetSavedNetworkFreq(std::vector<int>& out) { out.resize(count, 2412); }
+    bool SingleScan(ScanConfig& c) {
+        assert(c.scanType == ScanType::SCAN_TYPE_SYSTEMTIMER && c.fullScanFlag);
+        assert(c.scanBand == SCAN_BAND_UNSPECIFIED && c.scanStyle == SCAN_DEFAULT_TYPE);
+        assert(c.scanFreqs.size() >= 1 && c.scanFreqs.size() <= 4);
+        ++attempts;
+        return queue;
+    }
+    bool TryPantherHistoryScan(int);
+    int Scan(ScanType) { ++full; return WIFI_OPT_SUCCESS; }
+    int trigger(int scanStyle = SCAN_DEFAULT_TYPE) {
+        int scanTime = 20;
+        DISPATCH_BODY
+            assert(false);
+        }
+        return scanTime;
+    }
+};
+POLICY_BODY
+}
+int main() {
+    auto &state = WifiConfigCenter::GetInstance();
+    for (int n : {1, 4}) {
+        state = {};
+        ScanService s;
+        s.count = n;
+        assert(s.trigger() == 1 && s.attempts == 1 && s.full == 0);
+        assert(s.trigger() == 20 && s.full == 1 && s.attempts == 1);
+    }
+    for (int i = 0; i < 10; ++i) {
+        state = {};
+        ScanService s;
+        switch (i) {
+            case 0: s.board = "other"; break;
+            case 1: s.count = 0; break;
+            case 2: s.count = 5; break;
+            case 3: s.hidden = true; break;
+            case 4: s.control = 1; break;
+            case 5: s.m_instId = 1; break;
+            case 6: state.screen = 2; break;
+            case 7: s.staStatus = 1; break;
+            case 8: s.scanStartedFlag = false; break;
+            case 9: s.queue = false; break;
+        }
+        assert(s.trigger() == 20 && s.full == 1 && s.attempts == (i == 9));
+    }
+}
+"""

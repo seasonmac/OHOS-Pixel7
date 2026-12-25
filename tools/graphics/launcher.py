@@ -3,6 +3,7 @@ import json
 import math
 from pathlib import Path
 import re
+import statistics
 import sys
 
 
@@ -26,6 +27,60 @@ def summary(gaps, cycle):
                 long_pct=round(100*sum(x > 1.5*cycle for x in gaps)/len(gaps), 2))
 
 
+def pipeline(rounds, cycle):
+    """Relate neighboring events by time only. Never infer buffer identity."""
+    durations, waits, overlaps, gaps, starts, links = [], [], [], [], [], []
+    unmatched = 0
+    for nth, origin, data in rounds:
+        groups = {}
+        for t, name in sorted(set(data)):
+            groups.setdefault(name, []).append(t)
+        def window(key):
+            return [t for t in groups.get(key, []) if 550000 <= t-origin <= 1250000]
+        def between(key, a, b):
+            return [t for t in groups.get(key, []) if a < t <= b]
+        for key in ('DSIM_FRAMEDONE', 'ATOMIC_COMMIT', 'PREPARE_FB', 'ATOMIC_BEGIN',
+                    'ATOMIC_FLUSH', 'DECON_FRAMESTART'):
+            require(len(window(key)) >= 2, 'missing stage '+key)
+        frames = window('DECON_FRAMESTART')
+        starts.extend(intervals(frames, origin))
+        links.extend(intervals(window('DSIM_FRAMEDONE'), origin))
+        for a, b in zip(frames, frames[1:]):
+            done = between('DECON_FRAMEDONE', a, b)
+            commits = between('ATOMIC_COMMIT', a, b)
+            if len(done) != 1 or len(commits) != 1:
+                unmatched += 1
+                continue
+            durations.append(done[0]-a)
+            waits.append(commits[0]-a)
+            overlaps.append(commits[0] < done[0])
+        finished = window('DECON_FRAMEDONE')
+        for a, b in zip(finished, finished[1:]):
+            if b-a <= 1.5*cycle:
+                continue
+            pulses = between('TE_INTERRUPT', a, b)
+            # DSIM and DECON completion IRQs can be delivered in either
+            # order. Include the end and exclude the previous completion
+            # with a 1 ms tolerance. Record ambiguity if endpoints are absent.
+            aligned = all(len(between('DSIM_FRAMEDONE', t-1000, t+1000)) == 1 for t in (a,b))
+            record = dict(round=nth, offset_us=a-origin, gap_us=b-a,
+                          starts=len(between('DECON_FRAMESTART', a, b)),
+                          dsim=len(between('DSIM_FRAMEDONE', a+1000, b+1000)) if aligned else None)
+            # Use the first TE inside the long gap as a common time reference.
+            if pulses and record['starts'] == 1:
+                stop = between('DECON_FRAMESTART', a, b)[0]
+                for stage in ('PREPARE_FB', 'ATOMIC_COMMIT', 'ATOMIC_BEGIN', 'ATOMIC_FLUSH'):
+                    stamps = between(stage, a, stop)
+                    record[stage] = stamps[0]-pulses[0] if len(stamps) == 1 else None
+            gaps.append(record)
+    require(durations, 'no paired events')
+    return dict(start=summary(starts, cycle), dsim=summary(links, cycle),
+                matched=len(durations), unmatched=unmatched,
+                start_done_median_us=statistics.median(durations),
+                start_commit_median_us=statistics.median(waits),
+                commit_before_done=sum(overlaps), gaps=gaps)
+
+
 def parse(text, mode):
     require('DONE\nRESTORED 90\nSuspendDevice is called' in text or
             re.search(r'DONE\nmode=90 rc=0\nRESTORED 90\nSuspendDevice is called', text),
@@ -35,6 +90,7 @@ def parse(text, mode):
     require(len(chunks) == 6, 'round count')
     rss, levels, ids = [], set(), set()
     te, dpu, rs = [], [], []
+    rounds = []
     for i, chunk in enumerate(chunks, 1):
         nth, pid, render = chunk.splitlines()[0].split()
         ids.add((pid, render))
@@ -57,13 +113,17 @@ def parse(text, mode):
         require(len(pulses) >= 2 and pulses[0][0] <= start+550000 and
                 pulses[-1][0] >= start+1250000 and
                 all(b[1] == a[1]+1 for a,b in zip(pulses, pulses[1:])), 'TE sequence')
-        events = re.findall(r'^< (\d+)\.(\d{6})> +(DECON_FRAMEDONE|TE_INTERRUPT)', chunk, re.M)
+        events = re.findall(r'^< (\d+)\.(\d{6})> +([A-Z_]+)', chunk, re.M)
+        rounds.append((i, start, [(int(a+b), k) for a,b,k in events]))
         for dest, name in [(te, 'TE_INTERRUPT'), (dpu, 'DECON_FRAMEDONE')]:
             dest.extend(intervals((int(a+b) for a,b,k in events if k == name), start))
         rs.extend(intervals((int(s)//1000 for s in re.findall(r'^\d+$', chunk, re.M)), start))
     require(len(ids) == len(levels) == 1 and max(te) < 1.5*sum(te)/len(te), 'process, light or TE gap')
     cycle = sum(te)/len(te)
-    return dict(boot=text.splitlines()[0], processes=ids.pop(), brightness=levels.pop(),
+    extra = {}
+    if 'PIPELINE_V1' in text or any(k not in ('TE_INTERRUPT', 'DECON_FRAMEDONE') for _,_,data in rounds for _,k in data):
+        extra['pipeline'] = pipeline(rounds, cycle)
+    return dict(**extra, boot=text.splitlines()[0], processes=ids.pop(), brightness=levels.pop(),
                 mode=mode, te_hz=round(1e6/cycle, 2), rss_kib=[min(rss), max(rss)],
                 dpu=summary(dpu, cycle), composer=summary(rs, cycle))
 

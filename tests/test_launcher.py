@@ -36,3 +36,29 @@ class LauncherTest(unittest.TestCase):
                     '90 123', 'ROUND 3 42 88', 'DECON_FRAMEDONE']:
             with self.subTest(old=old), self.assertRaises(ValueError):
                 parse(fixture().replace(old, 'missing', 1 if old != 'DECON_FRAMEDONE' else -1), 90)
+
+    def test_pipeline_and_missing_done(self):
+        log = fixture()
+        with self.assertRaisesRegex(ValueError, 'missing stage'):
+            parse('PIPELINE_V1\n'+log, 90)
+        lines = []
+        for line in log.splitlines():
+            if line.endswith(' DECON_FRAMEDONE'):
+                us = round(float(line.split()[1][:-1])*1e6)
+                for delta, kind in [(-12000, 'PREPARE_FB'), (-11990, 'ATOMIC_COMMIT'),
+                                    (-11980, 'ATOMIC_BEGIN'), (-11900, 'ATOMIC_FLUSH'),
+                                    (-5000, 'DECON_FRAMESTART'), (20, 'DSIM_FRAMEDONE')]:
+                    t = us+delta
+                    lines.append(f'< {t//1000000}.{t%1000000:06d}> {kind}')
+                if us == 1716000:
+                    continue
+            lines.append(line)
+        row = parse('\n'.join(lines), 90)
+        stages = row['pipeline']
+        self.assertEqual(stages['commit_before_done'], 0)
+        self.assertEqual(stages['start_done_median_us'], 5000)
+        self.assertEqual(stages['unmatched'], 1)
+        self.assertEqual(stages['dsim']['long'], 0)
+        self.assertEqual(stages['start']['long'], 0)
+        self.assertEqual(stages['gaps'], [dict(round=1, offset_us=699400, gap_us=33200,
+                                              starts=2, dsim=2)])

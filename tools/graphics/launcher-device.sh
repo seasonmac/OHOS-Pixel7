@@ -5,6 +5,7 @@ d=/sys/kernel/debug/dri/0/crtc-0
 p=/sys/class/drm/card0-DSI-1/panel
 test -r "$d/event"
 cat /proc/sys/kernel/random/boot_id
+echo PIPELINE_V1
 rs=$(pidof render_service)
 power-shell dump -a |grep 'Current State: SLEEP'
 test "$(cat "$p/refresh_rate")" = 90
@@ -49,7 +50,11 @@ for i in 1 2 3 4 5 6; do
     sw=$!
     for n in 1 2 3 4 5 6; do
         sleep 0.20
-        grep -E 'DECON_FRAMEDONE|TE_INTERRUPT' "$d/event" |tail -110
+        # Keep only event names, timestamps and TE counters. PREPARE_FB has
+        # buffer identifiers in its payload, which must stay on the device.
+        sed -nE '/^< [0-9.]+> +TE_INTERRUPT/p
+            s/^(< [0-9.]+> +)(PREPARE_FB|ATOMIC_COMMIT|ATOMIC_BEGIN|ATOMIC_FLUSH|DECON_FRAMESTART|DECON_FRAMEDONE|DSIM_FRAMEDONE).*/\1\2/p' \
+            "$d/event" |tail -320
     done
     wait "$sw"
     stamp AFTER

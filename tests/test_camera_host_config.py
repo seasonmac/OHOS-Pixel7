@@ -8,10 +8,24 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from tools.camera.host.build import generate, HOST
+from tools.camera.bridge.check import check as check_sessions
 from tools.gnss.hdi.configure import check_extension
 
 
 class CameraHost(unittest.TestCase):
+    def test_dual_session_evidence(self):
+        path = Path(os.getenv('CAMERA_BRIDGE_LOG', 'out/trio2/session01.log'))
+        if not path.is_file():
+            self.skipTest('needs dual-camera session capture')
+        log = path.read_text()
+        check_sessions(log)
+        for evidence in ('hwl session released id=0', 'hwl session id=1 rc=0 valid=1',
+                         'bridge worker_reaped=1', 'duplicate=-1', 'again=-5'):
+            with self.subTest(evidence=evidence), self.assertRaises(ValueError):
+                check_sessions(log.replace(evidence, 'missing', 1))
+        with self.assertRaises(ValueError):
+            check_sessions(log + '\nhwl request id=0 rc=0 accepted=1\n')
+
     def test_session_and_channel(self):
         with TemporaryDirectory() as tmp:
             sources = ['vdi/test_session.cpp']

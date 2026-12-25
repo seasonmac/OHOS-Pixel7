@@ -202,3 +202,5 @@ python3 -B tools/camera/bridge/check.py out/cp2a/hwl.log
 ```
 
 实测日志 out/trio2/session01.log。两路均先拒绝无回调和无效 ID，原厂打开成功后 VDI 返回 0 和有效设备。持有期间重复打开返回 CAMERA_BUSY（-1），Close 返回 0，再次关闭为 CAMERA_CLOSED（-5）。工作进程已回收，两份宿主回调均释放，未产生帧请求。24 个 LWIS 节点恢复空闲，固件路径恢复。本次只允许一个活动会话，未实现流操作、设备参数和采集结果回调。进程间只传输命令和状态，不传图像。
+
+通信故障测试使用 `bash tools/camera/bridge/test-linux.sh "$OHOS_BUILD_HOST"`，只传输通道头和测试源码，在服务器临时目录编译，结束清理。Linux 上已验证正常应答，拒绝错误操作码、相机 ID、协议标记、失败状态、断开和超长报文。Mac 不支持该 Unix 域套接字类型。手机可用 `bash tools/camera/bridge/test-device.sh "$serial" out/trio2/session-test` 单独验证通信，无须加载相机模块。

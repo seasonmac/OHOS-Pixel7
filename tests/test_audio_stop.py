@@ -45,3 +45,23 @@ class StopTest(unittest.TestCase):
             raw = sample(guarded,True)
             with self.assertRaises(ValueError):
                 check(raw[:raw.index('12-25')]+other,guarded,True)
+
+    def test_stop_trace(self):
+        from tools.audio.stop import trace_offsets
+
+        def event(us, pid, label):
+            return f' 10.{us:06d}: tracing_mark_write: B|{pid}|H:{label}|I35\n'
+
+        start = '# entries-in-buffer/entries-written: 200/200\nTRACE_DONE\n'
+        start += event(1000, 123, 'RendererInClientInner::StopAudioStream 57')
+        stop = event(240000, 539, 'HpaeRendererStreamImpl::Stop[57]')
+        self.assertEqual(trace_offsets(sample(True, True)+start+stop, True), [])
+        empty = '[57]HpaeSinkInputNode::DoProcess underflow'
+        log = sample(False, False)+start+event(2000, 539, 'HpaeRendererStreamImpl::Drain[57]')
+        log += event(238000, 539, empty)+stop+event(259000, 539, empty)
+        self.assertEqual(trace_offsets(log, False), [-2000, 19000])
+        for bad in [log.replace('200/200','199/200'), log.replace('TRACE_DONE',''),
+                    log.replace('238000','001500'), log.replace('drops=2','drops=1'),
+                    log.replace('[57]Hpae','[58]Hpae'), log.replace('B|539','B|901')]:
+            with self.assertRaises(ValueError):
+                trace_offsets(bad, False)

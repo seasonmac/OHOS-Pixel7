@@ -221,3 +221,26 @@ python3 tools/audio/stop.py "$d/retest"
 | 0080，直接停止 | 4、5 | 两次排空和停止均成功 | 2、2 |
 
 直接停止计数增长仍可复现，0080 未改该路径或错误计数。end.log、after.log 显示系统原库摘要不变，audio_host 900、audio_server 539、hdcd 1071 保持，临时目录无残留，两侧数字音量及功放归零，麦克风关闭，手机休眠，Wi-Fi 在线。
+
+## hdr01 直接停止的两次欠载
+
+沿用 0080 原生对照的手机、系统库及候选摘要。2026-12-25，启动 e9782723-faa7-460c-846d-5485c27b3bd4。客户端额外线程约每毫秒查询一次 GetUnderflowCount 的预试见 out/p1-speaker/client/time1，直接停止期间观测间隔扩大到 264–299 ms，只观察到 0 跳到 2。正式取样移除查询线程，在原静音测试最后四秒附近采集 zaudio 跟踪。测试前要求跟踪关闭、缓冲区为空、时钟 local，完成后复查并恢复时钟。
+
+```bash
+d=out/p1-speaker/client
+STOP_TRACE=1 bash tools/audio/stop.sh "$SERIAL" "$d/link6/libaudio_stream_client.z.so" "$d/trace1"
+python3 tools/audio/stop.py "$d/trace1" --trace
+```
+
+每轮按进程、会话匹配客户端 Stop、服务端 HpaeRendererStreamImpl 的 Drain 和 Stop、HpaeSinkInputNode 的 underflow。8 轮跟踪记录均无覆盖，播放阶段每秒取样共 48 次，欠载数均为 0。下表以服务端 Stop 入口为零点，记录直接停止时两次空读的相对时间。
+
+| 轮次 | 客户端 | 会话 | 第一次 µs | 第二次 µs | 停止后计数 |
+|---|---|---|---:|---:|---:|
+| 3 | 原库 | 100041 | -3516 | +18335 | 2 |
+| 4 | 0080 | 100042 | -3095 | +18290 | 2 |
+| 5 | 0080 | 100043 | -1532 | +20176 | 2 |
+| 6 | 原库 | 100044 | -1402 | +20617 | 2 |
+
+两次空读都在客户端请求停止和服务端开始排空之后。暂停后停止的另外 4 轮均无空读，原库两轮仍有非法排空日志，0080 两轮均无。服务器 audio_framework/services/audio_engine/node/src/hpae_sink_input_node.cpp（SHA-256 a41efee416c218ba7eb59aa2a274086200343b582e4a112bac7152b483cc71ea）中 ReadToAudioBuffer 在读失败时先发 UNDERFLOW，再对排空发 DRAINED。RendererInServer::HandleOperationUnderflow 在起播保护期后增加计数。该顺序与真机跟踪一致。0080 没有修复直接停止计数。本次未改计数规则，不能据此判断有可闻断音或尾帧丢失，仍需非零尾帧输出验证。
+
+原始记录在 out/p1-speaker/client/trace1/1–8 号日志。after.log 和 end.log 显示双侧功放关闭，原库摘要保持，audio_server、audio_host、hdcd 进程未变，跟踪标志为 0，时钟恢复 local。

@@ -40,12 +40,38 @@ def check(text, guarded, pause):
     return boot, start, pid, round(rate,1), int(drops)
 
 
+
+def trace_offsets(text, pause):
+    """Return signed microseconds relative to the server's Stop entry."""
+    (kept, written), = re.findall(r'^# entries-in-buffer/entries-written: (\d+)/(\d+)', text, re.M)
+    need(int(kept) > 0 and kept == written and text.count('TRACE_DONE\n') == 1, 'incomplete trace')
+    session, = re.findall(r'Stop begin for sessionId (\d+) ', text)
+    client, = re.findall(r'^pid=(\d+)$', text, re.M)
+    services = re.findall(r'^\d+ \d+$', text, re.M)[0].split()
+    events = []
+    for sec, us, pid, label in re.findall(
+            r'(\d+)\.(\d{6}): tracing_mark_write: B\|(\d+)\|H:([^|\n]+)', text):
+        events.append((int(sec)*1000000+int(us),pid,label))
+    begin, = [t for t,p,k in events if p == client and k == f'RendererInClientInner::StopAudioStream {session}']
+    (stop, server), = [(t,p) for t,p,k in events if p in services and k == f'HpaeRendererStreamImpl::Stop[{session}]']
+    drains = [t for t,p,k in events if p == server and k == f'HpaeRendererStreamImpl::Drain[{session}]']
+    drops = [t for t,p,k in events if p == server and k == f'[{session}]HpaeSinkInputNode::DoProcess underflow']
+    need(begin < stop and (not drains if pause else len(drains) == 1 and begin < drains[0] < stop),
+         'unexpected server drain')
+    need(len(drops) == int(re.findall(r'^stopped \w+ drops=(\d+)$', text, re.M)[0]), 'count mismatch')
+    need(all(t > (begin if pause else drains[0]) for t in drops), 'underflow before shutdown')
+    return [t-stop for t in drops]
+
+
 if __name__ == '__main__':
     folder = Path(sys.argv[1])
     rows = []
     for i,case in enumerate(('guarded-pause','stock-pause','stock-direct','guarded-direct',
                              'guarded-direct','stock-direct','stock-pause','guarded-pause'),1):
-        row = check((folder/f'{i}-{case}.log').read_text(), case.startswith('guarded'), case.endswith('pause'))
+        text = (folder/f'{i}-{case}.log').read_text()
+        row = check(text, case.startswith('guarded'), case.endswith('pause'))
         print(i,case,*row)
+        if '--trace' in sys.argv[2:]:
+            print('underflow_us_from_server_stop', trace_offsets(text, case.endswith('pause')))
         rows.append(row)
     need(len({r[:2] for r in rows}) == 1 and len({r[2] for r in rows}) == 8, 'series identity')

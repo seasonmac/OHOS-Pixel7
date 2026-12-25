@@ -24,17 +24,23 @@ for side in '' 'R '; do
 done
 dir=$(phone 'umask 077; mktemp -d /data/local/tmp/stop.XXXXXXXX' |tr -d '\r')
 [[ $dir =~ ^/data/local/tmp/stop\.[a-zA-Z0-9]{8}$ ]]
-trap 'phone "cd $dir && { unlink stop; unlink $lib; cd /; rmdir $dir; }"' EXIT
+trap 'phone "cd $dir && { test ! -f trace.sh || unlink trace.sh; unlink stop; unlink $lib; cd /; rmdir $dir; }"' EXIT
 hdc -t "$serial" file send "$candidate" "$dir/$lib"
 hdc -t "$serial" file send "$out/stop" "$dir/stop"
 phone "sha256sum $dir/$lib" |grep "^$trial "
 phone "sha256sum $dir/stop" |grep "^$(hash "$out/stop") "
 phone "chmod 700 $dir/stop"
+command="$dir/stop"
+if [[ ${STOP_TRACE:-0} == 1 ]]; then
+    hdc -t "$serial" file send tools/audio/stop-trace.sh "$dir/trace.sh"
+    phone "sha256sum $dir/trace.sh" |grep "^$(hash tools/audio/stop-trace.sh) "
+    command="sh $dir/trace.sh $dir/stop"
+fi
 for run in 1-guarded-pause 2-stock-pause 3-stock-direct 4-guarded-direct 5-guarded-direct 6-stock-direct 7-stock-pause 8-guarded-pause; do
     path=/system/lib64/platformsdk
     if [[ $run == *-guarded-* ]]; then path=$dir; fi
     phone "cat /proc/sys/kernel/random/boot_id; pidof audio_host audio_server
-        LD_LIBRARY_PATH=$path $dir/stop $path/$lib ${run##*-} && echo RELEASED
+        LD_LIBRARY_PATH=$path $command $path/$lib ${run##*-} && echo RELEASED
         sleep 1; pidof audio_host audio_server" >"$out/$run.log"
     tail -5 "$out/$run.log"
     grep -qx RELEASED "$out/$run.log"
@@ -43,4 +49,8 @@ for run in 1-guarded-pause 2-stock-pause 3-stock-direct 4-guarded-direct 5-guard
     phone "hilog -x -P $pid |grep -E '\[(DrainAudioStreamInner|StopAudioStream|PauseAudioStream)\]'" >>"$out/$run.log"
 done
 phone "sha256sum /system/lib64/platformsdk/$lib" |grep "^$stock "
-python3 tools/audio/stop.py "$out"
+if [[ ${STOP_TRACE:-0} == 1 ]]; then
+    python3 tools/audio/stop.py "$out" --trace
+else
+    python3 tools/audio/stop.py "$out"
+fi

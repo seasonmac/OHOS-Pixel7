@@ -3,7 +3,10 @@
 #undef _LIBCPP_ABI_NAMESPACE
 #define _LIBCPP_ABI_NAMESPACE __h
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
+#include <unistd.h>
+#include "callback_state.h"
 #include <memory>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -22,38 +25,73 @@ struct Record {
 };
 #include "report.h"
 
-bool SensorsPresent()
+using panther::Sensors;
+panther::CallbackState<sptr<ICameraHostVdiCallback>> callbacks;
+
+Sensors SensorStatus()
 {
+    unsigned missing = 0;
     for (auto name : {"lwis-sensor-nagual", "lwis-sensor-dokkaebi", "lwis-sensor-sandworm"}) {
         struct stat st {};
-        if (lstat((std::string("/dev/") + name).c_str(), &st) != 0 || !S_ISCHR(st.st_mode)) {
-            return false;
+        const auto node = std::string("/sys/class/lwis/") + name;
+        if (lstat((std::string("/dev/") + name).c_str(), &st) != 0) {
+            if (errno != ENOENT || lstat(node.c_str(), &st) == 0 || errno != ENOENT) {
+                return Sensors::Unknown;
+            }
+            ++missing;
+            continue;
         }
-        std::string path = std::string("/sys/class/lwis/") + name + "/dev";
+        if (!S_ISCHR(st.st_mode)) {
+            return Sensors::Unknown;
+        }
+        std::string path = node + "/dev";
         std::unique_ptr<FILE, decltype(&fclose)> file(fopen(path.c_str(), "r"), fclose);
         unsigned majorId, minorId;
         if (!file || fscanf(file.get(), "%u:%u", &majorId, &minorId) != 2 ||
             makedev(majorId, minorId) != st.st_rdev) {
-            return false;
+            return Sensors::Unknown;
         }
     }
-    return true;
+    if (missing == 3 && access("/dev", R_OK | X_OK) == 0 && access("/sys/class/lwis", R_OK | X_OK) == 0) {
+        return Sensors::Absent;
+    }
+    return missing ? Sensors::Unknown : Sensors::Present;
+}
+
+bool CheckSensors()
+{
+    const auto status = SensorStatus();
+    // The HDI host builds its ID map only after GetCameraIds returns.
+    // Report only a verified loss of the whole sensor set, outside the lock.
+    if (auto cb = callbacks.Observe(status)) {
+        for (const auto &record : records) {
+            cb->OnCameraStatus(record.id, UN_AVAILABLE);
+        }
+    }
+    return status == Sensors::Present;
 }
 
 class Host final : public ICameraHostVdi {
 public:
     int32_t SetCallback(const sptr<ICameraHostVdiCallback> &cb) override
     {
-        return cb ? METHOD_NOT_SUPPORTED : INVALID_ARGUMENT;
+        if (!cb) {
+            return INVALID_ARGUMENT;
+        }
+        if (SensorStatus() != Sensors::Present) {
+            return DEVICE_ERROR;
+        }
+        return callbacks.Register(cb) ? NO_ERROR : INVALID_ARGUMENT;
     }
 
     int32_t GetCameraIds(std::vector<std::string> &ids) override
     {
         ids.clear();
-        if (SensorsPresent()) {
+        if (CheckSensors()) {
             for (const auto &record : records) {
                 ids.emplace_back(record.id);
             }
+            callbacks.Enumerated();
         }
         return NO_ERROR;
     }
@@ -61,7 +99,7 @@ public:
     int32_t GetCameraAbility(const std::string &id, std::vector<uint8_t> &out) override
     {
         out.clear();
-        if (!SensorsPresent()) {
+        if (!CheckSensors()) {
             return DEVICE_ERROR;
         }
         for (const auto &record : records) {
@@ -113,6 +151,7 @@ int Destroy(HdfVdiBase *base)
 {
     auto &host = reinterpret_cast<VdiWrapperCameraHost *>(base)->module;
     if (host) {
+        callbacks.Reset();
         host->DecStrongRef(base);
         host = nullptr;
     }

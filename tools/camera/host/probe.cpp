@@ -37,7 +37,15 @@ static bool validate(const std::string &id, const std::vector<uint8_t> &bytes)
         ints(OHOS_STREAM_AVAILABLE_FORMATS, {OHOS_CAMERA_FORMAT_YCBCR_420_888});
 }
 
-using OHOS::VDI::Camera::V1_0::VdiWrapperCameraHost;
+using namespace OHOS::VDI::Camera::V1_0;
+static unsigned destroyed, events;
+struct Callback final : ICameraHostVdiCallback {
+    ~Callback() override { ++destroyed; }
+    int32_t OnCameraStatus(const std::string &, VdiCameraStatus) override { ++events; return 0; }
+    int32_t OnFlashlightStatus(const std::string &, VdiFlashlightStatus) override { ++events; return 0; }
+    int32_t OnCameraEvent(const std::string &, VdiCameraEvent) override { ++events; return 0; }
+    const OHOS::sptr<OHOS::IRemoteObject> Remote() const override { return nullptr; }
+};
 constexpr char name[] = "libpanther_camera_vdi.z.so";
 constexpr char path[] = "/vendor/lib64/libpanther_camera_vdi.z.so";
 
@@ -52,16 +60,22 @@ static int isolate()
     return 0;
 }
 
-int main()
+#include "driver.h"
+
+int main(int argc, char **argv)
 {
     setbuf(stdout, nullptr);
     alarm(12);
+    if (argc == 2 && !strcmp(argv[1], "driver")) return driverProbe();
     int rc = isolate();
     if (rc) { perror("isolate"); return rc; }
     auto *obj = HdfLoadVdi(name);
     if (!obj) { puts("load failed"); return 5; }
     if (HdfGetVdiVersion(obj) != 1 || !obj->vdiBase) return 6;
     auto *host = reinterpret_cast<VdiWrapperCameraHost *>(obj->vdiBase)->module;
+    if (!host || host->SetCallback(nullptr) != OHOS::VDI::Camera::V1_0::INVALID_ARGUMENT) return 11;
+    if (host->SetCallback(new Callback) || destroyed) return 12;
+    if (host->SetCallback(new Callback) || destroyed != 1) return 13;
     std::vector<std::string> ids;
     if (!host || host->GetCameraIds(ids) || ids.size() != 2 || ids[0] == ids[1]) return 7;
     for (auto &id : ids) {
@@ -74,6 +88,8 @@ int main()
     std::vector<uint8_t> invalid;
     if (!host->GetCameraAbility("unknown", invalid)) return 9;
     HdfCloseVdi(obj);
+    if (destroyed != 2 || events) return 14;
+    puts("callbacks=replaced released=2 unsolicited=0");
     puts("VDI_OK version=1 cameras=2 closed=1");
     return 0;
 }

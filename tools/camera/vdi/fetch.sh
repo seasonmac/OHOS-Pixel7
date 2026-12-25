@@ -11,7 +11,8 @@ export LC_ALL=C
 p=obj/drivers/peripheral/camera/hdi_service/v1_0
 deps=$(cd out/panther
     ../../prebuilts/build-tools/linux-x86/bin/ninja -w dupbuild=warn -t deps \
-        "$p/src/camera_host_service_1.0/camera_host_service.o" 2>/dev/null |
+        "$p/src/camera_host_service_1.0/camera_host_service.o" \
+        "obj/drivers/peripheral/camera/interfaces/hdi_ipc/camera_host_service_1.0/camera_host_driver.o" 2>/dev/null |
     sed -n -e 's@^    \.\./\.\./@@p' -e 's@^    gen/@out/panther/gen/@p')
 test -n "$deps"
 {

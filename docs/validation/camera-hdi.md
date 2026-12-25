@@ -167,6 +167,7 @@ bash tools/camera/vdi/fetch.sh out/trio2/camera-ref-recheck
 python3 -B tools/camera/vdi/check_report.py out/trio2/jan29.log
 bash tools/camera/vdi/build.sh out/trio2/camera-ref-recheck out/trio2/host-probe out/trio2/jan29.log
 bash tools/camera/host/build.sh out/trio2/camera-ref-recheck out/trio2/host-probe
+cp out/trio2/camera-config01/camera_host_config.hcb out/trio2/host-probe/
 bash tools/camera/host/run.sh "$serial" out/trio2/host-probe
 ```
 
@@ -174,4 +175,13 @@ bash tools/camera/host/run.sh "$serial" out/trio2/host-probe
 
 out/trio2/host-probe/host.log 中版本 1，ID 0 与 1 各 129 字节。用设备 libmetadata.z.so 反序列化并核对位置、朝向、有效阵列、流配置和格式，重复读取字节一致，未知 ID 被拒绝。只描述已验证的 640×480 YUV。HdfCloseVdi 后进程退出，临时文件已清理，原系统 camera_service PID 不变。最终库 SHA-256 为 55174161aa0c8443169b2851bcf40cdc16455d27530ba5ca52664a12daaa4efa。
 
-尚需接入实际会话、回调、流控制和缓冲区交接，再启用系统注册。当前 OpenCamera、事件回调注册和闪光灯控制均不支持。
+尚需接入实际会话、回调、流控制和缓冲区交接，再启用系统注册。该版 OpenCamera、事件回调注册和闪光灯控制均不支持。后续回调版见下。
+
+### 回调版与系统驱动分发
+
+2026-12-26，Pixel 7，6.1.162。按上节命令使用新目录重新取头文件，fetch.sh 同时取 CameraHostService 和 camera_host_driver 的编译依赖。回调版 VDI SHA-256 为 86948d225aea1f16cfb6ea3085292f9df59677e626060b34bae469e98b6833a8。
+
+- 启动 576637cc 和 082f6bd3，均先拒绝空回调，再注册和替换有效回调，枚举两路并重复核对能力，最后卸载。两对象释放计数为 2，未发送初始事件。原始记录在 out/trio2/driver-test/callback.log 和 host.log。回调的持有方为加载模块，销毁时先释放回调，避免回调所持宿主引用造成循环。
+- 当前只在查询时采样设备状态。完成枚举后，三个设备及其 sysfs 节点都消失且父目录可读，才通知不可用。未在真机拔除传感器，未实现后台监听或恢复通知。主机八线程并发、重入和释放测试通过。
+- 启动 082f6bd3，第二个隔离进程载入 /vendor/lib64/libcamera_host_service_1.0.z.so，私有挂载 camera_host_config.hcb 和 VDI。降权后使用 driverDesc 的 Bind，返回 0。调用实际 Dispatch，命令 2 返回 lcam001 和 lcam002，命令 3 各返回 129 字节。解码位置、朝向、有效阵列、640×480 流和格式通过，随后执行 Release。系统 camera_service 的 PID 未改变。回调注册在 VDI 层独立测试，未通过远程 HDI 发送回调对象。
+- 此探针只测进程内分发，不调用需要真实设备管理器的 Init，也不注册服务。未打开相机、读取帧或使用麦克风。下一步是通过真实设备和流对象接通 CP2A 会话、请求及缓冲区归还，再验证 CameraKit。不能将进程内枚举结果计为应用预览。

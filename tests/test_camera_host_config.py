@@ -1,6 +1,7 @@
 """Verify the additional panther camera host preserves existing HDF registrations."""
 import json
 import os
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -10,6 +11,14 @@ from tools.gnss.hdi.configure import check_extension
 
 
 class CameraHost(unittest.TestCase):
+    def test_callback_lifetime(self):
+        with TemporaryDirectory() as tmp:
+            exe = Path(tmp)/'callback'
+            subprocess.run([os.getenv('CXX', 'c++'), '-std=c++17', '-pthread', '-Wall', '-Wextra',
+                            '-Werror', 'tools/camera/vdi/test_callback.cpp', '-o', exe],
+                           check=True, timeout=60)
+            subprocess.run([exe], check=True, timeout=10)
+
     def test_device_config(self):
         self.assertEqual(HOST['path'], ['/vendor/bin/hdf_devhost', '-i', '11', '-n', 'camera_host'])
         self.assertEqual(HOST['uid'], 'camera_host')

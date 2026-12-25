@@ -17,7 +17,7 @@ while read -r flag; do
     if [[ -d $dir ]]; then flags+=(-isystem "$dir"); fi
 done < <(sed -n 's/^include_dirs = //p' "$ninja" | tr ' ' '\n')
 libs=()
-for lib in chipset-sdk/libmetadata.z.so chipset-sdk-sp/libhdf_host.z.so chipset-sdk-sp/libc++.so chipset-sdk-sp/libutils.z.so; do
+for lib in platformsdk/libipc_single.z.so chipset-sdk-sp/libhdf_ipc_adapter.z.so chipset-sdk-sp/libhdf_utils.z.so chipset-sdk/libmetadata.z.so chipset-sdk-sp/libhdf_host.z.so chipset-sdk-sp/libc++.so chipset-sdk-sp/libutils.z.so; do
     path="$tmp/${lib##*/}"
     "$debugfs" -R "dump /system/lib64/$lib $path" "$img"
     libs+=("$path")
@@ -26,5 +26,5 @@ shasum -a256 "$tmp/libhdf_host.z.so" | grep '^5d2ee26242ea481df6ddd261ed326c72b5
 "$sdk/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" \
     -std=c++17 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -nostdlib++ \
     -DOHOS_PLATFORM -D__OHOS_USER__ -D__OHOS_STANDARD_SYS__ -D__MUSL__ -DHITRACE_LOG_ENABLED \
-    "${flags[@]}" "$src/probe.cpp" "${libs[@]}" -Wl,-z,defs,-rpath,/system/lib64/chipset-sdk-sp:/system/lib64/chipset-sdk \
+    "${flags[@]}" "$src/probe.cpp" "${libs[@]}" -Wl,-z,defs,-rpath,/system/lib64/chipset-sdk-sp:/system/lib64/chipset-sdk:/system/lib64/platformsdk \
     -o "$out/probe"

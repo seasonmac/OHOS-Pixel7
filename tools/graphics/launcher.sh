@@ -3,6 +3,8 @@
 set -euo pipefail
 target=${1:?serial}
 out=${2:?new directory}
+trace=${COMPOSER_TRACE:-0}
+[[ $trace == 0 || $trace == 1 ]] || exit 2
 mkdir "$out"
 phone() { hdc -t "$target" shell "$1"; }
 phone 'param get ohos.boot.hardware' |grep -Eq '^panther *$'
@@ -16,7 +18,12 @@ phone "chmod 700 $dir/mode && sha256sum $dir/mode"|grep -q "^$hash "
 for run in a90 b60 c90; do
     phone "dir=$dir
 hz=${run:1}
+trace=$trace
+$(cat tools/graphics/launcher-trace.sh)
 $(cat tools/graphics/launcher-device.sh)" >"$out/$run.log"
+    if [[ $trace == 1 ]]; then
+        grep -qx TRACECLOSED "$out/$run.log"
+    fi
     grep -qx DONE "$out/$run.log"
     grep -qx 'RESTORED 90' "$out/$run.log"
     phone 'power-shell dump -a'|grep 'Current State: SLEEP'

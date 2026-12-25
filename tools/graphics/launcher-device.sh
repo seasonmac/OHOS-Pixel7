@@ -10,6 +10,8 @@ rs=$(pidof render_service)
 power-shell dump -a |grep 'Current State: SLEEP'
 test "$(cat "$p/refresh_rate")" = 90
 restore() {
+    set +e
+    if test "${trace:-0}" = 1; then traceclose; fi
     if test "$(cat "$p/refresh_rate")" != 90; then
         "$dir/mode" 90
         sleep 1
@@ -18,6 +20,7 @@ restore() {
     power-shell suspend
 }
 trap restore EXIT
+if test "${trace:-0}" = 1; then traceinit; fi
 power-shell wakeup
 aa start -a com.ohos.launcher.MainAbility -b com.ohos.launcher
 sleep 1.5
@@ -45,6 +48,7 @@ for i in 1 2 3 4 5 6; do
     echo ROUND "$i" "$pid" "$rs"
     focus
     if test $((i%2)) = 1; then set -- 850 200; else set -- 200 850; fi
+    if test "${trace:-0}" = 1; then tracebegin; fi
     stamp BEFORE
     uitest uiInput swipe "$1" 1250 "$2" 1250 1200 &
     sw=$!
@@ -59,6 +63,7 @@ for i in 1 2 3 4 5 6; do
     wait "$sw"
     stamp AFTER
     hidumper -s 10 -a 'composer fps' |grep -E '^[0-9]+$' |head -120
+    if test "${trace:-0}" = 1; then traceend; fi
     focus
     sleep 0.3
 done

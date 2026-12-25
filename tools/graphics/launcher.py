@@ -82,6 +82,7 @@ def pipeline(rounds, cycle):
 
 
 def parse(text, mode):
+    text = text.replace('\nTRACECLOSED\n', '\n')
     require('DONE\nRESTORED 90\nSuspendDevice is called' in text or
             re.search(r'DONE\nmode=90 rc=0\nRESTORED 90\nSuspendDevice is called', text),
             'incomplete or unrestored')

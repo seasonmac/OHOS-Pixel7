@@ -46,3 +46,33 @@ python3 tools/graphics/launcher.py out/launcher-new
 - series2 b60 第 4 轮相对起点 1207544 μs 处，DECON 完成间隔 33047 μs，其间有两次硬件开始及两次 DSIM 完成。保留该长间隔，但不能据此认定少显示了一帧。
 
 真机 /vendor/lib64/libdisplay_composer_vendor.z.so 的 SHA-256 为 `2adcd5eb6802eff8a50c8d04331d71634a6d5fd03e1882d5a234119eb72efc93`。本地只读副本校验一致。HdiDrmComposition::Apply 在 0x14e90–0x14e9c 使用 5600000 ns 常量，在 0x14ed4 调用 clock_nanosleep，在 0x14ef0 以 flags=0 调用 drmModeAtomicCommit，符合[仓库补丁](../../ports/phone/composer/hdi_drm_composition.cpp.patch)。等待基准是上次阻塞调用返回时间，不能等同于硬件开始时刻。60 档 440/484 个区间在完成之前已有新提交，90 档为 0/978。两档 TE 都约 60 Hz，但扫描耗时存在稳定差异。未证明提前提交造成异常，延长固定等待还可能错过 TE，本次未改系统参数或部署新库。收尾已恢复 90 档和休眠，HDC 可达，Wi-Fi up。
+
+## 合成器线程与同步栅栏
+
+同一启动和亮度，按上文准备 mode，使用以下命令复测。
+
+```bash
+COMPOSER_TRACE=1 bash tools/graphics/launcher.sh "$SERIAL" out/launcher-trace
+python3 tools/graphics/composer_trace.py out/launcher-trace
+```
+
+默认不启用内核跟踪。启用时每组创建独立的 tracefs 实例，只选取 composer_host 现有线程。捕获 ioctl、ppoll、clock_nanosleep 和 dma_fence_wait_start/end，设备侧仅导出线程号、时间、事件类型、系统调用号及 ioctl 请求码。退出时关闭并删除本次实例。主机按线程配对调用，拒绝记录数不一致、调用重叠、时钟不符、一次准备记录对应不到唯一的原子提交或提交内没有唯一配对栅栏等待的样本组。时间窗口仍为每次滑动命令发出后 550–1250 ms。
+
+本机 out/p2-launcher/series4 使用 mono 时钟，准备记录与调用入口常相差约 8.5 ms，多条落在调用区间外，整套排除。改用 local 时钟，按每次 PREPARE_FB 必须落入对应 DRM_IOCTL_MODE_ATOMIC 的实际调用区间校验。未为对齐而平移数据。保留原始日志和 timing.json。下表单位为微秒，休眠指同线程进入原子提交之前最近一次跟踪到的系统调用为 clock_nanosleep。栅栏仅指该原子提交内部观测到的 DMA 等待，不能代表渲染端的所有等待。
+
+| 组别 | 提交次数 | 入口到准备 P95 | DMA 等待 P95 / 最大 | 休眠次数 | 休眠 P95 / 最大 | DECON 长间隔 |
+|---|---:|---:|---:|---:|---:|---:|
+| 5 a90 | 250 | 384 | 11 / 22 | 223 | 5907 / 13590 | 2/244 |
+| 5 b60 | 246 | 527 | 10 / 64 | 227 | 5946 / 15672 | 5/241 |
+| 5 c90 | 250 | 467 | 11 / 20 | 229 | 6061 / 17027 | 2/244 |
+| 6 a90 | 252 | 370 | 10 / 107 | 236 | 5440 / 9852 | 3/246 |
+| 6 b60 | 249 | 464 | 10 / 104 | 220 | 5682 / 13970 | 8/239 |
+| 6 c90 | 248 | 499 | 12 / 378 | 214 | 6429 / 13521 | 4/243 |
+
+series5 和 series6 共 36 次滑动，1495 次准备与提交配对。24 个长间隔中有 21 个仅包含一次硬件开始，另外 3 个保留为未分类。以长间隔内第一次 TE 为零点，timing.json 的 long 字段记录相对微秒数。21 个可分类区间内，匹配的提交中 DMA 等待最长 15 μs。
+
+- 12 次同一线程最近的 BINDER_WRITE_READ 返回已经晚于 TE。该时间戳不能区分发起端晚、IPC 排队或接收线程晚获调度，尚未确认对应的 Binder 事务。
+- 5 次紧邻提交的 clock_nanosleep 跨过 TE。series5 c90 第 1 轮在 TE 前 12190 μs 进入休眠，TE 后 4837 μs 才返回，随后 23 μs 进入提交。不能把整个调用时间视为定时器设定时长。wake_minus_estimated_deadline_us 按上一次原子调用退出后 5600 μs 估算，未直接测量定时器到期或线程唤醒时间。
+- 其余 4 次在 TE 前已进入提交，缓冲区准备记录晚于 TE。series6 c90 第 3 轮入口提前 2275 μs，准备晚 1467 μs，需检查提交内部进入准备阶段前的调度。
+
+跟踪本身有开销，两套只用于定位，不与未跟踪组直接比较性能。下次优先核对 Binder 发送和接收时刻、定时器到期至实际运行的间隔。未更改同步栅栏或 5.6 ms 等待策略。结束后确认全局 tracing_on 仍为 0，实例数恢复 0，composer_host 和 RenderService PID 仍为 967、987，90 档、休眠、HDC 和 Wi-Fi up。

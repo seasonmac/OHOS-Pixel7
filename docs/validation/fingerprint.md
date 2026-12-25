@@ -321,3 +321,9 @@ UserAuth 和 PIN 远端实例分别返回 4.1、3.0，fingerprint_auth_interface
 ## 37de4ab3 原厂面板参数
 
 在屏幕点亮稳定后执行 `bash tools/fingerprint/run-display.sh "$serial" out/trio2/fp-panel01 panel`，结束后恢复息屏。display.log 中原厂 HAL 与独立内核读数均为 90 Hz 档位、90 Hz 工作频率、全局高亮 0。局部高亮为 0，超时 3000 ms，未提供动态延迟节点。中心 (540, 1713)，半径 100 px。前后状态相同，Goodix 引用为 0。本次未触发光斑或手指采集，未测量面板实际刷新率。
+
+## 37de4ab3 局部高亮预检
+
+[光斑控制库与构建步骤](../../tools/fingerprint/illumination/README.md)。仅在亮屏后运行独立只读 fp-preflight。见 out/trio2/fp-spot01/live.log。CRTC 175 的计数推进两帧，间隔 33,142,212 ns，局部高亮为 0，内核超时 3000 ms。此样本符合约 60 Hz，即使系统报告 90 Hz 档位，也不能按 90 Hz 固定延时。测试后息屏，Goodix 引用和局部高亮均为 0。
+
+控制库按实际帧数检查，未接入全局服务，未在真机上点亮光斑或采集指纹。主机策略测试不能证明实际高亮退出和故障恢复。

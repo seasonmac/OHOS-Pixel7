@@ -29,3 +29,7 @@ python3 -m unittest discover -s tests -p test_camera_dma.py
 日志位于 out/p1-trio，camera.log 记录传感器与空闲状态，list.log 记录原生枚举，hdf.log、hosts.log 记录服务及文件，dma.log 记录 24 次导入和释放。探针 SHA-256 为 6895fac19769caf784f046fbb188be8abdeecc2397f12da18a257cb0eaba86a1。下一步需要匹配 panther 的传感器模式、CSI 通道与 ISP 配置，按硬件完成事件验证单帧输出，再将已验证的输出能力交给 VDI。
 
 普通 HAP 冷启动三次，三个独立进程均返回 Camera count=0 front=0 back=0，见 out/p1-trio/camera-hap.log。
+
+## CP2A 相机配置
+
+[服务器旧版 vendor 来源](fingerprint.md#cp2a-用户态对照)中的 apex/com.google.pixel.camera.hal.apex 含 ext4 载荷。VINTF 声明 AIDL v4 ICameraProvider/internal/0，库包括 liblyric_hwl.so 和 libgoog_catpipe.so。载荷 /etc/lib64/camera/ 有 panther_rear_nagual_normal、panther_rear_sandworm_wide、panther_front_dokkaebi_normal 和 panther_fallback_map 的 binarypb 配置。可对照三个传感器和不同流模式，尚未建立配置与 LWIS 设备的一一对应关系。

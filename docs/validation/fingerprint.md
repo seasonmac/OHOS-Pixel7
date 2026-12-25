@@ -39,3 +39,11 @@ python3 -m unittest discover -s tests -p 'test_fingerprint*.py'
 out/p1-trio/peripherals-hap.log 中三个独立进程均返回 fingerprint=error:12500005。设备有 /dev/trusty-ipc-dev0 和局部高亮节点，尚未验证可信应用通信。
 
 仅在指纹和定位均空闲时，从仓库根目录运行 `bash tools/peripherals/bus_probe.sh "$serial" out/p1-trio/bus-new`，输出目录需不存在。打开 Goodix 节点会复位传感器并申请中断。探针不注册 Netlink 接收者，不读取指纹数据。随后检查 BCM47765 待机轮询。每轮结束均检查驱动引用、局部高亮和接收机待机状态，复测时 SPI 消息和错误计数始终为零。
+
+## CP2A 用户态对照
+
+服务器 ~/github/pixel7-ohos-port/recovery 下的 CP2A.260705.006 原厂包通过同目录 SHA256SUMS 校验。另有 vendor/google/panther 仓库（TheMuppets，37c1244），下述检查取自其 proprietary/vendor 目录。两者来源不同，未逐文件核对。CP3A 仅用于原有恢复流程的版本核对，分析接口不依赖它。
+
+etc/init/fingerprint-goodix.rc 纳入 /dev/fth_fd，启动链等待 ro.vendor.trusty.storage.fs_ready 和 ro.vendor.fingerprint.ta.name，使用 trusty_apploader 加载 TA。bin/hw/android.hardware.biometrics.fingerprint-service.goodix 为 Android AArch64 ELF，VINTF 声明 AIDL V3 IFingerprint/default。lib64/libgf_hal.so 依赖 libtrusty.so、libdmabufheap.so、biometricsuez.so、fp_utils.so 和 Pixel Display 等。
+
+hdr01 复查存在 /dev/trusty-ipc-dev0，未见 /dev/fth_fd 和 /sys/module/fps_touch_handler，/vendor/bin 和 /vendor/bin/hw 下均未见 trusty_apploader。下一步分别核对触摸事件路径和可信应用加载条件，不能从控制通道成功推断可以录入。

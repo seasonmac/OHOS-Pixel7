@@ -55,3 +55,9 @@ out/p1-trio/pps.log 记录了 live、平台驱动绑定、间隔一秒两次读�
 ```sh
 bash tools/gnss/pps.sh "$serial" out/p1-trio/bbd_pps_gpio.ko out/p1-kernel/link02/Module.symvers
 ```
+
+## CP2A 用户态组件
+
+[服务器旧版 vendor 来源](fingerprint.md#cp2a-用户态对照)中 firmware/SensorHub.patch 共 336212 字节，ASCII 头部 AsicVersion=0x004776A0、BlobLength=164413、ChangeList=625212，SHA-256 为 ba8fe38ffd9e9b20c7b679eea1d6315e3315a5dd66b00bd3f930b00d57d5ea55。尚未验证与当前接收机匹配。
+
+bin/hw/lhd 使用 Android linker64，依赖 liblog、libutils、libhardware_legacy 等。先检查运行库、唤醒锁和芯片版本，再验证 lhd.conf 指向的 BBD 外置补丁加载流程。上层 gpsd 与 lib64/hw/gps.default.so 可作为独立进程适配的候选，后者导出 HMI 和 gps_get_hardware_interface。未启动原厂进程，未向芯片写入补丁。

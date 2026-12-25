@@ -269,3 +269,12 @@ jsvm03 的独立读取已在真机通过。隔离子进程返回 hal_display_typ
 同一 CP3A 构建流程现在额外生成 libpanther_sensor_info.a。单线程辅助进程传入已校验的私有目录 fd，调用 panther_read_sensor_info 获取显示选择器和 sensorInfo。C 接口不跨库传递 STL 对象，GetSensorInfo 在调用方构造 HDI 属性。异常退出、短包和多包均拒绝返回属性。
 
 执行 `bash tools/fingerprint/run-display.sh "$serial" out/trio2/display-ro05`。启动 37de4ab3 上返回 7、540×1713 坐标、半径 100 px，sensorInfo 与前一版一致，返回 DISPLAY_OK。日志在 out/trio2/display-ro05/display.log。未加载 TA 或接触模板，仍待接入认证执行器。
+
+### HDI 2.0 执行器属性与服务发现
+
+```sh
+bash tools/fingerprint/hdi/build.sh out/trio2 out/trio2/fp-hdi01
+bash tools/fingerprint/run-display.sh "$serial" out/trio2/fp-hdi01 hdi
+```
+
+启动 37de4ab3，已核对系统代理库和三项运行库摘要。生成的 IAllInOneExecutor 本地虚调用返回版本 2.0，空属性请求被拒绝。GetProperty 只读请求 SENSOR_INFO 返回 0，sensorInfo 与独立 Goodix 查询一致。程序未向系统注册服务或执行器，未提供认证身份。HDF 管理器按名称和描述符分别列举，均返回 0 但 listed=0、described=0。脚本返回 12 表示远端服务发现未通过。证据在 out/trio2/fp-hdi01/display.log，其中 DISPLAY_OK 只标记本地查询完成。

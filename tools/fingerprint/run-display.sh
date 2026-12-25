@@ -4,6 +4,8 @@ set -euo pipefail
 export LC_ALL=C
 serial=${1:?USB serial}
 work=${2:?build-display output directory}
+mode=${3:-display}
+[[ $mode == display || $mode == hdi ]]
 phone() { hdc -t "$serial" shell "$1" |tr -d '\r'; }
 hdc list targets -v |awk -v s="$serial" '$1==s && $2=="USB" && $3=="Connected"{ok=1} END{exit !ok}'
 test "$(phone 'param get ohos.boot.hardware' |tr -d '[:space:]')" = panther
@@ -22,8 +24,23 @@ CHECK
 hash=$(shasum -a256 "$work/storage.tar" |cut -d' ' -f1)
 dir=$(phone 'umask 077; mktemp -d /data/local/tmp/fpdisplay.XXXXXXXX')
 [[ $dir =~ ^/data/local/tmp/fpdisplay\.[a-zA-Z0-9]{8}$ ]]
-trap 'phone "cd $dir && rm -f storage.tar *.so SHA256SUMS linker64 fp-display goodix-display && cd / && rmdir $dir && echo CLEAN" |grep -qx CLEAN' EXIT
+trap 'phone "cd $dir && rm -f storage.tar *.so SHA256SUMS linker64 fp-display goodix-display fp-hdi && cd / && rmdir $dir && echo CLEAN" |grep -qx CLEAN' EXIT
 hdc -t "$serial" file send "$work/storage.tar" "$dir/storage.tar"
+extra=
+if [[ $mode == hdi ]]; then
+    while read -r expected path; do
+        phone "sha256sum $path" |grep "^$expected "
+    done <tools/fingerprint/hdi/system.sha256
+    binary=$(shasum -a256 "$work/fp-hdi" |cut -d' ' -f1)
+    hdc -t "$serial" file send "$work/fp-hdi" "$dir/fp-hdi"
+    phone "sha256sum $dir/fp-hdi" |grep "^$binary "
+    extra='chmod 700 fp-hdi
+timeout 30 ./fp-hdi local
+rc=0
+timeout 10 ./fp-hdi discover || rc=$?
+echo discovery_exit=$rc
+test "$rc" = 0 || test "$rc" = 12'
+fi
 phone "set -eu
 cd $dir
 sha256sum storage.tar |grep '^$hash '
@@ -36,7 +53,21 @@ chmod 700 fp-display
 cat /proc/sys/kernel/random/boot_id
 unset LD_PRELOAD LD_LIBRARY_PATH
 timeout 30 ./fp-display
+$extra
 echo DISPLAY_OK" |tee "$work/display.log"
 grep -qx 'hal_display_type=7' "$work/display.log"
 grep -qx 'static_config display_type=7 x=540 y=1713 radius_px=100' "$work/display.log"
 grep -qx DISPLAY_OK "$work/display.log"
+if [[ $mode == hdi ]]; then
+    grep -qx FP_HDI_LOCAL_PROPERTY_OK "$work/display.log"
+    grep -qx 'remote=0 version_rc=0 version=2.0' "$work/display.log"
+    test "$(grep -c '^sensorInfo=' "$work/display.log")" = 2
+    test "$(grep '^sensorInfo=' "$work/display.log" |sort -u |wc -l)" -eq 1
+    if grep -qx discovery_exit=0 "$work/display.log"; then
+        grep -qx FP_HDI_DISCOVERED "$work/display.log"
+    else
+        grep -qx discovery_exit=12 "$work/display.log"
+        echo 'Remote HDI not confirmed' >&2
+        exit 12
+    fi
+fi

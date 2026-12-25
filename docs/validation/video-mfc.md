@@ -81,3 +81,29 @@ VIDEO_CODEC=hevc-seek bash tools/video/clip.sh out/p2-hevc-seek/hevc.mp4
 for n in 2 3 4; do MFC_RESUME=1 bash tools/video/mfc.sh "$serial" out/p2-hevc-seek/run$n || break; done
 python3 tools/video/check_hevc.py --resume out/p2-hevc-seek/hevc.mp4 out/p2-hevc-seek/run{2,3,4}
 ```
+
+### 原生 MP4 解封装与硬解
+
+2026-12-25，Pixel 7，OpenHarmony 7.0.0.39，6.1.162，bus01，启动 6ad134d8。仓库 PantherMfc 默认 AVC，可按实例选择 HEVC，移除仅探针使用的临时补丁。手机直接读取 MP4。OH_AVSource 返回的配置和 OH_AVDemuxer 返回的首包均以 00000001 开始，可直接交给 MFC。电脑上的 FFmpeg 仅用于生成片源及独立校验。
+
+使用上述闭合 GOP 的 HEVC 片和本文开头的 H.264 片。每轮先送入 383 包，收到 377 帧后关闭 MFC，保留原解封装器，调用 SeekToTime(12000, SEEK_MODE_PREVIOUS_SYNC)，重建 MFC 并重送配置。跳转后第一包 PTS 为 12000000 µs，输出 360 帧至 EOS。每帧比较 24 个 YUV 点和按 30 fps 向下取整的微秒 PTS，包含 17 帧重叠。硬件标记缺失的帧 3、363 均由最小待输出 PTS 正确恢复。
+
+| 格式 | 本地记录 out/p2-hevc-seek 下各目录的 run.log | 配置字节 | 每轮采样及 PTS | 每轮 MFC-0 中断增量 |
+|---|---|---:|---:|---:|
+| HEVC Main | native2 至 native5 | 2424 | 737/737 | 763 |
+| H.264 默认路径 | avc1 | 39 | 737/737 | 763 |
+
+native1 未捕获活动实例且重复读取 EOS，排除。native2 至 native4 修正采样和 EOS 后通过。增加 AVC 选项后用最终版运行 native5 和 avc1。结束时解码实例为零，media_service PID 仍为 968。以下命令使用新目录和已核实的 USB 目标。
+
+```bash
+d=out/p2-native-mfc
+mkdir "$d"
+VIDEO_CODEC=hevc-seek bash tools/video/clip.sh "$d/hevc.mp4"
+bash tools/video/clip.sh "$d/avc.mp4"
+MFC_NATIVE=1 bash tools/video/mfc.sh "$serial" "$d/native"
+MFC_NATIVE=1 MFC_CODEC=avc bash tools/video/mfc.sh "$serial" "$d/avc"
+python3 tools/video/check_hevc.py --native "$d/hevc.mp4" "$d/native"
+python3 tools/video/check_hevc.py --native-avc "$d/avc.mp4" "$d/avc"
+```
+
+仅覆盖单视频轨、SDR、同步帧跳转。探针直接调用仓库 MFC，未经过系统 FCodec 选择与 Surface。系统仍只注册 Exynos AVC，ArkUI Video 的 HEVC 错误仍待修复。下一步验证 FCodec 的 HEVC Main 能力匹配、初始化与刷新、格式变化以及 Surface 首帧，保留 AVC 回归。

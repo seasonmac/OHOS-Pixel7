@@ -1,20 +1,23 @@
 #include <cstdio>
 #include <cinttypes>
 #include "panther_mfc.h"
+#include "mp4_input.h"
 
-static int decode(bool resume, unsigned start)
+static int decode(bool resume, unsigned start, Mp4Input *mp4)
 {
 
     std::unique_ptr<FILE, decltype(&fclose)> stream(fopen("stream", "rb"), fclose);
     std::unique_ptr<FILE, decltype(&fclose)> sizes(fopen("sizes", "r"), fclose);
-    if (!stream || !sizes) return 1;
+    if (!mp4 && (!stream || !sizes)) return 1;
     PantherMfc mfc;
-    int rc = mfc.init(1920, 1080);
+    int rc = mp4 && mp4->avc ? mfc.init(1920, 1080) : mfc.init(1920, 1080, PantherMfc::Codec::HEVC);
     if (rc) { printf("init %d\n", rc); return 1; }
+    if (mp4 && !mp4->configure(mfc, start)) return 6;
     std::vector<uint8_t> data(4*1024*1024);
     unsigned sent = start, frames = start, n = 0;
     int64_t pts = 0;
-    for (unsigned i = 0; i < start; ++i) {
+    bool inputEos = false;
+    for (unsigned i = 0; !mp4 && i < start; ++i) {
         unsigned skip;
         if (fscanf(sizes.get(), "%u %" SCNd64, &skip, &pts) != 2 ||
             fseek(stream.get(), skip, SEEK_CUR)) return 2;
@@ -22,7 +25,10 @@ static int decode(bool resume, unsigned start)
     while (true) {
         bool wait = true;
         if (sent <= 720) {
-            if (sent < 720 && !n) {
+            if (mp4 && !n && !inputEos) {
+                if (!mp4->read(data, n, pts) || (n == 0) != (sent == 720)) return 7;
+                inputEos = !n;
+            } else if (sent < 720 && !n) {
                 if (fscanf(sizes.get(), "%u", &n) != 1 ||
                     (resume && fscanf(sizes.get(), "%" SCNd64, &pts) != 1) || !n || n > data.size() ||
                     fread(data.data(), 1, n, stream.get()) != n) return 2;
@@ -54,15 +60,18 @@ static int decode(bool resume, unsigned start)
         if (wait && rc == -EAGAIN) usleep(1000);
     }
     printf("decoded %u\n", frames - start);
-    return frames == 720 && fgetc(stream.get()) == EOF ? 0 : 5;
+    return frames == 720 && (mp4 || fgetc(stream.get()) == EOF) ? 0 : 5;
 }
 
 int main(int argc, char **argv)
 {
     alarm(60);
-    const bool resume = argc == 2 && !strcmp(argv[1], "resume");
-    int rc = decode(resume, 0);
+    Mp4Input source(argc == 2 && !strcmp(argv[1], "native-avc"));
+    auto mp4 = source.avc || (argc == 2 && !strcmp(argv[1], "native")) ? &source : nullptr;
+    if (mp4 && !mp4->open()) return 8;
+    const bool resume = mp4 || (argc == 2 && !strcmp(argv[1], "resume"));
+    int rc = decode(resume, 0, mp4);
     if (rc || !resume) return rc;
     puts("reopen 360");
-    return decode(true, 360);
+    return decode(true, 360, mp4);
 }

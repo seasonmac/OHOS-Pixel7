@@ -53,14 +53,26 @@ class HevcTest(unittest.TestCase):
         from tools.video.check_hevc import verify_resume
         ref = [bytes([i % 256]) * 72 for i in range(720)]
 
-        def rows(start, end):
-            return ''.join(f'stamp {i} {round(i*1000000/30)} {int(i != 3)}\nframe {i} {ref[i].hex()}\n'
+        def rows(start, end, native=False):
+            return ''.join(f'stamp {i} {i*1000000//30 if native else round(i*1000000/30)} {int(i != 3)}\nframe {i} {ref[i].hex()}\n'
                            for i in range(start, end))
 
         log = ('356: 0 0 0 0 0 0 0 0 MFC-0\nDEC Normal, HEVC Encoded Stream\nrc=0\n'
                + rows(0, 377) + 'interrupt sent=383 received=377\nreopen 360\n' + rows(360, 720)
                + 'decoded 360\n356: 762 0 0 0 0 0 0 0 MFC-0\nnum_inst: 0,\n')
         self.assertEqual(verify_resume(log, ref), (762, [3]))
+        def segment(start, end):
+            return (f'native start={start} config=2424 prefix=00000001\n'
+                    f'native sample=123 pts={start*1000000//30} flags=10 prefix=00000001\n'
+                    + rows(start, end, True))
+
+        native = log.replace(rows(0, 377), segment(0, 377)).replace(
+            rows(360, 720), segment(360, 720) + 'native eos\n')
+        self.assertEqual(verify_resume(native, ref, native=True), (762, [3]))
+        for old, new in [('native eos', 'native eos\nnative eos'), ('config=2424', 'config=0'),
+                         ('pts=12000000', 'pts=11999999'), ('stamp 2 66666', 'stamp 2 66667')]:
+            with self.assertRaises(ValueError):
+                verify_resume(native.replace(old, new), ref, native=True)
         for old, new in [('sent=383', 'sent=377'), ('reopen 360', 'reopen 361'),
                          ('stamp 3 100000', 'stamp 3 0'), ('frame 377 79', 'frame 377 80'),
                          ('stamp 719', 'stamp 718'), ('decoded 360', 'decoded 359')]:

@@ -14,6 +14,7 @@
 
 // Single-context, non-secure Annex B decoder. The owner serializes send and receive.
 class PantherMfc {
+    bool hevc=false;
     static constexpr unsigned SRC=V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
     static constexpr unsigned DST=V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
     static constexpr unsigned CAP=4*1024*1024;
@@ -131,7 +132,9 @@ public:
         if(fd>=0)close(fd);
         if(heap>=0)close(heap);
     }
-    int init(unsigned w,unsigned h){
+    enum class Codec { AVC, HEVC };
+    int init(unsigned w,unsigned h,Codec codec=Codec::AVC){
+        hevc=codec==Codec::HEVC;
         width=w;height=h;
         fd=open("/dev/video6",O_RDWR|O_NONBLOCK|O_CLOEXEC);
         if(fd<0)return -errno;
@@ -139,7 +142,7 @@ public:
         if(heap<0)return -errno;
         v4l2_format dst{},src{};
         dst.type=DST;dst.fmt.pix_mp.pixelformat=V4L2_PIX_FMT_NV12M;dst.fmt.pix_mp.num_planes=2;
-        src.type=SRC;src.fmt.pix_mp.pixelformat=V4L2_PIX_FMT_H264;src.fmt.pix_mp.num_planes=1;
+        src.type=SRC;src.fmt.pix_mp.pixelformat=hevc?V4L2_PIX_FMT_HEVC:V4L2_PIX_FMT_H264;src.fmt.pix_mp.num_planes=1;
         src.fmt.pix_mp.plane_fmt[0].sizeimage=CAP;
         int rc;
         if((rc=op(VIDIOC_S_FMT,&dst))||(rc=op(VIDIOC_S_FMT,&src))||(rc=request(SRC,4,nin)))return rc;
@@ -155,7 +158,7 @@ public:
             for(unsigned j=2;j+1<n;j++){
                 if(p[j]==1&&!p[j-1]&&!p[j-2]){
                     unsigned nal=p[j+1]&31;
-                    if(nal>=1&&nal<=5){vcl=true;break;}
+                    if(hevc ? ((p[j+1]>>1)&63)<=31 : (nal>=1&&nal<=5)){vcl=true;break;}
                 }
             }
             if(!vcl){header.insert(header.end(),p,p+n);return 0;}

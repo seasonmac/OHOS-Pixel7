@@ -125,7 +125,9 @@ int main(int argc, char **argv)
         printf("server_exit=%d\n", rc);
         return rc;
     }
-    if (!strcmp(argv[1], "system-check") || !strcmp(argv[1], "system-session")) {
+    bool interval = !strcmp(argv[1], "system-interval");
+    bool defaults = !strcmp(argv[1], "system-default");
+    if (interval || defaults || !strcmp(argv[1], "system-check") || !strcmp(argv[1], "system-session")) {
         alarm(65);
         if (setgroups(0, nullptr) || setgid(1000) || setuid(1000)) return 46;
         auto api = IGnssInterface::Get(std::string("gnss_interface_service"), false);
@@ -133,9 +135,9 @@ int main(int argc, char **argv)
         auto object = OHOS::HDI::hdi_objcast<IGnssInterface>(api);
         if (!object || !object->IsProxyObject()) return 48;
         GN::GnssConfigPara cfg {};
-        cfg.gnssBasic.minInterval = 1000;
+        cfg.gnssBasic.minInterval = interval ? 2000 : 1000;
         cfg.gnssBasic.gnssMode = GN::GNSS_WORKING_MODE_STANDALONE;
-        return runClient(object, cfg, !strcmp(argv[1], "system-check"));
+        return runClient(object, cfg, !strcmp(argv[1], "system-check"), false, false, defaults);
     }
     if (!strcmp(argv[1], "hold")) {
         alarm(45);

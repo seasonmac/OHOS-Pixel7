@@ -244,3 +244,18 @@ out/trio2/gnss-broker-super07 仅改 vendor_a，条目从 474 增至 481。五�
 同一受限代理 10507、系统宿主 10482 两轮启动 7067、7066 ms，停止 3366、3384 ms。两轮均收到状态 3、1、2、4 和 7 次空星表，无定位，恢复宿主 10771。此处未验证 init 实际分配的能力及 SELinux 上下文。
 
 out/trio2/gnss-broker-super08 五个镜像校验通过，读回配置匹配。vendor.img SHA256 87278c58d18215f60bec26fee3df0ebe811cb455a02417da8d053ac0d6fa7571，super.img SHA256 b44ef6eeeb16b3ef92fa76575664d45ad632a5b055b265205b4ad84a18ea87bb。未刷写。
+
+## 37de4ab3 broker10 独立会话间隔
+
+原 HDI 使用全局联合体并漏传普通定位的 minInterval，之前的缓存配置可能污染下次普通请求。改为每次调用创建清零的参数并传入大小、模式、间隔。两次独立编译服务库 SHA256 均为 2bc3c72a35b641ddb1985a44e622c30487a2cb22b4f2ca5bdbc1e188539902db。
+
+按[interval 复测步骤](../../tools/gnss/receiver-package.md)在 OHOS 7.0.0.39、6.1.162 的系统 location_host 11013 上通过远端 HDI 调用，代理 PID 11037。见 out/trio2/receiver-broker10/system-test/interval.log。
+
+| 会话 | 代理收到的间隔 ms | 启动 ms | 停止 ms | 空星表 | 定位回调 |
+|---|---:|---:|---:|---:|---:|
+| 指定 2000 ms | 2000 | 7078 | 3474 | 6 | 0 |
+| Disable 后重新 Enable，省略配置 | 1000 | 6961 | 3348 | 7 | 0 |
+
+两轮状态均为 3、1、2、4，异常回调 UID 次数为 0。原宿主配置已恢复，PID 11284，原库摘要匹配、待机引脚和模块引用均为 0。未开启系统定位。间隔验证仅覆盖代理收到的请求，应用回调、实际定位周期和室外定位仍未验收。系统框架有位置事件钩子，应用实测前还需核对其日志行为。
+
+out/trio2/gnss-broker-super10 五个镜像校验通过，vendor.img SHA256 aa6cca537e142e912779d2d49e23fc1c307abbfb5064ada31916670ae1677176，super.img SHA256 986033ea3d1ec4bfb1b0665702f2111382133d72ac10b18502159d27c59f97e4。只更新 vendor_a，未刷入。

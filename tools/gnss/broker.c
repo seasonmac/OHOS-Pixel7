@@ -184,6 +184,8 @@ static int serveMany(void)
         // Close admission completely while busy. Queued requests are
         // discarded; nothing received during cleanup may start a new fix.
         close(listener);
+        printf("receiver_interval_ms=%d\n", rate);
+        fflush(stdout);
         int failed = launch(fd, rate);
         // Even a successful shell exit cannot authorize another request
         // if its EXIT trap left the workdir, module refs or a wake lock.

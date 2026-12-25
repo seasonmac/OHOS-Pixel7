@@ -47,7 +47,7 @@ struct SessionCallbacks final : GN::IGnssCallback {
     int32_t ReportGnssNiNotification(const GN::GnssNiNotificationRequest &) override { return -1; }
 };
 
-static int runClient(const sptr<OHOS::IRemoteObject> &, const GN::GnssConfigPara &, bool, bool = false, bool = false);
+static int runClient(const sptr<OHOS::IRemoteObject> &, const GN::GnssConfigPara &, bool, bool = false, bool = false, bool = false);
 
 static int session(const sptr<IGnssInterface> &api, const GN::GnssConfigPara &cfg, bool serve)
 {
@@ -68,14 +68,14 @@ static int session(const sptr<IGnssInterface> &api, const GN::GnssConfigPara &cf
     return runClient(stub, cfg, false);
 }
 
-static int runClient(const sptr<OHOS::IRemoteObject> &stub, const GN::GnssConfigPara &cfg, bool dry, bool die, bool hold)
+static int runClient(const sptr<OHOS::IRemoteObject> &stub, const GN::GnssConfigPara &cfg, bool dry, bool die, bool hold, bool skipConfig)
 {
     using Proxy = GN::GnssInterfaceProxy;
     sptr<SessionCallbacks> cb = new SessionCallbacks;
     int enable = Proxy::EnableGnss_(cb, stub);
     printf("uid=%d enable=%d\n", getuid(), enable);
     if (enable) return 31;
-    int config = Proxy::SetGnssConfigPara_(cfg, stub);
+    int config = skipConfig ? 0 : Proxy::SetGnssConfigPara_(cfg, stub);
     if (dry) {
         int disable = Proxy::DisableGnss_(stub);
         printf("binder_config=%d disable=%d\n", config, disable);

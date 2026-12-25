@@ -71,7 +71,10 @@ class HdiProbe(unittest.TestCase):
 
     def test_remote_configuration_is_opt_in(self):
         src = (ROOT/'probe.cpp').read_text()
-        remote, local = src.split('static int local()')
+        remote, local = src.split('static int local(bool live = false, bool serve = false, bool candidateService = false)')
+        default = re.sub(r'#ifdef SESSION_TEST.*?#endif', '', local, flags=re.S)
+        self.assertIn('return local();', default)
+        self.assertNotRegex(default, r'runClient\(|session\(|local\(true|system-(session|interval|default)')
         self.assertEqual(re.findall(r'api->(\w+)\(', remote), ['IsProxy', 'GetDesc', 'GetVersion', 'SetGnssConfigPara'])
         self.assertLess(remote.index('if (!configure) return 0'), remote.index('api->SetGnssConfigPara'))
         self.assertIn('!strcmp(argv[1], "remote")) return remote(false)', local)

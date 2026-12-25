@@ -7,6 +7,17 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
+#include "location_vendor_lib.h"
+
+using OHOS::HDI::Location::GnssConfigParameter;
+using OHOS::HDI::Location::GnssStartCategory;
+using OHOS::HDI::Location::GnssBasicConfigPara;
+enum { GNSS_WORKING_MODE_STANDALONE = 1 };
+struct GnssCachingConfig { uint32_t interval; bool fifoFullNotify; };
+struct GnssConfigPara {
+    struct { uint32_t minInterval; int gnssMode; } gnssBasic;
+    GnssCachingConfig gnssCaching;
+};
 
 #define HDF_LOGE(...) ((void)0)
 #define HDF_LOGI(...) ((void)0)
@@ -62,6 +73,8 @@ struct GnssInterfaceImpl {
     ~GnssInterfaceImpl();
     int EnableGnss(const sptr<IGnssCallback>&);
     int DisableGnss();
+    int SetGnssConfigPara(const GnssConfigPara&);
+    bool IsGnssBasicConfigValid(int);
     int StartGnss(GnssStartType);
     int StopGnss(GnssStartType);
     void ResetGnss();
@@ -78,6 +91,12 @@ struct LocationVendorInterface {
     GnssInterfaceImpl *reenter = nullptr;
     int enableGnss(GnssCallbackStruct*) { return failEnable ? -1 : 0; }
     int stopGnss(int);
+    GnssConfigParameter last {};
+    int setGnssConfigPara(GnssConfigParameter *config)
+    {
+        last = *config;
+        return config->startCategory == 1 && config->u.gnssBasicConfig.gnssMode == 1 ? 0 : -22;
+    }
     int startGnss(int) { return 0; }
     int disableGnss() { ++disables; return 0; }
 };
@@ -104,6 +123,17 @@ int main()
     auto *api = LocationVendorInterface::GetInstance();
     sptr<IGnssCallback> a(new IGnssCallback), b(new IGnssCallback);
     assert(!owner.EnableGnss(a));
+    GnssConfigPara normal {{2000, GNSS_WORKING_MODE_STANDALONE}, {}};
+    assert(unrelated.SetGnssConfigPara(normal) == HDF_FAILURE);
+    assert(!owner.SetGnssConfigPara(normal));
+    assert(api->last.size == sizeof(api->last));
+    assert(api->last.u.gnssBasicConfig.size == sizeof(GnssBasicConfigPara));
+    assert(api->last.u.gnssBasicConfig.minInterval == 2000);
+    assert(owner.SetGnssConfigPara({{}, {90000, true}}) == -22);
+    assert(api->last.startCategory == 2 && api->last.u.gnssCacheConfig.interval == 90000);
+    assert(owner.SetGnssConfigPara({{0, 2}, {}}) == -22);
+    assert(!owner.SetGnssConfigPara({{0, GNSS_WORKING_MODE_STANDALONE}, {}}));
+    assert(api->last.u.gnssBasicConfig.minInterval == 0);
     assert(!owner.StartGnss(GNSS_START_TYPE_NORMAL));
     auto old = a->remote->listeners.at(0);
     assert(!owner.StopGnss(GNSS_START_TYPE_NORMAL));

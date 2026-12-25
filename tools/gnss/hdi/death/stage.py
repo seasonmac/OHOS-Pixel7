@@ -27,7 +27,8 @@ def stage(root, out, product):
         dest = Path(tmp)/'copy'
         shutil.copytree(src, dest/TARGET)
         # Patch only this private copy. Require exact context on both files.
-        subprocess.run(['patch', '-p1', '-f', '-F0', '-i', PATCH], cwd=dest, check=True)
+        for patch in (PATCH, PATCH.with_name('interval.patch')):
+            subprocess.run(['patch', '-p1', '-f', '-F0', '-i', patch], cwd=dest, check=True)
         for name, sha in INPUTS.items():
             if hashlib.sha256((dest/TARGET/name).read_bytes()).hexdigest() == sha:
                 raise ValueError('source unchanged '+name)

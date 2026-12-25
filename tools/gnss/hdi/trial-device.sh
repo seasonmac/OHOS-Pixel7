@@ -4,7 +4,7 @@ umask 077
 unset LD_PRELOAD LD_LIBRARY_PATH
 export PATH=/system/bin:/bin
 test "$#" = 1
-case "$1" in check|twice) ;; *) exit 2 ;; esac
+case "$1" in check|twice|interval) ;; *) exit 2 ;; esac
 adapter=/vendor/lib64/vendorGnssAdapter.so
 service=/vendor/lib64/libgnss_interface_service_2.0.z.so
 boot=$(cat /proc/sys/kernel/random/boot_id)
@@ -73,7 +73,7 @@ restore() {
     if test -n "$listener"; then
         kill -TERM "$listener" 2>/dev/null
         wait "$listener" || rc=1
-        grep -E '^(receiver_broker=multi_armed|STOPPED|RESTORED|client_exit=[0-9]+|GPS_START|ISOLATED|BUSY)$' broker.log
+        grep -E '^(receiver_broker=multi_armed|receiver_interval_ms=[0-9]+|STOPPED|RESTORED|client_exit=[0-9]+|GPS_START|ISOLATED|BUSY)$' broker.log
     fi
     if test "$a$s" != 00; then halt_host || rc=1; fi
     unset want_a want_s
@@ -111,7 +111,7 @@ done
 echo candidate_mapped=1
 ./gnss-hdi system-check
 idle
-if test "$1" = twice; then
+if test "$1" = twice || test "$1" = interval; then
     ./arm >broker.log 2>&1 &
     listener=$!
     for i in 1 2 3 4 5; do
@@ -120,7 +120,11 @@ if test "$1" = twice; then
     done
     grep -qx receiver_broker=multi_armed broker.log
     for round in 1 2; do
-        ./gnss-hdi system-session
+        case "$1:$round" in
+            interval:1) ./gnss-hdi system-interval ;;
+            interval:2) ./gnss-hdi system-default ;;
+            *) ./gnss-hdi system-session ;;
+        esac
         idle
         test "$(pidof location_host)" = "$trial"
         kill -0 "$listener"

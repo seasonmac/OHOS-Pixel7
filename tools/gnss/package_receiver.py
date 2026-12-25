@@ -81,7 +81,7 @@ def normalized(source, dest, staging):
 
 
 SERVICE = '/vendor/lib64/libgnss_interface_service_2.0.z.so'
-SERVICE_SHA = 'deff31f33e772013f0dd78a8d7442c968a5a6e8266a3962502ad312f547d9be7'
+SERVICE_SHA = '2bc3c72a35b641ddb1985a44e622c30487a2cb22b4f2ca5bdbc1e188539902db'
 
 
 def build(inputs, vendor, out, broker=False, patched_service=False):

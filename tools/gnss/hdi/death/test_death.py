@@ -46,12 +46,11 @@ class DeathTests(unittest.TestCase):
         (self.root/'patched.inc').write_text(
             part(h, 'class GnssCallBackDeathRecipient :', '} // V2_0') +
             part(cpp, 'std::mutex g_mutex;', '} // namespace') +
-            part(cpp, 'GnssInterfaceImpl::~', 'int32_t GnssInterfaceImpl::SetGnssConfigPara') +
-            part(cpp, 'int32_t GnssInterfaceImpl::EnableGnss(', 'int32_t GnssInterfaceImpl::SetGnssReferenceInfo') +
+            part(cpp, 'GnssInterfaceImpl::~', 'int32_t GnssInterfaceImpl::SetGnssReferenceInfo') +
             part(cpp, 'void GnssInterfaceImpl::ResetGnss()', '} // V2_0'))
         exe = self.root/'lifecycle'
         subprocess.run(['c++', '-std=c++17', '-DEMULATOR_ENABLED', '-pthread', '-Wall', '-Wextra',
-                        '-Werror', '-I'+str(self.root), HERE/'lifecycle.cpp', '-o', exe], check=True)
+                        '-Werror', '-I'+str(src), '-I'+str(self.root), HERE/'lifecycle.cpp', '-o', exe], check=True)
         subprocess.run([exe], timeout=5, check=True)
 
     def test_private_link(self):

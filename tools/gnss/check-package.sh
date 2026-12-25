@@ -35,7 +35,7 @@ if 'broker' in payload:
         for name, sha in hashes.items():
             p = root/name[1:]
             b.require(not p.is_symlink() and p.is_file() and b.image.digest(p) == sha, 'bad input '+name)
-        b.require(hashes.get(b.SERVICE) == b.PATCHED_SERVICE, 'wrong HDI service')
+        b.require(hashes.get(b.SERVICE) in (b.PATCHED_SERVICE, b.INTERVAL_SERVICE), 'wrong HDI service')
     lib = root/'vendor/lib64/vendorGnssAdapter.so'
     if lib.is_symlink() or hashlib.sha256(lib.read_bytes()).hexdigest() != manifest['external']['/vendor/lib64/vendorGnssAdapter.so']:
         raise ValueError('broker adapter mismatch')

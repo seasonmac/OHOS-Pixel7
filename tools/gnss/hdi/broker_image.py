@@ -18,7 +18,10 @@ STOCK_SERVICE = '6633ca7881628e15de2b946d7e78cf6b96398fccfca359de67cfe824be2a188
 PATCHED_SERVICE = 'deff31f33e772013f0dd78a8d7442c968a5a6e8266a3962502ad312f547d9be7'
 PATCHED_MANIFEST = '240d02775379ba6b7027326b02a3e5fdbe68d2f5887e034ccc80647e3102d7a6'
 SUPERVISED_MANIFEST = '11893c25784dcb50f8056970d44bac1e5cef18d0339979c357d98229d70b6abe'
+INTERVAL_SERVICE = '2bc3c72a35b641ddb1985a44e622c30487a2cb22b4f2ca5bdbc1e188539902db'
+INTERVAL_MANIFEST = 'a9dc6e1850f760f845fceb81fdf69869951aa1f8461a4a8782ccacbd7710c0ed'
 MANIFESTS = {
+    INTERVAL_MANIFEST,
     PATCHED_MANIFEST, SUPERVISED_MANIFEST,
     'a1e531f3fc9f85aaaa699d6ade6b1d432233e1402607a556b920e94e44b41ee5',  # broker02
     'e0fbc69a5eb7f307d199d6e9207af8b4effdc13c407d0490265f8fcc223bac4b',  # broker03
@@ -39,7 +42,11 @@ def expected(package):
     require(not manifest.is_symlink() and manifest.is_file(), 'missing receiver manifest')
     sha = image.digest(manifest)
     require(sha in MANIFESTS, 'unrecognized receiver package')
-    patched = sha in (PATCHED_MANIFEST, SUPERVISED_MANIFEST)
+    service = None
+    if sha == INTERVAL_MANIFEST:
+        service = INTERVAL_SERVICE
+    elif sha in (PATCHED_MANIFEST, SUPERVISED_MANIFEST):
+        service = PATCHED_SERVICE
     hashes = {DIR+'/SHA256SUMS': sha}
     dependencies = {}
     for row in manifest.read_text().splitlines():
@@ -50,15 +57,16 @@ def expected(package):
         else:
             dependencies[path] = sha
     require(hashes.keys() == FILES | {LIB} and len(dependencies) == 18, 'incomplete broker manifest')
-    if patched:
-        require(dependencies.get(SERVICE) == PATCHED_SERVICE, 'missing patched service')
+    if service:
+        require(dependencies.get(SERVICE) == service, 'missing patched service')
         hashes[SERVICE] = dependencies.pop(SERVICE)
         dependencies[SERVICE] = STOCK_SERVICE
     return hashes, dependencies
 
 
 def managed_overlay(hashes):
-    require(hashes[DIR+'/SHA256SUMS'] == SUPERVISED_MANIFEST, 'managed mode needs supervised broker')
+    require(hashes[DIR+'/SHA256SUMS'] in (SUPERVISED_MANIFEST, INTERVAL_MANIFEST),
+            'managed mode needs supervised broker')
     return {**hashes, CFG: image.digest(CFG_SOURCE)}
 
 

@@ -1,0 +1,42 @@
+--- a/drivers/peripheral/location/gnss/hdi_service/gnss_interface_impl.cpp
++++ b/drivers/peripheral/location/gnss/hdi_service/gnss_interface_impl.cpp
+@@ -49,7 +49,6 @@
+ #ifndef EMULATOR_ENABLED
+ GnssMeasurementCallbackMap g_gnssMeasurementCallbackMap;
+ #endif
+-GnssConfigParameter g_configPara;
+ std::mutex g_mutex;
+ // A fresh recipient is the identity of one successful enable, including
+ // when a client reuses the same binder object. Unlink only outside locks.
+@@ -393,19 +392,22 @@
+         HDF_LOGE("%{public}s:GetGnssVendorInterface return nullptr.", __func__);
+         return HDF_ERR_INVALID_PARAM;
+     }
++    GnssConfigParameter config {};
++    config.size = sizeof(config);
+     int ret;
+     if (!IsGnssBasicConfigValid(para.gnssBasic.gnssMode)) {
+-        g_configPara.startCategory = static_cast<uint32_t>(GnssStartCategory::GNSS_START_CATEGORY_GNSS_CACHE);
+-        g_configPara.u.gnssCacheConfig.interval = para.gnssCaching.interval;
+-        g_configPara.u.gnssCacheConfig.fifoFullNotify = para.gnssCaching.fifoFullNotify;
+-        g_configPara.u.gnssCacheConfig.size = sizeof(GnssCachingConfig);
+-        ret = gnssInterface->setGnssConfigPara(&g_configPara);
++        config.startCategory = static_cast<uint32_t>(GnssStartCategory::GNSS_START_CATEGORY_GNSS_CACHE);
++        config.u.gnssCacheConfig.interval = para.gnssCaching.interval;
++        config.u.gnssCacheConfig.fifoFullNotify = para.gnssCaching.fifoFullNotify;
++        config.u.gnssCacheConfig.size = sizeof(GnssCachingConfig);
++        ret = gnssInterface->setGnssConfigPara(&config);
+         HDF_LOGI("%{public}s, cache ret=%{public}d", __func__, ret);
+     } else {
+-        g_configPara.startCategory = static_cast<uint32_t>(GnssStartCategory::GNSS_START_CATEGORY_NORMAL);
+-        g_configPara.u.gnssBasicConfig.gnssMode = para.gnssBasic.gnssMode;
+-        g_configPara.u.gnssBasicConfig.size = sizeof(GnssBasicConfigPara);
+-        ret = gnssInterface->setGnssConfigPara(&g_configPara);
++        config.startCategory = static_cast<uint32_t>(GnssStartCategory::GNSS_START_CATEGORY_NORMAL);
++        config.u.gnssBasicConfig.minInterval = para.gnssBasic.minInterval;
++        config.u.gnssBasicConfig.gnssMode = para.gnssBasic.gnssMode;
++        config.u.gnssBasicConfig.size = sizeof(GnssBasicConfigPara);
++        ret = gnssInterface->setGnssConfigPara(&config);
+         HDF_LOGI("%{public}s, gnss ret=%{public}d", __func__, ret);
+     }
+     return ret;

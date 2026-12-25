@@ -10,7 +10,7 @@ else:
     from reconnect import analyze
 
 
-def stages(raw, radio, *, require_same_ap=True):
+def stages(raw, radio, *, require_same_ap=True, expect_fallback=False):
     row = analyze(raw, require_same_ap=require_same_ap)
     times = {k: float(v) for v, k in re.findall(r'^(\d+\.\d+) (\w+)$', raw, re.M)}
     start = times['enable_request']
@@ -51,7 +51,18 @@ def stages(raw, radio, *, require_same_ap=True):
     runs = initial('wl_run_escan')
     done = initial('SCAN COMPLETE')
     reported = initial('wl_notify_escan_complete')
-    if runs or done or reported:
+    if expect_fallback:
+        if (len(runs) != 2 or len(done) != 2 or len(reported) != 2 or
+                not runs[0] < done[0] <= reported[0] < runs[1] < done[1] <= reported[1] or
+                initial('ESCAN ABORTED') or len(stops) != 1 or
+                any(len(stamps(k)) != 2 for k in ('wl_run_escan', 'SCAN COMPLETE', 'wl_notify_escan_complete'))):
+            raise ValueError('expected two completed scans before restart')
+        row['escan_ms'] = {
+            'first': round(1000*(done[0]-runs[0])),
+            'gap': round(1000*(runs[1]-done[0])),
+            'full': round(1000*(done[1]-runs[1])),
+        }
+    elif runs or done or reported:
         # A second scan can start just before stop, with notification during teardown.
         teardown = [(t, name) for t, name in events if stops[0] < t < opens[1]
                     and name in ('wl_run_escan', 'SCAN COMPLETE', 'wl_notify_escan_complete', 'ESCAN ABORTED')]

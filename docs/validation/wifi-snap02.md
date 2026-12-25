@@ -132,3 +132,24 @@ python3 tools/wifi/history.py "$d/trial7" --delayed
 六次首扫均为 2 信道。认证前无后续 38 信道请求，trial6-3 有一次单信道扫描。两组首轮均无法读取切换前的 AP 身份，trial7 在服务上线后多等 4 秒仍是如此。四次同 AP 样本启用至 TCP 中位 5.15 秒，原版四次为 5.60 秒。两组的 DHCP 延迟分布不同，且不是随机交错，不能据此估计稳定提速幅度。trial7-3 在出现路由后约 1.05 秒才取得网关应答。两次恢复原服务初期均出现两次 DNS 探测失败，之后 TCP 握手成功。不要将服务重启后的等待与单轮开关网络混为一项。
 
 trial6 和 trial7 的 run.log、summary.json 保留分段证据。候选服务 PID 分别为 10770、11619，恢复 PID 分别为 11415、12172。final.log 中系统和服务视角的库均为原始 6b8be894，映射 inode 3352，未见残留挂载或临时目录，HDC、桌面、RenderService 不变，Wi-Fi 在线，手机恢复睡眠。下一步验证原 AP 离开历史信道时的全频回退、空历史和隐藏网络，并拆分 DHCP 与网关延迟。本轮不能证明实际 AP 断流后应用会自动续播。
+
+## hdr01 非历史信道首扫
+
+2026-12-25，panther，OpenHarmony 7.0.0.39、6.1.162，启动 e9782723。**一次受控未命中后自动全扫并联网通过**。AP 身份未知，实际路由器换信道、空历史、隐藏网络和定时器到期仍未验收。
+
+[miss.py](../../ports/phone/wifi/miss.py) 仅供隔离测试。沿用四秒候选，在历史列表为 1–4 项时从允许列表挑一个历史以外的 2422–2452 MHz 频点，只替换本次请求。无合适频点时使用原路径。未改保存网络、路由器或默认补丁序列。
+
+```sh
+python3 ports/phone/wifi/miss.py out/p1-history/miss.patch
+# 构建服务器 out/panther 下用独立上传的脚本和补丁
+bash "$scratch/build.sh" "$scratch/miss.patch"
+# 取回并核验候选后，仅在 USB 已连接、允许短暂断网的测试机上运行一次
+bash tools/wifi/history.sh "$serial" out/p1-history/miss-build/libwifi_manager_service.z.so out/p1-history/miss1 --miss
+python3 tools/wifi/history.py out/p1-history/miss1 --miss
+```
+
+构建目录 history.Pn0k26ID。控制组对象、归档和库与原构建一致。补丁 SHA-256 为 `f25b86b8b5a0cf614f680fe021206f42c2c07bdb73fa6f42839f3ff7a39405f6`，测试库为 `f9154974b595d2b0909254b9a4217c547aa7e4fa81b6906ab4e7eaea70ca8b7c`。新构建路径可能改变摘要，需独立核验后再更新脚本和分析器的允许值。
+
+- 内核时钟 4836.492369 开始单信道扫描，52 ms 完成，间隔 84 ms 后开始 38 信道扫描，耗时 2306 ms。两次都在首次驱动关闭前完成并通知。HiLog 记录了诊断标记及四秒计时设置，约 124 ms 后又有 SingleScan。无法据此确定第二次请求的调用者。
+- 驱动重新打开至授权 696 ms，首次 DHCP REQUEST 至 ACK 41 ms。启用至路由 5480 ms、同网关应答 5570 ms、TCP 成功 5690 ms。候选及原服务分别在重启初期出现两次 DNS 探测失败，单轮开关期间无 DNS 失败。
+- 本机 out/p1-history/miss1 下 run.log、summary.json 和 end.log。服务 PID 12172 → 16249 → 16579。恢复后系统及服务视角均为原库 6b8be894，映射 inode 3352，无残留挂载、临时目录。Wi-Fi 在线，HDC、桌面、RenderService 和启动 ID 未变，已恢复休眠。

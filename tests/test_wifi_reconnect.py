@@ -102,6 +102,14 @@ class WifiPhasesTest(unittest.TestCase):
         self.assertEqual(stages(LOG, awake)['escan_ms'], {
             'open_to_run': 1300, 'run_to_complete': 2300, 'complete_to_stop': 100})
         from tools.wifi.history import scan
+        first = '24.1 wl_run_escan\n24.2 SCAN COMPLETE\n24.21 wl_notify_escan_complete\n'
+        miss = radio.replace('27.3 dhd_stop', first+active+'27.3 dhd_stop')
+        miss += 'MISS 24.12\nCHANNELS 24.05 1\nCHANNELS 24.81 38\n'
+        self.assertEqual(scan(LOG, miss, True, miss=True)['escan_ms']['gap'], 700)
+        for bad in (miss.replace('24.81 38', '24.81 2'), miss.replace('24.81', '24.15'),
+                    miss.replace('24.2 SCAN COMPLETE', '24.2 ESCAN ABORTED'), miss.replace('MISS', 'HISTORY')):
+            with self.assertRaises(ValueError):
+                scan(LOG, bad, True, miss=True)
         history = awake + 'HISTORY 24.10 scan queued\nCHANNELS 24.81 2\nCHANNELS 27.71 38\n'
         self.assertEqual(scan(LOG, history, True)['completed_after_reopen'], 1)
         moved = LOG.replace('same_ap', 'different_ap')

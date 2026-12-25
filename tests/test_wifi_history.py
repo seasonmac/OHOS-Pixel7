@@ -10,18 +10,22 @@ class HistoryScanTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         patch = (root/'patches/0077-panther-wifi-history.patch').read_text()
         from ports.phone.wifi.delayed import delayed
+        from ports.phone.wifi.miss import miss
+        self.verify_policy(miss(patch), 4, diagnostic=True)
         self.verify_policy(patch, 1)
         self.verify_policy(delayed(patch), 4)
         with self.assertRaises(ValueError):
             delayed(delayed(patch))
 
-    def verify_policy(self, patch, delay):
+    def verify_policy(self, patch, delay, diagnostic=False):
         additions = '\n'.join(line[1:] for line in patch.splitlines()
                               if line.startswith('+') and not line.startswith('+++'))
         body = additions[additions.index('bool ScanService::'):additions.index('#endif')+len('#endif')]
         dispatch = additions[additions.index('if (TryPantherHistoryScan'):]
         source = HARNESS.replace('POLICY_BODY', body).replace('DISPATCH_BODY', dispatch)
         source = source.replace('EXPECTED_DELAY', str(delay))
+        if diagnostic:
+            source = source.replace('++attempts;', 'assert(c.scanFreqs == std::vector<int>{2422}); ++attempts;')
         with tempfile.TemporaryDirectory() as folder:
             exe = Path(folder)/'history'
             subprocess.run(['c++', '-std=c++17', '-Wall', '-Werror', '-x', 'c++', '-',
@@ -30,6 +34,8 @@ class HistoryScanTest(unittest.TestCase):
 
 
 HARNESS = r"""
+#include <algorithm>
+#include <cstdint>
 #include <cassert>
 #include <cstring>
 #include <string>
@@ -38,6 +44,14 @@ HARNESS = r"""
 enum { MODE_STATE_OPEN = 1, SCAN_DEFAULT_TYPE = 0, SCAN_BAND_UNSPECIFIED = 5, WIFI_OPT_SUCCESS = 0 };
 enum class ScanType { SCAN_TYPE_SYSTEMTIMER };
 enum class OperateResState { DISCONNECT_DISCONNECTED };
+enum class ScanBandType { SCAN_BAND_BOTH_WITH_DFS };
+struct WifiChannelHelper {
+    static WifiChannelHelper &GetInstance() { static WifiChannelHelper c; return c; }
+    bool GetAvailableScanFreqs(ScanBandType, std::vector<int32_t>& out) {
+        out = {5180, 2412, 2422, 2432};
+        return true;
+    }
+};
 struct ScanConfig {
     std::vector<int> scanFreqs, hiddenNetworkSsid;
     ScanType scanType;

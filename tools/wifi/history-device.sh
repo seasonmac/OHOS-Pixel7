@@ -41,10 +41,17 @@ if grep -qF " $lib " /proc/mounts; then exit 1; fi
 original=$(stat -c %i "$lib")
 candidate=$(stat -c %i ./candidate)
 digest "$lib" "$stock"
-if digest ./candidate 5d6caff002ff4b3f2d4d9eadb5fdd73172dc1573d95aeb0271cbfc6bb530572e; then
+rounds='1 2 3'
+miss=f9154974b595d2b0909254b9a4217c547aa7e4fa81b6906ab4e7eaea70ca8b7c
+if digest ./candidate "$miss"; then
+    test "${2:-}" = --miss || exit 1
+    trial=$miss
+    rounds=1
+elif digest ./candidate 5d6caff002ff4b3f2d4d9eadb5fdd73172dc1573d95aeb0271cbfc6bb530572e; then
     trial=5d6caff002ff4b3f2d4d9eadb5fdd73172dc1573d95aeb0271cbfc6bb530572e
 fi
 digest ./candidate "$trial"
+if test "${2:-}" = --miss; then test "$trial" = "$miss" || exit 1; fi
 mapped "$stock" "$original"
 online
 cat /proc/sys/kernel/random/boot_id
@@ -82,13 +89,14 @@ wait_up "$trial" "$candidate"
 manager=$pid
 # Allow the station API to publish the association before sampling its BSSID.
 sleep 4
-for round in 1 2 3; do
+for round in $rounds; do
     power-shell wakeup
     sleep 1
     power-shell dump -a |grep 'Current State: AWAKE'
     echo BEGIN "$round"
-    sh reconnect.sh
-    echo RC:0
+    cycle_rc=0
+    sh reconnect.sh || cycle_rc=$?
+    echo RC:"$cycle_rc"
     ./station state
     cat /sys/class/net/wlan0/operstate /sys/class/net/wlan0/carrier_changes
     echo END "$round"
@@ -96,7 +104,11 @@ for round in 1 2 3; do
     power-shell dump -a |grep 'Current State: AWAKE'
     hilog -x -P "$pid" -v monotonic |sed -nE 's/^ *([0-9.]+).*ScanService:.*Panther history (scan queued|unavailable).*/HISTORY \1 \2/p' |tail -6
     hilog -x -P "$pid" -v monotonic |sed -nE 's/^ *([0-9.]+).*ScanService:.*(StartSystemTimerScan, scanTime: [0-9]+|Enter StopSystemScan|Enter SingleScan|Enter HandleDisconnectedScanTimeout).*/TIMER \1 \2/p' |tail -18
+    if test "$trial" = "$miss"; then
+        hilog -x -P "$pid" -v monotonic |sed -nE 's/^ *([0-9.]+).*ScanService:.*Panther diagnostic nonhistory scan queued.*/MISS \1/p'
+    fi
     sh radio.sh
     dmesg |sed -nE 's/^\[ *([0-9.]+)\].*wl_scan_prep : n_channels:([0-9]+).*/CHANNELS \1 \2/p'
+    test "$cycle_rc" = 0 || exit 1
 done
 echo TRIAL_COMPLETE

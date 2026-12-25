@@ -39,28 +39,46 @@ class DisplayProperty(unittest.TestCase):
             with tarfile.open(work/'storage.tar') as archive:
                 self.assertEqual(set(archive.getnames()), set(select(verify(INPUT), 'display')) |
                                  {'goodix-display', 'fp-display', 'SHA256SUMS'})
-            source = work/'test.cpp'
+            self.assertTrue((work/'libpanther_sensor_info.a').is_file())
+            self.run_transport(work, selector)
+            source = work/'property.cpp'
             source.write_text(r"""
+#include "display_property_internal.h"
 #include "display_property.h"
+#include <cassert>
 #include <cstdlib>
 #include <iostream>
 int main(int argc, char **argv) {
-    if (argc != 2) return 1;
     using namespace panther;
-    fp::Property p{};
-    int type = std::atoi(argv[1]);
-    if (!DisplayProperty(type, {fp::SENSOR_INFO}, p)) return 2;
-    std::cout << p.sensorInfo;
-    if (DisplayProperty(type, {fp::SENSOR_INFO, fp::REMAIN_ATTEMPTS}, p) ||
-        !p.sensorInfo.empty() || DisplayProperty(type, {}, p) ||
-        DisplayProperty(type, {fp::AUTH_SUB_TYPE}, p) ||
-        DisplayProperty(-1, {fp::SENSOR_INFO}, p)) return 3;
+    assert(argc == 2);
+    assert(SensorInfoOnly({fp::SENSOR_INFO}));
+    assert(!SensorInfoOnly({fp::SENSOR_INFO, fp::REMAIN_ATTEMPTS}));
+    assert(!SensorInfoOnly({fp::SENSOR_INFO, fp::SENSOR_INFO}));
+    assert(!SensorInfoOnly({}));
+    assert(!SensorInfoOnly({fp::AUTH_SUB_TYPE}));
+    panther_sensor_info info{};
+    assert(assign_display_geometry(std::atoi(argv[1]), &info) == 0);
+    fp::Property property{};
+    property.sensorInfo = info.sensor_info;
+    std::cout << property.sensorInfo;
+    assert(assign_display_geometry(-1, &info) != 0);
+    assert(info.selector == -1 && info.sensor_info[0] == 0);
 }
 """)
             subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-I', work,
-                            '-I', GEN, '-I', ROOT/'tools/fingerprint', source, '-o', work/'test'],
+                            '-I', GEN, '-I', ROOT/'tools/fingerprint', source, '-o', work/'property'],
                            check=True)
-            info = json.loads(subprocess.check_output([work/'test', str(selector)]))
+            info = json.loads(subprocess.check_output([work/'property', str(selector)]))
             self.assertEqual(info, dict(sensorType='UNDER_SCREEN_SENSOR',
                                         udSensorCenterXInThousandth=500,
                                         udSensorCenterYInThousandth=713.75, udSensorRadiusInPx=100))
+
+    def run_transport(self, work, *args):
+        binary = work/'transport'
+        subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-I', ROOT/'tools/fingerprint',
+                        ROOT/'tests/test_fingerprint_display_transport.c', '-o', binary], check=True)
+        subprocess.run([binary, *map(str, args)], check=True, timeout=5)
+
+    def test_transport_failure_without_factory_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.run_transport(Path(tmp))

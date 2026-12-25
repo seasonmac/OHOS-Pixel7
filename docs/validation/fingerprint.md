@@ -263,3 +263,9 @@ OHOS 父进程 fp-display 在私有目录中启动一次性隔离子进程。子
 - `tools/fingerprint/display_property.h` 使用真实生成的 HDI 类型，仅允许单独请求 SENSOR_INFO，不接收用户或模板参数。未调用 `user_auth_framework/services/ipc/src/user_auth_service.cpp:397–402` 的 GetPropertyHelper，因为该入口即使只请求 SENSOR_INFO 也尝试获取用户模板标识。本次没有注册执行器，不能据此认定系统认证服务已可用。
 
 jsvm03 的独立读取已在真机通过。隔离子进程返回 hal_display_type=7，OHOS 父进程生成 UNDER_SCREEN_SENSOR，横纵坐标千分比 500.0、713.75，半径 100 px。退出后 goodixfp 引用为 0，临时目录已清除。此路径不打开指纹设备，也不加载可信应用。
+
+### 只读属性接口复测
+
+同一 CP3A 构建流程现在额外生成 libpanther_sensor_info.a。单线程辅助进程传入已校验的私有目录 fd，调用 panther_read_sensor_info 获取显示选择器和 sensorInfo。C 接口不跨库传递 STL 对象，GetSensorInfo 在调用方构造 HDI 属性。异常退出、短包和多包均拒绝返回属性。
+
+执行 `bash tools/fingerprint/run-display.sh "$serial" out/trio2/display-ro05`。启动 37de4ab3 上返回 7、540×1713 坐标、半径 100 px，sensorInfo 与前一版一致，返回 DISPLAY_OK。日志在 out/trio2/display-ro05/display.log。未加载 TA 或接触模板，仍待接入认证执行器。

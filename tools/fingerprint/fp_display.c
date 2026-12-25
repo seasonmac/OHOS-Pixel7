@@ -16,49 +16,34 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "init_isolation.h"
-#include "cp3a_geometry.h"
+#include "display_transport.h"
+#include "display_property_internal.h"
 
-extern int print_display_property(int32_t observed);
-
-static int query_display(int32_t *value)
+static int query_display(int directory, int32_t *value)
 {
+    struct stat st;
+    if (!value || geteuid() != 0 || fstat(directory, &st) || !S_ISDIR(st.st_mode) ||
+        st.st_uid != 0 || st.st_gid != 1000 || (st.st_mode & 07777) != 0750) return -1;
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair)) return -1;
     pid_t pid = fork();
     if (!pid) {
+        if (fchdir(directory)) _exit(120);
         close(pair[0]);
         if (dup2(pair[1], STDOUT_FILENO) != STDOUT_FILENO) _exit(121);
         run_isolated_client(1);
         _exit(122);
     }
     close(pair[1]);
-    int status = -1;
-    pid_t waited;
-    do {
-        waited = pid > 0 ? waitpid(pid, &status, 0) : -1;
-    } while (pid > 0 && waited < 0 && errno == EINTR);
-    // Require normal exit and exactly one complete response. No cached
-    // selector, environment override, raw log parsing or fallback value.
-    int32_t extra;
-    int ok = waited > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
-        recv(pair[0], value, sizeof(*value), MSG_TRUNC | MSG_DONTWAIT) == sizeof(*value) &&
-        recv(pair[0], &extra, sizeof(extra), MSG_DONTWAIT) == 0;
-    close(pair[0]);
-    if (!ok) fprintf(stderr, "display_child_status=%d\n", status);
-    return ok ? 0 : -1;
+    return receive_display(pid, pair[0], value);
 }
 
-int main(int argc, char **argv)
+int panther_read_sensor_info(int directory, struct panther_sensor_info *out)
 {
-    (void)argv;
-    struct stat st;
-    if (argc != 1 || geteuid() != 0 || stat(".", &st) || st.st_uid != 0 ||
-        st.st_gid != 1000 || (st.st_mode & 0777) != 0750) return 2;
-    int32_t type;
-    if (query_display(&type)) return 3;
-    printf("hal_display_type=%d\n", type);
-    if (type != CP3A_PANTHER_SELECTOR) return 4;
-    printf("static_config display_type=%d x=%d y=%d radius_px=%d\n",
-        type, CP3A_X, CP3A_Y, CP3A_RADIUS);
-    return print_display_property(type);
+    if (!out) return -1;
+    memset(out, 0, sizeof(*out));
+    out->selector = -1;
+    int32_t selector;
+    if (query_display(directory, &selector) != 0) return -1;
+    return assign_display_geometry(selector, out);
 }

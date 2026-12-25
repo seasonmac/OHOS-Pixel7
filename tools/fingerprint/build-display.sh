@@ -35,7 +35,8 @@ gen=${FP_HDI_GEN:-"$root/reference/out/panther/gen/drivers/interface/fingerprint
 test "$(LC_ALL=C shasum -a256 "$gen/v2_0/fingerprint_auth_types.h" |cut -d' ' -f1)" = 2e6351f58b26ab8a053a35d86440efec747137dbfa74ded52e1f96b126b524ad
 target=(--target=aarch64-linux-ohos --sysroot="$sdk/sysroot" -I"$work" -I"$gen")
 "$sdk/llvm/bin/clang" "${target[@]}" -Wall -Wextra -Werror -O2 -c "$tools/fp_display.c" -o "$work/query.o"
+"$sdk/llvm/bin/llvm-ar" rcs "$work/libpanther_sensor_info.a" "$work/query.o"
 "$sdk/llvm/bin/clang++" "${target[@]}" "${flags[@]}" -std=c++17 -static-libstdc++ \
-    "$tools/display_property.cpp" "$work/query.o" -o "$work/fp-display"
+    "$tools/display_property.cpp" "$work/libpanther_sensor_info.a" -o "$work/fp-display"
 python3 "$tools/storage_stage.py" "$root" "$work" display
 LC_ALL=C shasum -a256 "$work/storage.tar"

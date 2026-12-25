@@ -11,15 +11,15 @@ HERE = Path(__file__).resolve().parent
 BIN = HERE.parents[1]/'out/wifi'
 
 
-def analyze(raw, *, allow_roam=False):
+def analyze(raw, *, require_same_ap=True):
     events = {}
     for stamp, name in re.findall(r'^([0-9]+[.][0-9]+) ([a-z_]+)$', raw, re.M):
         if name in events:
             raise ValueError('duplicate event')
         events[name] = float(stamp)
     lines = raw.splitlines()
-    ap_events = [v for v in lines if v in ('same_ap', 'different_ap')]
-    if ap_events != ['same_ap'] and not (allow_roam and ap_events == ['different_ap']):
+    ap_events = [v for v in lines if v in ('same_ap', 'different_ap', 'unknown_ap')]
+    if len(ap_events) != 1 or (require_same_ap and ap_events != ['same_ap']):
         raise ValueError('missing or unexpected AP transition')
     for marker in ('same_gateway', 'COMPLETE', 'RC:0', 'disable=0', 'enable=0', 'active=1'):
         if lines.count(marker) != 1:

@@ -113,3 +113,24 @@ int main() {
     }
 }
 """
+
+
+class HistoryCaptureTest(unittest.TestCase):
+    def test_expected_variant_and_cleanup(self):
+        from unittest.mock import patch
+        from tools.wifi.history import analyze, STOCK, DELAYED
+        boot = 'e9782723-faa7-460c-846d-5485c27b3bd4'
+        raw = f'{boot}\nORIGINAL 906 3352\nBOUND 99\nONLINE 1234 {DELAYED} 99\n'
+        for i in range(1,4):
+            raw += (f'WakeupDevice is called\nCurrent State: AWAKE\nBEGIN {i}\n'
+                    f'cycle\nEND {i}\nCurrent State: AWAKE\nTIMER 25.001 StartSystemTimerScan, scanTime: 4\n')
+        raw += f'TRIAL_COMPLETE\nONLINE 2345 {STOCK} 3352\nRESTORED\n{boot}\n'
+        with patch('tools.wifi.history.scan', return_value={'queued': 25.0}):
+            self.assertEqual(len(analyze(raw, DELAYED)['cycles']), 3)
+            with self.assertRaises(ValueError):
+                analyze(raw)
+            for bad in (raw.replace('RESTORED', 'UNMOUNT_FAILED'),
+                        raw.replace('2345', '1234'), raw.replace('BOUND 99', 'BOUND 98'),
+                        raw.replace('AWAKE', 'SLEEP', 1), raw.replace('scanTime: 4', 'scanTime: 1')):
+                with self.assertRaises(ValueError):
+                    analyze(bad, DELAYED)

@@ -107,3 +107,28 @@ python3 ports/phone/wifi/delayed.py out/p1-history/delayed.patch
 ```
 
 最后一条仅生成四秒回退的隔离对照补丁，保留选网失败的回退路径。未验证前不作为修复。隐藏网络、空历史和原 AP 换信道仍需独立真机测试。
+
+## hdr01 四秒回退对照
+
+同一启动 e9782723。用上节 delayed.py 生成隔离补丁，唯一差异是 0077 首扫成功排队后的系统回退计时从 1 秒调至 4 秒。选网失败的原有路径保留。现有构建机 out/panther 的 history.fjdi8ddT 中按上面的 build.sh 编译，控制组对象、归档和库与原版一致，候选导出表与控制组一致，NEEDED、SONAME 与一秒版一致。取回候选的 SHA-256 为 `5d6caff002ff4b3f2d4d9eadb5fdd73172dc1573d95aeb0271cbfc6bb530572e`。见 out/p1-history/delay4/build.log。未修改系统镜像或默认补丁序列。
+
+按上节条件执行。每轮检查 history scan queued、相邻的四秒计时日志、首次驱动扫描信道数、实际服务映射、网关、TCP 和恢复证据。普通 reconnect.py 仍要求同一 AP。history.py 的 same_ap 为 true 才参与同 AP 验收，false 表示已切换，null 表示身份未知。未采集接入点地址。
+
+```bash
+d=out/p1-history
+bash tools/wifi/history.sh "$serial" "$d/delay4/libwifi_manager_service.z.so" "$d/trial7"
+python3 tools/wifi/history.py "$d/trial7" --delayed
+```
+
+| 样本 | AP | 首扫 ms | 驱动重开至认证 ms | DHCP 首次请求至应答 ms | 启用至 TCP ms |
+|---|---|---:|---:|---:|---:|
+| trial6-1 | 未知 | 62 | 662 | 1854 | 5080 |
+| trial6-2 | 相同 | 68 | 678 | 1791 | 5000 |
+| trial6-3 | 相同 | 55 | 687 | 1930 | 5300 |
+| trial7-1 | 未知 | 63 | 646 | 62 | 3280 |
+| trial7-2 | 相同 | 63 | 691 | 65 | 3210 |
+| trial7-3 | 相同 | 50 | 669 | 1821 | 5910 |
+
+六次首扫均为 2 信道。认证前无后续 38 信道请求，trial6-3 有一次单信道扫描。两组首轮均无法读取切换前的 AP 身份，trial7 在服务上线后多等 4 秒仍是如此。四次同 AP 样本启用至 TCP 中位 5.15 秒，原版四次为 5.60 秒。两组的 DHCP 延迟分布不同，且不是随机交错，不能据此估计稳定提速幅度。trial7-3 在出现路由后约 1.05 秒才取得网关应答。两次恢复原服务初期均出现两次 DNS 探测失败，之后 TCP 握手成功。不要将服务重启后的等待与单轮开关网络混为一项。
+
+trial6 和 trial7 的 run.log、summary.json 保留分段证据。候选服务 PID 分别为 10770、11619，恢复 PID 分别为 11415、12172。final.log 中系统和服务视角的库均为原始 6b8be894，映射 inode 3352，未见残留挂载或临时目录，HDC、桌面、RenderService 不变，Wi-Fi 在线，手机恢复睡眠。下一步验证原 AP 离开历史信道时的全频回退、空历史和隐藏网络，并拆分 DHCP 与网关延迟。本轮不能证明实际 AP 断流后应用会自动续播。

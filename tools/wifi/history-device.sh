@@ -41,6 +41,9 @@ if grep -qF " $lib " /proc/mounts; then exit 1; fi
 original=$(stat -c %i "$lib")
 candidate=$(stat -c %i ./candidate)
 digest "$lib" "$stock"
+if digest ./candidate 5d6caff002ff4b3f2d4d9eadb5fdd73172dc1573d95aeb0271cbfc6bb530572e; then
+    trial=5d6caff002ff4b3f2d4d9eadb5fdd73172dc1573d95aeb0271cbfc6bb530572e
+fi
 digest ./candidate "$trial"
 mapped "$stock" "$original"
 online
@@ -77,6 +80,8 @@ stop_wifi
 if ! pidof "$service" >/dev/null; then begetctl start_service "$service" || echo START_RC "$?"; fi
 wait_up "$trial" "$candidate"
 manager=$pid
+# Allow the station API to publish the association before sampling its BSSID.
+sleep 4
 for round in 1 2 3; do
     power-shell wakeup
     sleep 1
@@ -90,6 +95,7 @@ for round in 1 2 3; do
     mapped "$trial" "$candidate" && test "$pid" = "$manager" || exit 1
     power-shell dump -a |grep 'Current State: AWAKE'
     hilog -x -P "$pid" -v monotonic |sed -nE 's/^ *([0-9.]+).*ScanService:.*Panther history (scan queued|unavailable).*/HISTORY \1 \2/p' |tail -6
+    hilog -x -P "$pid" -v monotonic |sed -nE 's/^ *([0-9.]+).*ScanService:.*(StartSystemTimerScan, scanTime: [0-9]+|Enter StopSystemScan|Enter SingleScan|Enter HandleDisconnectedScanTimeout).*/TIMER \1 \2/p' |tail -18
     sh radio.sh
     dmesg |sed -nE 's/^\[ *([0-9.]+)\].*wl_scan_prep : n_channels:([0-9]+).*/CHANNELS \1 \2/p'
 done

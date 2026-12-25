@@ -105,7 +105,13 @@ class WifiPhasesTest(unittest.TestCase):
         history = awake + 'HISTORY 24.10 scan queued\nCHANNELS 24.81 2\nCHANNELS 27.71 38\n'
         self.assertEqual(scan(LOG, history, True)['completed_after_reopen'], 1)
         moved = LOG.replace('same_ap', 'different_ap')
-        self.assertFalse(scan(moved, history, True)['same_ap'])
+        self.assertIs(scan(moved, history, True)['same_ap'], False)
+        unknown = LOG.replace('same_ap', 'unknown_ap')
+        self.assertIsNone(scan(unknown, history, True)['same_ap'])
+        with self.assertRaises(ValueError):
+            stages(unknown, awake)
+        with self.assertRaises(ValueError):
+            scan(unknown+'same_ap\n', history, True)
         with self.assertRaises(ValueError):
             stages(moved, awake)
         for bad in (history.replace('24.81 2', '24.81 38'), history.replace('24.10', '19.10'),

@@ -3,8 +3,11 @@ set -eu
 cd "$(dirname "$0")/../.."
 target=${1:?pass panther serial}
 panel=0
+motion=0
 case ${2:-} in
     '') cycle=0 ;;
+    --hs90) cycle=0; panel=2 ;;
+    --hs90-motion) cycle=0; panel=2; motion=1 ;;
     --trace-panel) cycle=0; panel=1 ;;
     --cycle-op) cycle=1 ;;
     *) exit 2 ;;
@@ -23,8 +26,10 @@ for app in mode; do
     remote "sha256sum $dir/$app" | grep -q "^$hash "
 done
 run=$(cat tools/graphics/irq-device.sh)
+if test "$panel" = 2; then run=$(cat tools/graphics/panel-hs90.sh); fi
 remote "cycle=$cycle
 panel=$panel
+motion=$motion
 $(cat tools/graphics/panel-device.sh)
 dir=$dir
 $run"

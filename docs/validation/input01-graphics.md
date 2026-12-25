@@ -124,3 +124,45 @@ sh tools/graphics/cadence-build.sh
 sh tools/graphics/irq.sh "$SERIAL" --trace-panel > panel.log
 python3 tools/graphics/panel_trace.py panel.log
 ```
+
+## hdr01 原厂模块与完整 HS90 对照
+
+2026-12-25，Pixel 7 panther，OHOS 7.0.0.39，6.1.162-android14-11-panther-ohos61。**90 Hz 未通过**。没有把切档实验设为开机默认。未在本机启动原厂 Android，本节对照使用原厂镜像中的实际模块、Google 源码及 OHOS 运行轨迹。
+
+### 驱动来源
+
+从 baselines/phone162.sha256 锁定的 Android 17 CP3A.261005.002.A1 vendor_kernel_boot.img（d41fc28a…）提取模块。三个模块的 GNU Build ID 均与真机 /sys/module 下对应值一致，详见 out/p2-p10/build-id.log。
+
+| 模块 | Build ID |
+|---|---|
+| panel-samsung-s6e3fc3-p10 | cd69533a1a8bff31887a8695e3c617efe07ff680 |
+| panel-samsung-drv | 4044fd5f0bb931e91122a9b982a93ba8446ab8f3 |
+| exynos-drm | 5eb216dd258ed33c63c86d23d7deaa8a0f316da2 |
+
+参考 baselines/pantah-kernel.xml 中 Google display/samsung 的 5a7677a080329e38b6cdd4c174bfc97c0fb3c627，服务器 Git HEAD 一致。该源码来自 Android 16 分支。为避免跨版本假设，直接按 Android 17 模块的 ELF 符号、重定位及版本掩码解析命令表。启动加载器读到产品 ID 0x0000f00a，面板扩展值 0af0000c，DB 字节 f0 按 P10 公式得 0x1c。启动加载器与内核均使用 0x80000000（LATEST）。这些值无法独立证明屏幕来源或实际能力。
+
+### 真机时序
+
+- 两次从 Off 唤醒均按顺序匹配原厂 26 条初始化命令。11 到 35 间隔分别为 121.702、120.737 ms，满足 120 ms。随后发出 F0 解锁、60 08、F7 0F、F0 上锁，最后点亮 29。TE 为 60.21、60.20 Hz。
+- 原 op_hz 对照在 60 档恢复 90，驱动选择 HS60。本轮先在 60 档进入 NS60，再请求显示模式 90，等待 refresh_rate 更新后立即恢复 op_hz 90，确保走 HS90。第一次试采 hs1 发现 RS 返回成功早于实际切档，已改为限时等待，不计入结果。
+- 三次均依次匹配 4 条 60 档短命令、23 条 NS60、4 条 90 档短命令、23 条 HS90。每次 HS90 末包后均取 120 个 GPIO TE 间隔，分别为 60.22、60.21、60.21 Hz，中位数 16.6045、16.6040、16.6050 ms。跟踪无覆盖。发送事件只能证明主机提交的内容，无法证明面板接收或执行。
+- hs4 追加四次前台桌面往返滑动。每次取手势开始后 550–1250 ms 的硬件事件。TE 165 个间隔中位数 16.606 ms，P95 16.788 ms。DECON 完成 163 个间隔中位数 16.606 ms，P95 16.795 ms，按实测周期 1.5 倍计长帧 3/163。显示 underrun、ECC、IDMA 错误计数均为 0。不能归因为仅静态画面降频。
+
+### 异常与恢复
+
+首次启动 e9782723 的独立 debugfs DCS 查询没有返回有效数据。持久化日志记录连续 dsim_read_data 超时，随后的 60 档请求出现 packet header FIFO 等待超时、命令写失败 -110、DPP0 在 DECON0 死锁、APC Watchdog 自动重启。该读取途径不再使用。没有证据说明正常切档也发生同样的超时。设备恢复到启动 23855815-64f8-41f9-b707-f2723b8a2554 后清理临时文件，HS90 实验均在此启动中完成。结束核实 90/90、Off、HDC、桌面、RenderService 在线，独立跟踪实例已清理。未刷写分区或清除用户数据。
+
+### 复测
+
+仅限已获准短时切档的 panther 测试机，初始 90/90、息屏。沿用 cadence-build.sh 的 mode 与 SDK 23，准备原厂 vendor_kernel_boot.img 和 lz4。脚本不向面板寄存器发起读取。验证输出中的 high_refresh 为 false 即未达标。
+
+```bash
+d=out/p2-p10-retest
+mkdir "$d"
+python3 tools/graphics/panel_factory.py "$image" "$serial" "$d/verified.ko"
+hdc -t "$serial" shell "$(cat tools/graphics/panel-device.sh tools/graphics/panel-wake.sh)" >"$d/wake.log"
+sh tools/graphics/irq.sh "$serial" --hs90-motion >"$d/hs.log"
+python3 -m tools.graphics.panel_stock "$d/verified.ko" "$d/wake.log" "$d/hs.log"
+```
+
+本机 out/p2-p10 下 wake1、wake2、hs2–hs4 的 .log 及 12、23、24 的 .json 对应上述数据。异常日志 read1.log、pstore.log。下一步需要同机 Android 实际高刷记录或已确认支持 90 Hz 的同型号屏幕作交叉对照。不能由命令表相同推断两套系统的所有时钟、供电和传输时序相同。

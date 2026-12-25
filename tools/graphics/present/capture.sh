@@ -8,6 +8,7 @@ format=${4:-37}
 images=${5:-4}
 space=${6:-}
 case "$format:$space" in
+    64:early) [[ "$mode" = swipe && "$images" = 4 ]] || exit 2 ;;
     *:|64:sdr|64:pq|64:hlg|64:hlgNext|64:hlgAcquire|64:hlg3|64:hlg5) ;;
     *) exit 2 ;;
 esac
@@ -162,7 +163,7 @@ focused() {
         awk -v p="$(sed -n 's/^pid=//p' "$out/render.log")" '$1=="devprobe0" && $3==p {w=$4} $1=="Focus" {f=$3} END {exit !(w && w==f)}'
 }
 focused
-if [[ -n "$space" ]]; then
+if [[ -n "$space" && "$space" != early ]]; then
     phone 'grep -E "format=|hdr_metadata|hdr_output|bpc=" /sys/kernel/debug/dri/0/state' >"$out/drm.log"
     focused
 fi

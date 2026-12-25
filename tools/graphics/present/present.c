@@ -637,6 +637,12 @@ static void createSurface(OH_NativeXComponent *c, void *w) {
                            !strcmp(id, "vkSurface64hlg5") ? 5 : 0;
   if (pacing != NORMAL || target.requestedImages)
     id[sizeof("vkSurface64hlg") - 1] = 0;
+#if GRAY_RAMP
+  if (!strcmp(id, "vkSurface64early")) {
+    pacing = ACQUIRE_FIRST;
+    id[sizeof("vkSurface64") - 1] = 0;
+  }
+#endif
 #endif
   const VkFormat allowed[] = {
       VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB,

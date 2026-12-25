@@ -73,3 +73,16 @@ class PresentPacingTest(unittest.TestCase):
             self.assertIn('FLOOR 400000', proc.stdout)
             self.assertIn('RESTORED 202000', proc.stdout)
             self.assertEqual((root/'scaling_min_freq').read_text(), '202000\n')
+
+
+class GrayPacingTest(unittest.TestCase):
+    def test_display_and_app_samples_are_independent(self):
+        from tools.graphics.present.gray_pacing import aggregate
+        intervals = [(1000, 13000, 11000, 200, 400), (100, 300, 10500, 220, 500)]
+        report = aggregate(intervals, [16600, 33200, 16600])
+        self.assertEqual(report['n'], 2)
+        self.assertEqual(report['slow_pct'], 50)
+        self.assertEqual(report['stages']['acquire']['gt_10ms'], 2)
+        self.assertEqual(report['stages']['acquire']['slow_gt_10ms'], 1)
+        self.assertEqual(report['display']['n'], 3)
+        self.assertEqual(report['display']['slow_pct'], 33.33)

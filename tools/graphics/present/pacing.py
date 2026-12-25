@@ -68,11 +68,15 @@ def panel_intervals(raw, pid):
 def check_run(path, wake, early, boot, sampled, images=4):
     _, valid = inspect(path, 'hlg', wake, images)
     need(valid, 'metadata lost')
+    return measured_run(path, wake, early, boot, sampled, images, 64)
+
+
+def measured_run(path, wake, early, boot, sampled, images, fmt):
     raw = (path/'render.log').read_text()
     need(raw.splitlines().count(boot) == 1, 'boot changed')
     pid, = re.findall(r'^pid=(\d+)$', raw, re.M)
-    timeline, restored = resume(raw, 64, images) if wake else (raw, None)
-    period, first, groups = times(timeline, 64, images)
+    timeline, restored = resume(raw, fmt, images) if wake else (raw, None)
+    period, first, groups = times(timeline, fmt, images)
     logs = re.findall(r'^\S+\s+\S+\s+' + pid + r'\s+\d+ I A01200/DevPace: (early=.+)$', raw, re.M)
     rows = stages(logs, early, groups[1])
     rss, = re.findall(r'^VmRSS:\s+(\d+) kB$', raw, re.M)

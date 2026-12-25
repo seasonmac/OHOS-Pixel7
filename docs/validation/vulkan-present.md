@@ -368,3 +368,39 @@ done
 | 43 sRGB | 77 | 19.061 | 0/238 | 233680 |
 
 10 位 SDR 每轮超过 25 ms 的提交间隔依次为 42、40、73 个，合计 21.71%，最长 75.041 ms。RGBA8 三轮均无超过 25 ms 的间隔。提交返回时间无法证明物理呈现帧率或 HDR 输出。下一步重点比对两条格式路径中等待图像与合成耗时。卸载后息屏，hdcd 1071、render_service 1038、composer_host 913 未变，未见新增测试应用崩溃或 GPU reset。
+
+## hdr01 十位 SDR 取图与显示完成
+
+2026-12-25，延续上节同机同一启动。启用灰阶包的分段计时，以同一窗口内的 DECON_FRAMEDONE 间隔独立检查显示更新。TE 为 60.22–60.23 Hz，GPU 最低频率保持 202 MHz。第一组包 SHA-256 为 `0470d6f496ec5c46fd4afe8e84a1c1cf254e8df0e7e262a49310df4874048ee8`。第二组包增加 64early 模式，SHA-256 为 `f62e50ea9f7e4a5b8a13c6488a77799deaa57f1077bc8c51396fdefca399e3b4`。两组分别比较，组内使用同一个包。所有运行均确认同进程同窗口上滑恢复、交换链重建、480 帧提交、五区及灰阶截图。应用每轮两个 120 帧 VSync 段内的 238 个间隔均与五阶段之和逐一相符。显示完成包含两段之间的边界，无法逐帧等同于提交返回。
+
+| 组别及模式 | 提交 P95 ms | 提交超过 25 ms | 显示完成 P95 ms | 显示超过 25 ms | show 到首次返回 ms | RSS KiB |
+|---|---:|---:|---:|---:|---|---|
+| 格式 RGBA8 | 20.089 | 3/476 | 16.743 | 2/476 | 53、87 | 231564–233420 |
+| 格式 10 位 | 35.233 | 84/476 | 33.277 | 85/475 | 73、46 | 233544–233932 |
+| 时序 10 位常规 | 33.420 | 62/476 | 33.283 | 62/477 | 84、68 | 233840 |
+| 时序 10 位提前取图 | 32.524 | 64/476 | 33.238 | 68/470 | 90、43 | 233456–233616 |
+
+第一组从 RGBA8 换到 10 位时，各阶段 P95（ms）依次为上帧栅栏与循环 4.295 → 13.690、等待 VSync 15.878 → 16.542、取图 0.728 → 24.375、录制及提交命令 0.393 → 0.763、Present 调用 2.788 → 2.814。84 个长间隔中 41 个取图超过 10 ms，23 个上帧栅栏与循环超过 10 ms，可能重叠。录制及提交不包含 GPU 异步执行。
+
+第二组在请求 VSync 后立即取图，再等待回调。两次显示长间隔数为 19、49，对照为 24、38。显示长间隔率 13.00% → 14.47%，未稳定改善，默认顺序保持不变。温度和运行次序仍可能影响结果。下一步应追踪图像何时从合成端释放及其栅栏完成时刻，现有时间戳不足以确定阻塞责任。结束后已卸载，恢复息屏，未发现 GPU reset 或新增测试应用崩溃。
+
+复测时按前节准备着色器并签名安装，先确认无同名包。输出为各目录的 render.log、frame.jpeg 和组级 report.json。
+
+```bash
+WITH_VULKAN=1 GRAY_RAMP=1 PACE_PROBE=1 SHADER_DIR="$PWD/out/p2-present" bash tools/devprobe/build.sh
+# 签名安装后，从息屏开始
+for group in pace early; do
+    root=out/p2-gray$group
+    mkdir "$root" || exit 1
+    runs=(37a 64a 64b 37b)
+    args=()
+    if [[ $group == early ]]; then runs=(64a 64earlya 64earlyb 64b); args=(--early); fi
+    for run in "${runs[@]}"; do
+        mode=${run%?}
+        PACE_SAMPLE=1 PACE_FLOOR=202000 PACE_PANEL=1 bash tools/graphics/present/capture.sh \
+          "$serial" "$root/f$run" swipe "${mode:0:2}" 4 "${mode:2}" || exit 1
+    done
+    python3 -m tools.graphics.present.gray_pacing "$root" "${args[@]}" >"$root/report.json" || exit 1
+    hdc -t "$serial" shell 'aa force-stop org.panther.devprobe; power-shell suspend'
+done
+```

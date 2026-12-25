@@ -24,7 +24,8 @@ tmp=$(mktemp -d)
 trap 'rm -f "$tmp"/{vert,frag}.inc "$tmp/hdr.o"; rmdir "$tmp"' EXIT
 hdr=()
 if [[ ${PACE_PROBE:-0} == 1 ]]; then
-  [[ ${HDR_PROBE:-0} == 1 && ${AV_CLOCK:-0} == 0 && ${MIN_IMAGES:-0} == 0 ]] || exit 2
+  [[ ( ${HDR_PROBE:-0} == 1 || ${GRAY_RAMP:-0} == 1 ) && ${AV_CLOCK:-0} == 0 &&
+     ${MIN_IMAGES:-0} == 0 && ${SCAN_IDS:-0} == 0 && ${VK_SOAK:-0} == 0 ]] || exit 2
   hdr=(-DPACE_PROBE=1)
 fi
 if [[ ${HDR_PROBE:-0} == 1 ]]; then

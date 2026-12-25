@@ -48,7 +48,8 @@ struct VideoPlanes {
 };
 // Caller retains the fd and must synchronize the buffer before and after access.
 static int importBuffer(int fd,unsigned bytes,unsigned pitch,unsigned w,unsigned h,
-    sk_sp<SkSurface>* out,sk_sp<SkImage>* input,bool bgra,bool opaque,VideoPlanes* video=nullptr,unsigned offset=0,const SkImageInfo* capture=nullptr){
+    sk_sp<SkSurface>* out,sk_sp<SkImage>* input,bool bgra,bool opaque,VideoPlanes* video=nullptr,unsigned offset=0,const SkImageInfo* capture=nullptr,bool tenBit=false){
+ if(tenBit&&(!input||out||bgra||video||offset||capture||(pitch&3)))return 1;
  if(!w||!h||w>8192||h>8192||pitch<(video?(offset?2:1):4)*w||pitch>65536||bytes<uint64_t(pitch)*h+offset||fd<0)return 1;
  static const int init=startDriver(); if(init||!context||context->abandoned())return 10;
  #define VK90(name) auto name=reinterpret_cast<PFN_vk##name>(get(device,"vk" #name)); if(!name)return 2
@@ -62,6 +63,7 @@ static int importBuffer(int fd,unsigned bytes,unsigned pitch,unsigned w,unsigned
  ext.pNext=&mod;ext.handleTypes=VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
  VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
  ci.pNext=&ext;ci.imageType=VK_IMAGE_TYPE_2D;ci.format=bgra?VK_FORMAT_B8G8R8A8_UNORM:VK_FORMAT_R8G8B8A8_UNORM;
+ if(tenBit)ci.format=VK_FORMAT_A2B10G10R10_UNORM_PACK32;
  if(video)ci.format=offset?VK_FORMAT_R8G8_UNORM:VK_FORMAT_R8_UNORM;
  ci.extent={w,h,1};ci.mipLevels=ci.arrayLayers=1;ci.samples=VK_SAMPLE_COUNT_1_BIT;
  ci.tiling=VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
@@ -111,7 +113,7 @@ static int importBuffer(int fd,unsigned bytes,unsigned pitch,unsigned w,unsigned
     if(input){
         auto tex=GrBackendTextures::MakeVk(w,h,info);
         *input=SkImages::BorrowTextureFrom(context.get(),tex,kTopLeft_GrSurfaceOrigin,
-            bgra?kBGRA_8888_SkColorType:kRGBA_8888_SkColorType,
+            tenBit?kRGBA_1010102_SkColorType:(bgra?kBGRA_8888_SkColorType:kRGBA_8888_SkColorType),
             opaque?kOpaque_SkAlphaType:kPremul_SkAlphaType,nullptr,release,allocation);
     }else{
         auto rt=GrBackendRenderTargets::MakeVk(w,h,info);
@@ -138,6 +140,12 @@ extern "C" __attribute__((visibility("default"))) int pantherSample(int fd,unsig
     bool bgra,bool opaque,sk_sp<SkImage>* img){
  if(!img||!context)return 1;
  return importBuffer(fd,bytes,pitch,w,h,nullptr,img,bgra,opaque);
+}
+// Keep the legacy 8-bit entry point and its ABI unchanged.
+extern "C" __attribute__((visibility("default"))) int pantherSample1010102(
+    int fd,unsigned bytes,unsigned pitch,unsigned w,unsigned h,bool opaque,sk_sp<SkImage>* img){
+ if(!img||!context)return 1;
+ return importBuffer(fd,bytes,pitch,w,h,nullptr,img,false,opaque,nullptr,0,nullptr,true);
 }
 extern "C" __attribute__((visibility("default"))) int pantherEnd() {
  context->flushAndSubmit(GrSyncCpu::kYes);

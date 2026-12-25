@@ -149,3 +149,17 @@ python3 -m tools.graphics.present.render_profile "$d"
 | 10 位 SDR | 2959 | 830 | 737 | 6 |
 
 10 位两处共 1567 个样本（52.96%），分别在 GrVkGpu.cpp:1065、SkImage_RasterFactories.cpp:172。performance/panther/native-vk/rs/video.h 的 DrawPantherTexture 只接受 RGBA、RGBX、BGRA、BGRX 8888，10 位走位图回退，与采样吻合。下一步需验证 A2B10G10R10 DMA-BUF 的直接采样及 Skia 色彩类型，保持保护内容、生产者和释放栅栏及导入失败回退。此轮未改变渲染实现。测试包已卸载，跟踪恢复 local 和关闭状态，HDC、渲染进程未变。
+
+### 十位线性纹理直接导入
+
+2026-12-25，hdr01，启动 e9782723，OHOS 7.0.0.39，6.1.162。新增 pantherSample1010102 接口，独立于原 pantherSample。只用于输入，按 DRM 线性单平面、VK_FORMAT_A2B10G10R10_UNORM_PACK32 和 kRGBA_1010102_SkColorType 导入，沿用 DMA-BUF 复制文件描述符、内存类型检查和 Ganesh 释放回调。
+
+使用 SDK 23。第三个参数是服务器 clean/.build/openharmony 下 third_party/skia/m133 的 include、src 头文件、modules/skcms 及 out/panther/diag162.ahotwpad 下 gpu.ninja 和 libskia_canvaskit.z.so 的本机同路径副本。第四个参数为已有的 libc++ 头文件、产品库和 hilog 内部头文件树。脚本验证 Skia 与设备哈希，测试二进制仅在临时目录运行。
+
+```bash
+bash performance/panther/native-vk/gan/ten_probe.sh "$serial" out/p2-gan10/retest out/p2-gan10 out/p2-fcodec/ohos
+```
+
+独立进程执行 1080×2292、行跨度 4352 字节，每帧变更三色梯度，交替使用不透明和预乘透明度（四档），叠加绿色底。源缓冲区 CPU 写入前后以 DMA_BUF_IOCTL_SYNC 同步，绘制后同步等待 GPU 完成，再读回目的缓冲区。8 帧全部像素的 RGB 通道与理论值最大差 1/255，输出 alpha 均为 255。长度不足和非四字节对齐的行跨度被拒绝，原 RGBA8 绘制、导入与读回通过。alpha.log 和 retest/run.log 结果一致，二进制 SHA-256 为 a981aef6c2975bc95544fab02e91defcfb394da3811cc32648422acf8683a8f9。
+
+未接入 RenderService，未验证异步生产者与释放栅栏、HDR 色彩管理或应用性能收益。系统 libpanther_vk.so 仍为 2f566cd1 前缀，渲染服务 1038、HDC 1071 保持，内核日志未见 GPU reset。

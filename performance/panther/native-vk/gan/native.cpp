@@ -16,7 +16,7 @@ static sk_sp<GrDirectContext> context;
 static VkQueue queue;
 static VkDevice device;
 static PFN_vkGetDeviceProcAddr get;
-extern "C" int startSkia(VkInstance i, VkPhysicalDevice p, VkDevice d, VkQueue q, uint32_t index,
+extern "C" __attribute__((visibility("default"))) int startSkia(VkInstance i, VkPhysicalDevice p, VkDevice d, VkQueue q, uint32_t index,
     PFN_vkGetInstanceProcAddr gi, PFN_vkGetDeviceProcAddr gd) {
     skgpu::VulkanBackendContext b;
     b.fInstance=i; b.fPhysicalDevice=p; b.fDevice=d; b.fQueue=q;

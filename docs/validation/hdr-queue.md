@@ -163,3 +163,31 @@ bash performance/panther/native-vk/gan/ten_probe.sh "$serial" out/p2-gan10/retes
 独立进程执行 1080×2292、行跨度 4352 字节，每帧变更三色梯度，交替使用不透明和预乘透明度（四档），叠加绿色底。源缓冲区 CPU 写入前后以 DMA_BUF_IOCTL_SYNC 同步，绘制后同步等待 GPU 完成，再读回目的缓冲区。8 帧全部像素的 RGB 通道与理论值最大差 1/255，输出 alpha 均为 255。长度不足和非四字节对齐的行跨度被拒绝，原 RGBA8 绘制、导入与读回通过。alpha.log 和 retest/run.log 结果一致，二进制 SHA-256 为 a981aef6c2975bc95544fab02e91defcfb394da3811cc32648422acf8683a8f9。
 
 未接入 RenderService，未验证异步生产者与释放栅栏、HDR 色彩管理或应用性能收益。系统 libpanther_vk.so 仍为 2f566cd1 前缀，渲染服务 1038、HDC 1071 保持，内核日志未见 GPU reset。
+
+## RenderService 10 位 SDR 候选构建
+
+沿用 hdr01 同机基线。上节独立进程验证后，把导入分支接入 DrawPantherTexture。仅接受带 0079 元数据页标记、HW_RENDER、16 像素对齐行跨度、容量足够的 RGBA_1010102，要求输入 CM_SRGB_FULL、输出 sRGB。HDR 键 3–6、元数据读取失败、旧库缺符号或导入失败均回退，受保护内容仍由上层直接跳过。保留原有 acquire fence 等待。
+
+服务器从 clean/.build/openharmony/out/panther 新建 rs10.XXXXXXXX 子目录，仅复制仓库 performance/panther/native-vk/rs/video.h 和 tools/graphics/present/build_rs10.py 到该目录。在 out/panther 执行以下命令，d 为新目录的相对路径。
+
+```bash
+python3 "$d/build_rs10.py" >"$d/build.log" 2>&1
+sha256sum "$d/video.h" "$d/librender_service.z.so"
+```
+
+脚本限定已有 rsOwner.Hdm4lPrl 和 rsSnap.5pGEXOGM 输入，复用原任务截图对象，重新编译 rs_base_render_engine.cpp 并链接。该流程依赖已有对象。Mac 侧沿用上节头文件和库目录，在仓库根目录执行。
+
+```bash
+bash performance/panther/native-vk/gan/ten_probe.sh --library out/p2-rs10/check out/p2-gan10 out/p2-fcodec/ohos
+python3 -m unittest discover -s tests -p test_rs10.py
+```
+
+| 文件 | SHA-256 |
+|---|---|
+| 真机 librender_service.z.so，与 rsSnap 相同 | 9ec332279e63d59a25d854e551464a04afe81ae38a307ac10f6f47f02b2127fc |
+| video.h，上传前后相同 | a8e26da313b6a8fe05b8a4e40a5a1beec2ff4a56cd9a8cbe5185a199ffb1050d |
+| rs10.RSvXteEN/librender_service.z.so，取回前后相同 | a41f466ee458318c53e50337726bd538ef935aa675189ac137aeaf81d3f80546 |
+| 真机 libpanther_vk.so | 2f566cd1cd6f52a4cfce266967641143e23ba89abb886f93c05968699e99a310 |
+| 本地 libpanther_vk.so，两次构建逐字节相同 | 3621f825e96f043338f746343a9a3f69d9eb1c3bc67da6af9adf7100abaa9737 |
+
+SDK 23 llvm-readelf -d 和 llvm-nm -D 对比结果保存在 out/p2-rs10 下的 .deps、.imports、.exports 文件。两库 SONAME、NEEDED 和原导出均保留。Vulkan 仅新增 pantherSample1010102，显式保留 startSkia 可见性。渲染库仅新增 MetadataHelper::GetColorSpaceType 引用，已在真机 RenderService 映射的 /system/lib64/chipset-sdk-sp/libsurface.z.so 核实同名符号。主机桩测试覆盖新旧库和异常分支。仍待真机确认分支命中、画面、栅栏与帧时间。

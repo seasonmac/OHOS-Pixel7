@@ -6,6 +6,33 @@
 namespace OHOS::Rosen {
 extern thread_local GrRecordingContext* nativeDrawing;
 namespace {
+// Require the linear panther allocation and the shared metadata page from 0079.
+// A missing color declaration, HDR payload or another output gamut needs DrawBuffer.
+bool PantherLinearSdr10(const BufferDrawParam& params)
+{
+    const auto& buf = params.buffer;
+    const auto h = buf->GetBufferHandle();
+    if (!h || h->format != GRAPHIC_PIXEL_FMT_RGBA_1010102 || h->reserveFds != 1 ||
+        h->reserveInts != 1 || h->reserve[1] != 0x504d4401 || h->reserve[0] < 0 ||
+        (h->usage & BUFFER_USAGE_PROTECTED) || !(h->usage & BUFFER_USAGE_HW_RENDER) ||
+        h->width <= 0 || h->width > 8192 || h->height <= 0 || h->height > 8192 ||
+        h->stride != ((h->width + 15) & ~15) * 4 || h->size < h->stride * h->height ||
+        params.targetColorGamut != GraphicColorGamut::GRAPHIC_COLOR_GAMUT_SRGB) {
+        return false;
+    }
+    using namespace HDI::Display::Graphic::Common::V1_0;
+    CM_ColorSpaceType space = CM_COLORSPACE_NONE;
+    if (MetadataHelper::GetColorSpaceType(buf, space) != GSERROR_OK || space != CM_SRGB_FULL) {
+        return false;
+    }
+    std::vector<uint32_t> keys;
+    if (buf->ListMetadataKeys(keys) != GSERROR_OK) return false;
+    for (auto key : keys) {
+        if (key >= ATTRKEY_HDR_METADATA_TYPE && key <= ATTRKEY_HDR_PROCESSED) return false;
+    }
+    return true;
+}
+
 // The caller has waited for the producer fence. RS holds the source until
 // the frame completion fence signals or a synchronous readback finishes.
 bool DrawPantherTexture(RSPaintFilterCanvas& canvas,BufferDrawParam& params)
@@ -14,16 +41,25 @@ bool DrawPantherTexture(RSPaintFilterCanvas& canvas,BufferDrawParam& params)
     if (!nativeDrawing || !buf || (buf->GetUsage() & BUFFER_USAGE_PROTECTED) || !canvas.GetGPUContext()) return false;
     const auto fmt=buf->GetFormat();
     const bool bgra=fmt==GRAPHIC_PIXEL_FMT_BGRA_8888 || fmt==GRAPHIC_PIXEL_FMT_BGRX_8888;
-    if (!bgra && fmt!=GRAPHIC_PIXEL_FMT_RGBA_8888 && fmt!=GRAPHIC_PIXEL_FMT_RGBX_8888) return false;
+    const bool tenBit=fmt==GRAPHIC_PIXEL_FMT_RGBA_1010102;
+    if (!tenBit && !bgra && fmt!=GRAPHIC_PIXEL_FMT_RGBA_8888 && fmt!=GRAPHIC_PIXEL_FMT_RGBX_8888) return false;
     const bool opaque=params.ignoreAlpha || fmt==GRAPHIC_PIXEL_FMT_RGBX_8888 || fmt==GRAPHIC_PIXEL_FMT_BGRX_8888;
     auto h=buf->GetBufferHandle();
     if (!h || h->fd<0 || h->size<=0 || h->stride<=0 || h->width<=0 || h->height<=0) return false;
     using Sample=int(*)(int,unsigned,unsigned,unsigned,unsigned,bool,bool,sk_sp<SkImage>*);
     static auto lib=dlopen("/system/lib64/libpanther_vk.so",RTLD_NOW|RTLD_LOCAL);
     static auto sample=lib?reinterpret_cast<Sample>(dlsym(lib,"pantherSample")):nullptr;
-    if (!sample) return false;
     sk_sp<SkImage> sk;
-    int rc=sample(h->fd,h->size,h->stride,h->width,h->height,bgra,opaque,&sk);
+    int rc;
+    if (tenBit) {
+        using Sample10=int(*)(int,unsigned,unsigned,unsigned,unsigned,bool,sk_sp<SkImage>*);
+        static auto sample10=lib?reinterpret_cast<Sample10>(dlsym(lib,"pantherSample1010102")):nullptr;
+        if (!sample10 || !PantherLinearSdr10(params)) return false;
+        rc=sample10(h->fd,h->size,h->stride,h->width,h->height,opaque,&sk);
+    } else {
+        if (!sample) return false;
+        rc=sample(h->fd,h->size,h->stride,h->width,h->height,bgra,opaque,&sk);
+    }
     RS_TRACE_NAME_FMT("PantherVK texture rc=%d %dx%d pitch=%d fmt=%d",rc,h->width,h->height,h->stride,int(fmt));
     if (rc || !sk) return false;
     Drawing::Image image;

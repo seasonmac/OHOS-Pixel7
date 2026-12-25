@@ -5,7 +5,7 @@ export LC_ALL=C
 serial=${1:?USB serial}
 out=${2:?broker package directory}
 mode=${3:-check}
-[[ $mode == check || $mode == twice ]]
+[[ $mode == check || $mode == twice || $mode == caps ]]
 src=tools/gnss/hdi
 sdk=${OHOS_NATIVE_HOME:-"$HOME/Library/OpenHarmony/Sdk/23/native"}
 pkg=$out/vendor/bin/panther_gnss
@@ -45,6 +45,19 @@ for file in "${files[@]}"; do
     phone "sha256sum $dir/$name" |grep -Fqx "$hash  $dir/$name"
 done
 log=$bin/$mode.log
+if [[ $mode == caps ]]; then
+    phone "set -eu
+cd $dir
+chmod 644 *.so
+chmod 700 broker receiver arm
+./arm legacy-check || echo legacy_failed=1
+./arm managed-check && echo managed_passed=1" |tee "$log"
+    grep -Fxq legacy_failed=1 "$log"
+    grep -Fxq wake_writable=0 "$log"
+    grep -Fxq managed_passed=1 "$log"
+    grep -Eq '^CapEff:[[:space:]]+0000001000200002$' "$log"
+    exit 0
+fi
 phone "set -eu
 cd $dir
 chmod 644 *.so

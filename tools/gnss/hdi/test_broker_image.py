@@ -47,6 +47,7 @@ class BrokerImageTest(unittest.TestCase):
         self.assertEqual(job['condition'], 'bootevent.boot.completed=true')
         self.assertEqual(job['cmds'], ['start '+service['name']])
         self.assertEqual(service['path'], [b.DIR+'/broker', '--multi'])
+        self.assertCountEqual(service['caps'], ['SYS_ADMIN', 'DAC_OVERRIDE', 'BLOCK_SUSPEND'])
         self.assertEqual(service['once'], 1)
         self.assertEqual(service['start-mode'], 'condition')
 

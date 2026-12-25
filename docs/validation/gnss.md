@@ -236,3 +236,11 @@ out/trio2/gnss-broker-super06 仅更新 vendor_a，保留 HDF 配置。vendor.im
 [DevProbe GNSS](../../tools/devprobe/README.md) 普通签名 HAP 安装、启动和卸载通过，out/trio2/hap07/live.log 记录 enabled=false allowed=false capable=true。未打开系统定位或申请授权，尚未验证应用订阅。
 
 out/trio2/gnss-broker-super07 仅改 vendor_a，条目从 474 增至 481。五个镜像 SHA256SUMS 通过，debugfs 读回 init 配置与源码一致。vendor.img SHA256 d06739260da5745fa8d2f8e086b24b3c77daeb1ac0195089cef3e70820561121，super.img SHA256 e1af7906657d22075ead2e833fa4739f3e5412cac7f56c0a8aec75c9bcab3c75。未刷入，开机监听和持久性待测。
+
+## 37de4ab3 受限代理与 super08
+
+旧 super07 配置仅含 SYS_ADMIN。在真机私有挂载空间中限制能力集后，wake_writable=0，原接收机校验失败。该镜像不应刷写。加入 DAC_OVERRIDE、BLOCK_SUSPEND 后，CapEff=0000001000200002，wake_writable=1，receiver_package=verified。参见 out/trio2/receiver-broker07-caps/system-test/{caps,twice}.log。
+
+同一受限代理 10507、系统宿主 10482 两轮启动 7067、7066 ms，停止 3366、3384 ms。两轮均收到状态 3、1、2、4 和 7 次空星表，无定位，恢复宿主 10771。此处未验证 init 实际分配的能力及 SELinux 上下文。
+
+out/trio2/gnss-broker-super08 五个镜像校验通过，读回配置匹配。vendor.img SHA256 87278c58d18215f60bec26fee3df0ebe811cb455a02417da8d053ac0d6fa7571，super.img SHA256 b44ef6eeeb16b3ef92fa76575664d45ad632a5b055b265205b4ad84a18ea87bb。未刷写。

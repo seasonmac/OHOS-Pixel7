@@ -2,6 +2,9 @@
 // init or HDF. It must share the network namespace of location_host.
 #define _GNU_SOURCE
 #include <sched.h>
+#include <linux/capability.h>
+#include <sys/prctl.h>
+#include <errno.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -58,7 +61,9 @@ int main(int argc, char **argv)
     if (argc == 4 && !strcmp(argv[1], "pin")) return pin(argv[2], argv[3]);
     if (argc == 3 && (!strcmp(argv[2], "0") || !strcmp(argv[2], "1")))
         return overlay(argv[1], argv[2][0] - '0');
-    if (argc != 1) return 12;
+    int old = argc == 2 && !strcmp(argv[1], "legacy-check");
+    int check = old || (argc == 2 && !strcmp(argv[1], "managed-check"));
+    if (argc != 1 && !check) return 12;
     close(7);
     close(8);
     if (unshare(CLONE_NEWNS) || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) ||
@@ -71,9 +76,24 @@ int main(int argc, char **argv)
         snprintf(path, sizeof(path), "/vendor/lib64/%s", libs[i]);
         if (mount(libs[i], path, NULL, MS_BIND, NULL)) return 14;
     }
+    // Only this private process and its children lose capabilities. Bound
+    // root across exec to the same set as the proposed init service.
+    for (int cap = 0; cap < 64; cap++) {
+        if (prctl(PR_CAPBSET_READ, cap, 0, 0, 0) < 0) {
+            if (errno == EINVAL && cap > CAP_BLOCK_SUSPEND) break;
+            return 15;
+        }
+        if (cap == CAP_SYS_ADMIN || (!old && (cap == CAP_DAC_OVERRIDE || cap == CAP_BLOCK_SUSPEND)))
+            continue;
+        if (prctl(PR_CAPBSET_DROP, cap, 0, 0, 0)) return 16;
+    }
+    if (chdir("/")) return 17;
     char *const env[] = {"PATH=/system/bin:/bin", NULL};
     char *const args[] = {"sh", "-ec",
-        "cd /vendor/bin/panther_gnss; sh ./receiver check; exec ./broker --multi", NULL};
+        check ? "grep ^CapEff /proc/self/status; test -w /data/local/tmp && echo work_writable=1 || echo work_writable=0; "
+            "test -w /sys/power/wake_lock && echo wake_writable=1 || echo wake_writable=0; "
+            "sh /vendor/bin/panther_gnss/receiver check; test -w /data/local/tmp" :
+            "sh /vendor/bin/panther_gnss/receiver check; exec /vendor/bin/panther_gnss/broker --multi", NULL};
     execve("/bin/sh", args, env);
     return 12;
 }

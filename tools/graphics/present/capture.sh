@@ -74,7 +74,9 @@ test \$? = 0 || exit 1"
 fi
 if [[ -n ${QUEUE_TRACE_DIR:-} ]]; then
     [[ "$QUEUE_TRACE_DIR" =~ ^/data/local/tmp/queuetrace\.[a-zA-Z0-9]{8}$ ]] || exit 2
+    [[ ${RENDER_SCHED:-0} =~ ^[01]$ ]] || exit 2
     observe="qdir=$QUEUE_TRACE_DIR
+render_sched=${RENDER_SCHED:-0}
 $(cat "$(dirname "$0")/queue-device.sh") >\$qdir/filtered &
 capture_pid=\$!
 (

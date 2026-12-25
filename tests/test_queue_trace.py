@@ -112,3 +112,27 @@ DMA signaled exynos 2 6 33100"""
         for bad in [dict(seq=8), dict(release_time=49999), dict(flush_to_acquire=None)]:
             with self.assertRaises(ValueError):
                 reuse_waits([{**previous, **bad}, current])
+
+
+class RendererScheduleTest(unittest.TestCase):
+    def test_partition_preemption_sleep_and_racing_wake(self):
+        from tools.graphics.present.render_sched import parse, split
+        raw = """RSCHED 8 12
+RCOUNT 7 7
+RSW 100 0 R 12
+RWK 105 12
+RSW 110 12 R+ 7
+RSW 130 7 R 12
+RSW 150 12 S 7
+RWK 180 12
+RSW 190 7 R 12"""
+        trace = parse(raw, 8)
+        self.assertEqual(split(trace, 105, 183), dict(run=25, ready=23, sleep=30))
+        for start, end in [(99, 120), (120, 191), (120, 120)]:
+            with self.assertRaises(ValueError):
+                split(trace, start, end)
+        for invalid in [raw.replace('7 7', '7 8'), raw.replace('180', '120'),
+                        raw.replace('12 S', '12 X'), raw.replace('RWK 180 12', 'RWK 180 8'),
+                        raw.replace('RWK 180 12', '').replace('7 7', '6 6')]:
+            with self.assertRaises(ValueError):
+                parse(invalid, 8)

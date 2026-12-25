@@ -9,9 +9,23 @@ echo PIPELINE_V1
 rs=$(pidof render_service)
 power-shell dump -a |grep 'Current State: SLEEP'
 test "$(cat "$p/refresh_rate")" = 90
+changed=''
+restore_affinity() {
+    local failed=0
+    for tid in $changed; do
+        if test -d "/proc/$host/task/$tid"; then
+            taskset -p ff "$tid" >/dev/null || failed=1
+            taskset -p "$tid" |grep -q 'mask: ff$' || failed=1
+        else
+            failed=1
+        fi
+    done
+    test "$failed" = 0 && echo AFFINITY_RESTORED
+}
 restore() {
     set +e
-    if test "${trace:-0}" = 1; then traceclose; fi
+    if test -n "$changed"; then restore_affinity; fi
+    if test "${trace:-0}" != 0; then traceclose; fi
     if test "$(cat "$p/refresh_rate")" != 90; then
         "$dir/mode" 90
         sleep 1
@@ -20,7 +34,21 @@ restore() {
     power-shell suspend
 }
 trap restore EXIT
-if test "${trace:-0}" = 1; then traceinit; fi
+if test "${trace:-0}" != 0; then traceinit; fi
+if test "${trial:-}" = b90; then
+    test "$hz" = 90 && test "$trace" = 2 || exit 1
+    test "$(cat /sys/devices/system/cpu/online)" = 0-7
+    for t in /proc/$host/task/*; do
+        grep -q '^OS_IPC_' "$t/comm" || continue
+        tid=${t##*/}
+        taskset -p "$tid" |grep -q 'mask: ff$' || exit 1
+        changed="$changed $tid"
+        taskset -p f0 "$tid" >/dev/null
+        taskset -p "$tid" |grep -q 'mask: f0$' || exit 1
+    done
+    test -n "$changed"
+    echo AFFINITY_F0 "$changed"
+fi
 power-shell wakeup
 aa start -a com.ohos.launcher.MainAbility -b com.ohos.launcher
 sleep 1.5
@@ -48,7 +76,7 @@ for i in 1 2 3 4 5 6; do
     echo ROUND "$i" "$pid" "$rs"
     focus
     if test $((i%2)) = 1; then set -- 850 200; else set -- 200 850; fi
-    if test "${trace:-0}" = 1; then tracebegin; fi
+    if test "${trace:-0}" != 0; then tracebegin; fi
     stamp BEFORE
     uitest uiInput swipe "$1" 1250 "$2" 1250 1200 &
     sw=$!
@@ -63,8 +91,11 @@ for i in 1 2 3 4 5 6; do
     wait "$sw"
     stamp AFTER
     hidumper -s 10 -a 'composer fps' |grep -E '^[0-9]+$' |head -120
-    if test "${trace:-0}" = 1; then traceend; fi
+    if test "${trace:-0}" != 0; then traceend; fi
     focus
     sleep 0.3
+done
+for tid in $changed; do
+    taskset -p "$tid" |grep -q 'mask: f0$' || exit 1
 done
 echo DONE

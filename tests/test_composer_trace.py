@@ -39,3 +39,34 @@ class ComposerTraceTest(unittest.TestCase):
         op, = calls(TRACE.replace('T 10 110.000001','T 11 110.000001')
                      .replace('T 10 110.000022','T 11 110.000022'))
         self.assertIsNone(op['binder_return'])
+
+    def test_ipc_and_sleep_dispatch(self):
+        events = """IPC_V1
+I 40 110.000003 send 33
+I 10 110.000006 wake
+I 10 110.000015 run
+I 10 110.000019 recv 33
+I 10 110.001200 wake
+I 10 110.003040 run
+"""
+        trace = TRACE.replace('10/10', '16/16').replace('ENDTRACE',events+'ENDTRACE')
+        op, = calls(trace)
+        self.assertEqual(op['request'], dict(sender='40', send=110000003, recv=110000019,
+                                             wake=110000006, run=110000015))
+        self.assertEqual(op['sleep']['run']-op['sleep']['wake'], 1840)
+        for old in ['I 10 110.000019 recv 33', 'I 40 110.000003 send 33']:
+            op, = calls(trace.replace(old,old[:-1]+'4'))
+            self.assertIsNone(op['request'])
+        with self.assertRaisesRegex(ValueError, 'Binder order'):
+            calls(trace.replace('110.000003', '110.000020'))
+        op, = calls(trace.replace('110.000015 run', '110.000015 wake'))
+        self.assertIsNone(op['request']['wake'])
+
+    def test_already_waiting_binder_read(self):
+        trace = TRACE.replace('10/10','11/11').replace('T 10 110.000001 in 29 c0306201',
+            'IPC_V1\nI 40 110.000003 send 33\nI 10 110.000019 recv 33')
+        op, = calls(trace)
+        self.assertTrue(op['request']['partial'])
+        self.assertEqual(op['request']['recv'], 110000019)
+        op, = calls(trace.replace('recv 33', 'recv 34'))
+        self.assertIsNone(op['request'])

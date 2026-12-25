@@ -76,3 +76,29 @@ series5 和 series6 共 36 次滑动，1495 次准备与提交配对。24 个长
 - 其余 4 次在 TE 前已进入提交，缓冲区准备记录晚于 TE。series6 c90 第 3 轮入口提前 2275 μs，准备晚 1467 μs，需检查提交内部进入准备阶段前的调度。
 
 跟踪本身有开销，两套只用于定位，不与未跟踪组直接比较性能。下次优先核对 Binder 发送和接收时刻、定时器到期至实际运行的间隔。未更改同步栅栏或 5.6 ms 等待策略。结束后确认全局 tracing_on 仍为 0，实例数恢复 0，composer_host 和 RenderService PID 仍为 967、987，90 档、休眠、HDC 和 Wi-Fi up。
+
+## Binder 请求与线程调度
+
+同一 bus01 启动 6ad134d8，亮度 2521。以下实验沿用上文滑动路径和取样窗口。第一套按 90、60、90 切档。第二套保持 90 档，只在中间一组临时限制 composer_host 的 6 个 OS_IPC 线程使用 CPU 4–7，前后两组均可用 CPU 0–7。只接受初始掩码 ff，在中间组末检查 f0，退出时恢复 ff 并回读。未改调度优先级或默认配置。
+
+```bash
+COMPOSER_TRACE=2 bash tools/graphics/launcher.sh "$SERIAL" out/launcher-ipc
+python3 tools/graphics/composer_trace.py out/launcher-ipc
+COMPOSER_TRACE=2 COMPOSER_AFFINITY_AB=1 bash tools/graphics/launcher.sh "$SERIAL" out/launcher-affinity
+python3 tools/graphics/composer_trace.py out/launcher-affinity
+```
+
+跟踪指向 composer_host 的非回复 Binder 请求和该进程线程的接收、唤醒与运行事件。通过事务号配对发送和接收，再按线程取原子提交前最近一次 BINDER_WRITE_READ 中的唯一接收事件。只统计等待期间有一次唤醒且能找到随后首次切入的调度区间。6 次读取在采集前已进入，按该线程首次 ioctl 退出前唯一接收事件和已配对的发送记录识别，单列在 partial_reads。事务号证明了发送与接收关系，未解码 IPC 负载，不能由此确定接口方法或内容。初次试验 series7 因 tracefs 不接受多次分段写入同一过滤条件而终止，已清理实例并改为单次写入。有效数据在本机 out/p2-launcher/series8 和 series9 的日志及 timing.json。
+
+| 组别 | 掩码 | 配对提交 | 发送到接收 P95 μs | Binder 唤醒到运行 P95 μs | 休眠唤醒到运行 P95 / 最长 μs | 硬件完成 P95 ms | 长间隔 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 8 a90 | ff | 247 | 868 | 823 | 2007 / 7892 | 16.791 | 6/242 |
+| 8 b60 | ff | 244 | 613 | 595 | 2148 / 10450 | 16.803 | 7/239 |
+| 8 c90 | ff | 248 | 1457 | 1387 | 2092 / 10236 | 16.826 | 4/242 |
+| 9 a90 | ff | 248 | 1339 | 1309 | 2096 / 17452 | 16.802 | 6/240 |
+| 9 b90 | f0 | 247 | 1233 | 1202 | 1668 / 27006 | 16.752 | 3/242 |
+| 9 c90 | ff | 251 | 615 | 577 | 2370 / 13121 | 16.811 | 2/245 |
+
+两套 1485 次提交匹配的发送进程均为 RenderService 987，接收进程为 composer_host 967。TE 为 60.22–60.25 Hz。28 个长间隔中，12 个对应请求在区间内首次 TE 之后才发送，1 个在 TE 前发送、TE 后接收，7 个在休眠唤醒后等待调度期间跨过 TE。剩余 8 个不作归因。TE 是观测参考点，不能假定它就是应用提交的截止时间。
+
+限制 CPU 后，休眠唤醒到运行的 P95 降至 1668 μs，但最长等待达到 27006 μs，长间隔数仍高于恢复后的对照。具体在 9 b90 第 2 轮，线程提前 10477 μs 唤醒，直到 TE 后 16529 μs 才切入。该策略未显示稳定收益，不纳入镜像。下次从发送侧追踪 RenderService 线程提交前的执行与等待。收尾复核全部线程掩码 ff，跟踪实例数 0，全局 tracing_on 0，90 档、休眠、Wi-Fi up、HDC 正常。

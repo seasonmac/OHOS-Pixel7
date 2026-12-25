@@ -83,3 +83,17 @@ python3 "$src/fence_check.py" out/p2-release/sync2
 **150/151 个长间隔在 init 时所等的 Mali 栅栏已完成，130 个甚至在上个显示信号时已完成。** 对这一负载，下一步应检查合成任务入队至显示提交之间的调度，以及是否重复等待刷新周期。此结果不能排除更早的 GPU 依赖。跟踪有额外开销，不用于宣称性能提升。
 
 DECON_FRAMESTART 与显示信号按整段间隔序列唯一匹配，各轮扣除中位差后最大残差不超过 365 µs。该差值只说明两条事件流不能直接按最近时间归因，来源尚未确认。上述等待分解全程使用 HiTrace mono。sync2/end.log 确认手机恢复睡眠，HDC 和桌面进程不变，测试包已卸载，跟踪关闭、时钟恢复 local，未发现本时段新增崩溃或 GPU reset。
+
+## hdr01 上滑后的 SDR 队列
+
+2026-12-25，同一 e9782723 启动，使用[提前取图对照包](vulkan-present.md#hdr01-十位-sdr-取图与显示完成)的常规模式，四图像。上滑后 250 ms 检查原窗口，尽早启动跟踪。沿用本页的跟踪前置条件。
+
+```bash
+src=tools/graphics/present
+bash "$src/queue.sh" "$serial" "$signed" out/p2-release/sdr1 swipe-37 swipe-64 swipe-64 swipe-37
+python3 "$src/queue_check.py" out/p2-release/sdr1
+```
+
+四轮均恢复窗口、通过颜色和灰阶检查。每种格式完整匹配 480 次请求与提交，均无队列丢弃。RGBA8 取图超过 10 ms 为 0 次，10 位 SDR 为 59 次，全部在 RequestBuffer 期间观察到同一序号的 ReleaseBuffer 入口。59 次请求的中位时长为 22.214 ms，请求入口到释放入口中位为 21.778 ms，释放入口至请求返回中位为 0.301 ms。RGBA8 与 10 位从提交到释放入口的中位时长为 38.372 和 58.666 ms，DPU 完成间隔 P95 为 16.760 和 33.244 ms。记录见 sdr1/queues.json。
+
+用 fence_check.analyze 分轮复核，第 2 轮 10 位 235 个显示栅栏间隔中 49 个超过 25 ms，49 个在创建显示栅栏时 Mali 信号已到。第 4 轮 RGBA8 为 1/238。第 1、3 轮未通过独立显示时钟唯一匹配，不合并推断。已定位慢取图时等待缓冲区归还，仍需区分消费、合成、提交及释放线程等待。退出后跟踪关闭、时钟恢复 local、测试包卸载、息屏。

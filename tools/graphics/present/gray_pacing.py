@@ -4,8 +4,12 @@ from pathlib import Path
 import re
 import subprocess
 
-from .check import frame, gray_ramp, need, stats, wake_states
-from .pacing import measured_run, panel_intervals, summarize, verify_floor
+if __package__:
+    from .check import frame, gray_ramp, need, stats, wake_states
+    from .pacing import measured_run, panel_intervals, summarize, verify_floor
+else:
+    from check import frame, gray_ramp, need, stats, wake_states
+    from pacing import measured_run, panel_intervals, summarize, verify_floor
 
 
 def aggregate(samples, display):
@@ -15,6 +19,17 @@ def aggregate(samples, display):
     for index, stage in enumerate(report['stages'].values()):
         stage['gt_10ms'] = sum(row[index] > 10000 for row in samples)
     return report
+
+
+def gray_run(path, raw, boot, fmt, early=False):
+    wake_states(raw, swipe=True)
+    report, rows = measured_run(path, True, 2 if early else 0, boot, True, 4, fmt)
+    verify_floor(raw, report, False)
+    image = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', path/'frame.jpeg',
+                                     '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'])
+    frame(image)
+    report['gray'] = gray_ramp(image, fmt)
+    return report, rows
 
 
 def compare(root, early=False):
@@ -30,13 +45,7 @@ def compare(root, early=False):
         current, = re.findall(r'^[0-9a-f-]{36}$', raw, re.M)
         if boot is None:
             boot = current
-        wake_states(raw, swipe=True)
-        report, rows = measured_run(path, True, 2 if key == '64early' else 0, boot, True, 4, fmt)
-        verify_floor(raw, report, False)
-        image = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', path/'frame.jpeg',
-                                         '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'])
-        frame(image)
-        report['gray'] = gray_ramp(image, fmt)
+        report, rows = gray_run(path, raw, boot, fmt, key == '64early')
         pid, = re.findall(r'^pid=(\d+)$', raw, re.M)
         done, hz = panel_intervals(raw, pid)
         need(59 < hz < 61, 'different refresh rate')

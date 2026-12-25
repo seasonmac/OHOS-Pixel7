@@ -1,12 +1,12 @@
 #!/bin/bash
-# Run one or more steady/wake HLG trials with the signed PACE_PROBE HAP.
+# Run one or more HLG or swipe SDR trials with the signed PACE_PROBE HAP.
 set -euo pipefail
 serial=${1:?serial}
 hap=${2:?signed HAP}
 out=${3:?new result directory}
 shift 3
 (( $# > 0 )) || exit 2
-for run; do [[ $run =~ ^(steady|wake)-(hlg|hlg3|hlg5)$ ]] || exit 2; done
+for run; do [[ $run =~ ^((steady|wake)-(hlg|hlg3|hlg5)|swipe-(37|64))$ ]] || exit 2; done
 phone() { hdc -t "$serial" shell "$1"; }
 test "$(phone 'param get ohos.boot.hardware'|tr -d '[:space:]')" = panther
 phone 'hidumper -s PowerManagerService -a "-s"' |grep 'Current State: SLEEP'
@@ -42,7 +42,10 @@ for run; do
     images=4
     if [[ "$run" = *hlg3 ]]; then images=3; fi
     if [[ "$run" = *hlg5 ]]; then images=5; fi
-    bash "$src/capture.sh" "$serial" "$x" "${run%-*}" 64 "$images" "${run#*-}" >"$x.log" 2>&1
+    fmt=64
+    space=${run#*-}
+    if [[ "$run" = swipe-* ]]; then fmt=$space; space=''; fi
+    bash "$src/capture.sh" "$serial" "$x" "${run%-*}" "$fmt" "$images" "$space" >"$x.log" 2>&1
     grep '^QCOUNT ' "$x/render.log"
     grep '^QCLOSED ' "$x/render.log"
 done

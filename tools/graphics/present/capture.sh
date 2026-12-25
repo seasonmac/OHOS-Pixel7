@@ -122,7 +122,7 @@ lock=$(echo "$w" |sed -nE "s/^ScreenLockWindow +0 +[0-9]+ +([0-9]+) .*/\\1/p")
 test -n "$lock" && echo "$w" |grep -qx "Focus window: $lock" || exit 1
 echo swipe_from=$lock original_window=$id
 uitest uiInput swipe 540 1900 540 550 1500 |grep -x "No Error" || exit 1
-sleep 1
+sleep 0.25
 w=$(hidumper -s WindowManagerService -a "-a")
 echo "$w" |grep -Eq "^devprobe0 +0 +$p +$id " && echo "$w" |grep -qx "Focus window: $id" || exit 1
 echo swipe_to=$id'

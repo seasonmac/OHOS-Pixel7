@@ -7,9 +7,11 @@ from pathlib import Path
 import re
 
 if __package__:
+    from .gray_pacing import gray_run
     from .check import need, stats
     from .pacing import check_run, panel_intervals
 else:
+    from gray_pacing import gray_run
     from check import need, stats
     from pacing import check_run, panel_intervals
 
@@ -126,12 +128,19 @@ def aggregate(rows):
 
 def inspect(path):
     _, mode, fmt = path.name.split('-')
-    need(mode in ('wake', 'steady') and fmt in ('hlg', 'hlg3', 'hlg5'), 'trial')
-    images = {'hlg3': 3, 'hlg': 4, 'hlg5': 5}[fmt]
+    if mode == 'swipe':
+        need(fmt in ('37', '64'), 'SDR format')
+        images = 4
+    else:
+        need(mode in ('wake', 'steady') and fmt in ('hlg', 'hlg3', 'hlg5'), 'trial')
+        images = {'hlg3': 3, 'hlg': 4, 'hlg5': 5}[fmt]
     raw = (path/'render.log').read_text()
     boot, = re.findall(r'^[0-9a-f-]{36}$', raw, re.M)
     pid, = re.findall(r'^pid=(\d+)$', raw, re.M)
-    report, stages = check_run(path, mode == 'wake', 0, boot, True, images)
+    if mode == 'swipe':
+        report, stages = gray_run(path, raw, boot, int(fmt))
+    else:
+        report, stages = check_run(path, mode == 'wake', 0, boot, True, images)
     panel, hz = panel_intervals(raw, pid)
     queues, rs, pending = parse_spans(raw)
     windows = frame_windows(raw, pid)

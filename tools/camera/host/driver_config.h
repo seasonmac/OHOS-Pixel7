@@ -27,7 +27,7 @@ static bool streamInfo(MessageParcel &data, int32_t format)
         data.WriteInt32(0) && data.WriteUint64(Cam::ENCODE_TYPE_NULL);
 }
 
-static int configureRemote(const Remote &device, const uint8_t *ability, uint32_t size, int captureIndex, bool real, int32_t &maximum)
+static int configureRemote(const Remote &device, const uint8_t *ability, uint32_t size, int captureIndex, bool real, bool repeat, int32_t &maximum)
 {
     auto deviceToken = Cam::ICameraDevice::GetDescriptor();
     auto streamToken = Cam::IStreamOperator::GetDescriptor();
@@ -35,7 +35,7 @@ static int configureRemote(const Remote &device, const uint8_t *ability, uint32_
     OHOS::sptr<DriverEvents> events = new DriverEvents();
     Remote callback = events;
 #else
-    if (captureIndex >= 0) return 113;
+    if (captureIndex >= 0 || repeat) return 113;
     Remote callback = new OHOS::IPCObjectStub(Cam::IStreamOperatorCallback::GetDescriptor());
 #endif
     MessageParcel get, result;
@@ -78,7 +78,7 @@ static int configureRemote(const Remote &device, const uint8_t *ability, uint32_
         maximum = attr.producerBufferCount_;
     }
 #ifdef HWL_PREVIEW
-    if (!rc && captureIndex >= 0) rc = captureRemote(stream, *events, captureIndex, real);
+    if (!rc && captureIndex >= 0) rc = captureRemote(stream, *events, captureIndex, real, repeat);
 #endif
     MessageParcel release, released;
     const int32_t id = 1;
@@ -88,7 +88,7 @@ static int configureRemote(const Remote &device, const uint8_t *ability, uint32_
     return rc;
 }
 
-static int openRemote(HdfDeviceObject &host, const char *id, const uint8_t *ability, uint32_t size, int captureIndex, bool real)
+static int openRemote(HdfDeviceObject &host, const char *id, const uint8_t *ability, uint32_t size, int captureIndex, bool real, bool repeat)
 {
     Remote callback = new OHOS::IPCObjectStub(Cam::ICameraDeviceCallback::GetDescriptor());
     MessageParcel data, reply;
@@ -97,7 +97,7 @@ static int openRemote(HdfDeviceObject &host, const char *id, const uint8_t *abil
     auto device = reply.ReadRemoteObject();
     if (!device) return 102;
     int32_t maximum = 0;
-    const int rc = configureRemote(device, ability, size, captureIndex, real, maximum);
+    const int rc = configureRemote(device, ability, size, captureIndex, real, repeat, maximum);
     MessageParcel close, closed;
     if (!close.WriteInterfaceToken(Cam::ICameraDevice::GetDescriptor()) ||
         !sendCommand(device, Cam::CMD_CAMERA_DEVICE_CLOSE, close, closed)) return 111;

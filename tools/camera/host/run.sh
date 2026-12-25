@@ -11,6 +11,10 @@ if [[ ${HWL_DRIVER_CAPTURE:-0} == 1 ]]; then
     [[ ${HWL_PREVIEW:-0} == 1 ]]
     driver=driver-capture
 fi
+if [[ ${HWL_DRIVER_REPEAT:-0} == 1 ]]; then
+    [[ ${HWL_PREVIEW:-0} == 1 && $driver == driver && ${HWL_CP2A_DRIVER:-0} == 0 ]]
+    driver=driver-repeat
+fi
 frames=1
 graphic=24
 if [[ ${HWL_PREVIEW:-0} == 1 ]]; then mode=synthetic; fi
@@ -57,6 +61,15 @@ if [[ $driver != driver ]]; then
     test "$(grep -cx 'dispatch=4 rc=0' "$out/host.log")" = 2
     for id in lcam001 lcam002; do
         grep -qx "driver_config=$id stream=1 size=640x480 max=4 released=1 closed=1" "$out/host.log"
+    done
+fi
+if [[ $driver == driver-repeat ]]; then
+    test "$(grep -cx 'driver_command=9 rc=0' "$out/host.log")" = 1
+    for row in '0 capture=11 frames=3' '0 capture=12 frames=5' '1 capture=11 frames=8'; do
+        grep -qx "driver_repeat_end=$row rc=0" "$out/host.log"
+    done
+    for id in 0 1; do
+        grep -qx "driver_synthetic_repeat=$id surface_events=8 returned=8 detached=1" "$out/host.log"
     done
 fi
 if [[ $driver == driver-capture ]]; then

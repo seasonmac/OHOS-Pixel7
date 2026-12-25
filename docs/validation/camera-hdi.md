@@ -308,3 +308,17 @@ HWL_CP2A_DRIVER=1 HWL_BRIDGE=1 HWL_PREVIEW=1 HWL_CONFIGURE=1 HWL_COMPILER=1 HWL_
 ```
 
 真实输入要求两路 HWL 各一帧，核对 HDF IPC、Surface 与 HWL 时间戳相同，并检查归还、释放和关闭。仅合成回环或仅 HWL 出帧的日志均不满足条件。A 槽成功位已清除，B 槽不可启动，尚未确认独占和启动记录恢复，因此未加载需重启清理的模块。真实完整链路、应用预览、拍照和录像待测。
+
+## 37de4ab3 HDF 重复预览、取消和续提
+
+`out/trio2/driver-multi-local/bridge/result.log` 记录 Pixel 7 真机的合成输入测试。系统 HDF 驱动通过 IPC 发送 Capture(repeat=true)，在快门回调中逐帧消费 640×480 NV21 Surface，核对内容、时间戳和归还。lcam001 在第 3 帧发送 CancelCapture（命令 9 返回 0），收到结束通知后用请求 12 接续 5 帧。lcam002 单次请求 11 完成 8 帧。每路各收到 8 次通知、归还 8 个缓冲，解绑、释放和关闭成功，worker_ok=1、CLEAN。
+
+以下命令分别复测合成输入和离线构建原厂输入版本。目录须按上文准备好 CP2A 运行库、模块、HCB 和预览版 host、VDI。
+
+```sh
+d=out/trio2/driver-multi-local
+HWL_PREVIEW=1 HWL_DRIVER_REPEAT=1 bash tools/camera/host/run.sh "$serial" "$d/bridge"
+HWL_BURST=1 HWL_REPEAT=1 HWL_CP2A_DRIVER=1 HWL_BRIDGE=1 HWL_PREVIEW=1 HWL_CONFIGURE=1 HWL_COMPILER=1 HWL_NO_RECTIFACE=1 HWL_MAPPER=1 HWL_SESSION=1 HWL_METADATA=1 HWL_CL_SEGMENTER=1 HWL_GXP=1 HWL_JANEIRO=1 HWL_EDGE_RUNTIME=1 HWL_LOCAL_SENSOR=1 bash tools/camera/hwl.sh --check "$d" --mali
+```
+
+原厂版本只完成离线构建。验收要求 16 帧 HWL 请求、缓冲归还、传输、快门与 Surface 时间戳逐一吻合，排除合成数据。真实输入不从 Surface 回读像素，不保存图像。每次打开最多 8 帧，仍需验证实际传感器出帧、连续预览帧率和 CameraKit 应用链路。

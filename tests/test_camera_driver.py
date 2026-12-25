@@ -27,6 +27,30 @@ def events():
     return '\n'.join(rows + ['DRIVER_OK cameras=2 released=1', 'driver_config_rc=0 worker_ok=1', 'hwl exit=0'])
 
 
+def repeat_events():
+    rows = []
+    for line in events().splitlines():
+        if line.startswith('hwl request'):
+            i = int(line.split('id=')[1][0])
+            n = 0
+            for capture, count in ([(11, 8)] if i else [(11, 3), (12, 5)]):
+                rows.append(f'driver_repeat_begin={i} capture={capture}')
+                for _ in range(count):
+                    n += 1
+                    t = 1000 + 8 * i + n
+                    rows.extend([line, f'hwl frame id={i} count=1 timestamp_ns={t} ready=1 error=0 flush=0',
+                                 f'bridge transfer={i} rc=0',
+                                 f'driver_cp2a_frame={i} index={n} timestamp_ns={t} returned=1'])
+                if n == 3:
+                    rows.append('driver_command=9 rc=0')
+                rows.append(f'driver_repeat_end={i} capture={capture} frames={count} rc=0')
+        elif line.startswith('driver_cp2a='):
+            rows.append(f'driver_cp2a_repeat={i} surface_events=8 returned=8 detached=1')
+        elif not line.startswith(('hwl frame', 'bridge transfer', 'driver_command=8')):
+            rows.append(line)
+    return '\n'.join(rows)
+
+
 class DriverCaptureTest(unittest.TestCase):
     def test_event_order_requires_complete_hardware_provenance(self):
         check_events(events())
@@ -51,3 +75,26 @@ class DriverCaptureTest(unittest.TestCase):
         ]:
             with self.subTest(before=before), self.assertRaises(ValueError):
                 check_events(events().replace(before, after))
+
+    def test_repeat_cancel_resume_and_surface(self):
+        sample = repeat_events()
+        check_events(sample, repeat=True)
+        with self.assertRaises(ValueError):
+            check(sample, repeat=True)
+        for text, repeat in [(sample, False), (events(), True)]:
+            with self.assertRaises(ValueError):
+                check_events(text, repeat)
+        for before, after in [
+            ('driver_cp2a_frame=', 'driver_synthetic_frame='),
+            ('driver_command=9 rc=0', ''),
+            ('capture=12', 'capture=11'),
+            ('frames=5', 'frames=8'),
+            ('1004', '1003'),
+            ('index=8', 'index=7'),
+            ('1008 returned', '1009 returned'),
+            ('surface_events=8', 'surface_events=7'),
+            ('returned=8', 'returned=7'),
+            ('bridge transfer=1 rc=0', 'bridge transfer=1 rc=1'),
+        ]:
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                check_events(sample.replace(before, after, 1), repeat=True)

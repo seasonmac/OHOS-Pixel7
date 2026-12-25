@@ -40,8 +40,10 @@ if [[ ${HWL_BURST:-0} == 1 ]]; then
     frames=8
 fi
 driver=${HWL_CP2A_DRIVER:-0}
-[[ $driver == 0 || ( $driver == 1 && $frames == 1 && ${HWL_DRIVER_CAPTURE:-0} == 0 && ${HWL_DRIVER_CONFIG:-0} == 0 ) ]]
+[[ $driver == 0 || $driver == 1 ]]
 if [[ $driver == 1 ]]; then
+    [[ $frames == 1 || ( $frames == 8 && ${HWL_REPEAT:-0} == 1 ) ]]
+    [[ ${HWL_DRIVER_REPEAT:-0} == 0 && ${HWL_DRIVER_CAPTURE:-0} == 0 && ${HWL_DRIVER_CONFIG:-0} == 0 ]]
     [[ ${HWL_GXP:-0} == 1 && ${HWL_CL_SEGMENTER:-0} == 1 ]]
 fi
 repeat=${HWL_REPEAT:-0}
@@ -83,6 +85,7 @@ if [[ ${HWL_BRIDGE:-0} == 1 ]]; then
     if [[ $driver == 1 ]]; then
         LC_ALL=C grep -aq 'driver_source=cp2a' "$d/bridge/probe"
         LC_ALL=C grep -aq 'driver_cp2a=' "$d/bridge/probe"
+        if [[ $repeat == 1 ]]; then LC_ALL=C grep -aq 'driver-cp2a-repeat' "$d/bridge/probe"; fi
         shasum -a256 "$d/bridge/camera_host_config.hcb" |grep '^0afaeea4a2248d93f5b14570132aea57f3f7f6a159fa6cb2861a9bfc654a90db '
         files+=(bridge/camera_host_config.hcb)
     fi
@@ -155,7 +158,7 @@ if [[ ${HWL_CONFIGURE:-0} == 1 ]]; then checks+=(--configure); fi
 if [[ ${HWL_FRAME:-0} == 1 || ${HWL_PREVIEW:-0} == 1 ]]; then checks+=(--frame); fi
 python3 tools/camera/hwl.py "$d/hwl.log" "${mode:-${3:-}}" ${checks[@]+"${checks[@]}"}
 if [[ $driver == 1 ]]; then
-    python3 tools/camera/bridge/check_driver.py "$d/hwl.log"
+    python3 tools/camera/bridge/check_driver.py "$d/hwl.log" "$repeat"
 elif [[ ${HWL_BRIDGE:-0} == 1 ]]; then
     python3 tools/camera/bridge/check.py "$d/hwl.log" "${HWL_CONFIGURE:-0}" "$frames" "$repeat"
 fi

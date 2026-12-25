@@ -90,17 +90,19 @@ int main(int argc, char **argv)
     setbuf(stdout, nullptr);
     alarm(12);
     if (argc == 2 && !strcmp(argv[1], "driver")) return driverProbe();
-    const bool driverCapture = argc == 2 && !strcmp(argv[1], "driver-capture");
-    const bool realDriver = argc == 2 && !strcmp(argv[1], "driver-cp2a");
+    const bool driverRepeat = argc == 2 && (!strcmp(argv[1], "driver-repeat") || !strcmp(argv[1], "driver-cp2a-repeat"));
+    const bool driverCapture = driverRepeat || (argc == 2 && !strcmp(argv[1], "driver-capture"));
+    const bool realDriver = argc == 2 && (!strcmp(argv[1], "driver-cp2a") || !strcmp(argv[1], "driver-cp2a-repeat"));
     if (driverCapture || realDriver || (argc == 2 && !strcmp(argv[1], "driver-config"))) {
 #ifndef HWL_PREVIEW
         if (driverCapture || realDriver) return 113;
 #endif
-        if (realDriver) alarm(50);
+        if (realDriver) alarm(driverRepeat ? 125 : 50);
         puts(realDriver ? "driver_source=cp2a" : "driver_source=synthetic");
-        pid_t worker = startWorker(!realDriver, (driverCapture || realDriver) ? 1 : 0);
+        unsigned count = driverRepeat ? panther::previewLimit : (driverCapture || realDriver) ? 1 : 0;
+        pid_t worker = startWorker(!realDriver, count);
         if (worker < 0) return 112;
-        int rc = driverProbe(true, driverCapture || realDriver, realDriver);
+        int rc = driverProbe(true, count, realDriver);
         close(panther::socketFd);
         int status = 0;
         bool done = waitpid(worker, &status, 0) == worker && WIFEXITED(status) && WEXITSTATUS(status) == 0;

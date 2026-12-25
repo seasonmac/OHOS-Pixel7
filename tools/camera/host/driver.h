@@ -30,7 +30,7 @@ static bool request(HdfDeviceObject &device, int code, const char *id, MessagePa
 
 #include "driver_config.h"
 
-static int enumerate(HdfDeviceObject &device, bool configure, bool capture, bool real)
+static int enumerate(HdfDeviceObject &device, bool configure, unsigned capture, bool real)
 {
     MessageParcel ids;
     if (!request(device, Cam::CMD_CAMERA_HOST_GET_CAMERA_IDS, nullptr, ids) || ids.ReadUint32() != 2) return 25;
@@ -44,7 +44,7 @@ static int enumerate(HdfDeviceObject &device, bool configure, bool capture, bool
         auto *ptr = static_cast<const uint8_t *>(reply.ReadUnpadBuffer(size));
         if (!ptr || !validate(std::to_string(i), std::vector<uint8_t>(ptr, ptr + size))) return 29;
         if (configure) {
-            int rc = openRemote(device, id, ptr, size, capture ? int(i) : -1, real);
+            int rc = openRemote(device, id, ptr, size, capture ? int(i) : -1, real, capture > 1);
             if (rc) return rc;
         }
         printf("driver_id=%s tags=9 bytes=%u\n", id, size);
@@ -52,7 +52,7 @@ static int enumerate(HdfDeviceObject &device, bool configure, bool capture, bool
     return 0;
 }
 
-static int driverProbe(bool configure = false, bool capture = false, bool real = false)
+static int driverProbe(bool configure = false, unsigned capture = 0, bool real = false)
 {
     if (unshare(CLONE_NEWNS) || mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr)) return 20;
     constexpr char cfg[] = "/vendor/etc/hdfconfig/camera_host_config.hcb";

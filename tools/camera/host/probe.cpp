@@ -90,6 +90,18 @@ int main(int argc, char **argv)
     setbuf(stdout, nullptr);
     alarm(12);
     if (argc == 2 && !strcmp(argv[1], "driver")) return driverProbe();
+    const bool driverCapture = argc == 2 && !strcmp(argv[1], "driver-capture");
+    if (driverCapture || (argc == 2 && !strcmp(argv[1], "driver-config"))) {
+        puts("driver_source=synthetic");
+        pid_t worker = startWorker(true, driverCapture ? 1 : 0);
+        if (worker < 0) return 112;
+        int rc = driverProbe(true, driverCapture);
+        close(panther::socketFd);
+        int status = 0;
+        bool done = waitpid(worker, &status, 0) == worker && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        printf("driver_config_rc=%d worker_ok=%d\n", rc, done);
+        return rc ? rc : (done ? 0 : 113);
+    }
     bool repeat = argc == 2 && (!strcmp(argv[1], "repeat") || !strcmp(argv[1], "synthetic-repeat"));
     bool burst = repeat || (argc == 2 && (!strcmp(argv[1], "burst") || !strcmp(argv[1], "synthetic-burst")));
     bool synthetic = argc == 2 && (!strcmp(argv[1], "synthetic-repeat") || !strcmp(argv[1], "synthetic") || !strcmp(argv[1], "synthetic-burst"));

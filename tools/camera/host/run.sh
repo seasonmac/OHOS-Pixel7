@@ -5,6 +5,12 @@ serial=${1:?USB serial}
 out=${2:?private probe directory}
 vdi=libpanther_camera_vdi.z.so
 mode=
+driver=driver
+if [[ ${HWL_DRIVER_CONFIG:-0} == 1 ]]; then driver=driver-config; fi
+if [[ ${HWL_DRIVER_CAPTURE:-0} == 1 ]]; then
+    [[ ${HWL_PREVIEW:-0} == 1 ]]
+    driver=driver-capture
+fi
 frames=1
 graphic=24
 if [[ ${HWL_PREVIEW:-0} == 1 ]]; then mode=synthetic; fi
@@ -40,11 +46,25 @@ before=\$(pidof camera_service)
 cat /proc/sys/kernel/random/boot_id
 test ! -e /vendor/lib64/$vdi
 timeout -k 1 15 ./probe $mode
-LD_LIBRARY_PATH=/vendor/lib64:/system/lib64/chipset-sdk-sp:/system/lib64/chipset-sdk:/system/lib64/platformsdk timeout -k 1 15 ./probe driver
+LD_LIBRARY_PATH=/vendor/lib64:/system/lib64/chipset-sdk-sp:/system/lib64/chipset-sdk:/system/lib64/platformsdk timeout -k 1 15 ./probe $driver
 test ! -e /vendor/lib64/$vdi
 test \"\$before\" = \"\$(pidof camera_service)\"
 echo CLEAN" | tee "$out/host.log"
 grep -qx 'DRIVER_OK cameras=2 released=1' "$out/host.log"
+if [[ $driver != driver ]]; then
+    grep -qx 'driver_source=synthetic' "$out/host.log"
+    grep -qx 'driver_config_rc=0 worker_ok=1' "$out/host.log"
+    test "$(grep -cx 'dispatch=4 rc=0' "$out/host.log")" = 2
+    for id in lcam001 lcam002; do
+        grep -qx "driver_config=$id stream=1 size=640x480 max=4 released=1 closed=1" "$out/host.log"
+    done
+fi
+if [[ $driver == driver-capture ]]; then
+    test "$(grep -cx 'driver_command=8 rc=0' "$out/host.log")" = 2
+    for id in 0 1; do
+        grep -qx "driver_capture=$id callbacks=3 surface_events=1 nv21=matched returned=1 detached=1" "$out/host.log"
+    done
+fi
 grep -qx 'callbacks=replaced released=2 unsolicited=0' "$out/host.log"
 grep -qx 'VDI_OK version=1 cameras=2 closed=1' "$out/host.log"
 grep -qx CLEAN "$out/host.log"

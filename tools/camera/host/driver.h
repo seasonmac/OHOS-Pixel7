@@ -7,11 +7,8 @@
 
 namespace Cam = OHOS::HDI::Camera::V1_0;
 using OHOS::MessageParcel;
-static bool request(HdfDeviceObject &device, int code, const char *id, MessageParcel &reply)
+static bool dispatch(HdfDeviceObject &device, int code, MessageParcel &data, MessageParcel &reply)
 {
-    MessageParcel data;
-    if (!data.WriteInterfaceToken(Cam::ICameraHost::GetDescriptor()) || !data.WriteBool(false) ||
-        (id && !data.WriteCString(id))) return false;
     HdfDeviceIoClient client {};
     client.device = &device;
     auto *input = ParcelToSbuf(&data);
@@ -23,7 +20,17 @@ static bool request(HdfDeviceObject &device, int code, const char *id, MessagePa
     return !rc;
 }
 
-static int enumerate(HdfDeviceObject &device)
+static bool request(HdfDeviceObject &device, int code, const char *id, MessageParcel &reply)
+{
+    MessageParcel data;
+    if (!data.WriteInterfaceToken(Cam::ICameraHost::GetDescriptor()) || !data.WriteBool(false) ||
+        (id && !data.WriteCString(id))) return false;
+    return dispatch(device, code, data, reply);
+}
+
+#include "driver_config.h"
+
+static int enumerate(HdfDeviceObject &device, bool configure, bool capture)
 {
     MessageParcel ids;
     if (!request(device, Cam::CMD_CAMERA_HOST_GET_CAMERA_IDS, nullptr, ids) || ids.ReadUint32() != 2) return 25;
@@ -36,12 +43,16 @@ static int enumerate(HdfDeviceObject &device)
         if (!size || size > 65536) return 28;
         auto *ptr = static_cast<const uint8_t *>(reply.ReadUnpadBuffer(size));
         if (!ptr || !validate(std::to_string(i), std::vector<uint8_t>(ptr, ptr + size))) return 29;
+        if (configure) {
+            int rc = openRemote(device, id, ptr, size, capture ? int(i) : -1);
+            if (rc) return rc;
+        }
         printf("driver_id=%s tags=9 bytes=%u\n", id, size);
     }
     return 0;
 }
 
-static int driverProbe()
+static int driverProbe(bool configure = false, bool capture = false)
 {
     if (unshare(CLONE_NEWNS) || mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr)) return 20;
     constexpr char cfg[] = "/vendor/etc/hdfconfig/camera_host_config.hcb";
@@ -57,7 +68,7 @@ static int driverProbe()
     int rc = (*entry)->Bind(&device);
     printf("driver_bind=%d\n", rc);
     if (rc || !device.service || !device.service->Dispatch) return 30;
-    rc = enumerate(device);
+    rc = enumerate(device, configure, capture);
     (*entry)->Release(&device);
     if (!rc) puts("DRIVER_OK cameras=2 released=1");
     return rc;

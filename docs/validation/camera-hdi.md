@@ -285,3 +285,14 @@ repeat1.log 至 repeat3.log 三轮均通过。ID 0 在第三次快门回调中�
 原厂回调内逐个等待释放围栏会阻塞其他缓冲归还。改为回调复制描述符，在 Flush 后锁外统一等待，归还窗口为 1850 ms，帧预算 7500 ms。SIGURG 中断轮询时保留截止时间。仅双路八帧真实预览增加总超时。厂商同步调用自身阻塞时，仍需外层超时保护。
 
 out/trio2/drain-agent 下 NDK 和 OHOS 交叉编译通过。nv12_pool_test、nv12_sequence_test、nv12_test 通过 ASan 和 UBSan。按重复请求命令使用 d=out/trio2/drain01，result.log 中两个 ID 各 8 帧合成数据及时间戳通过，线程及驱动均释放。未在本次临时内核上加载 Janeiro/GXP，真实硬件围栏归还仍待复测。
+
+## 37de4ab3 HDF 驱动配流与采集
+
+7.0.0.39、6.1.162。预览版 host、VDI 及 HCB 按上文步骤构建，两个测试分别使用 driver-agent 和 driver-capture 目录。
+
+```sh
+HWL_PREVIEW=1 HWL_DRIVER_CONFIG=1 bash tools/camera/host/run.sh "$serial" out/trio2/driver-agent
+HWL_PREVIEW=1 HWL_DRIVER_CAPTURE=1 bash tools/camera/host/run.sh "$serial" out/trio2/driver-capture
+```
+
+两个 host.log 记录真实系统 HDF 驱动 Dispatch 4 打开 lcam001 和 lcam002，通过返回的设备和流对象进行 SendRequest。每路完成 640×480 NV21 配置，最大缓冲数 4。采集版每路发起 Capture(11)，收到 3 个回调、1 次 Surface 通知，NV21 内容与时间戳均正确。缓冲已归还，队列已解绑，两路均完成流释放和关闭。测试使用进程内的 HDF 驱动和合成 worker，未打开物理摄像头，尚不覆盖 CameraKit 应用链路。

@@ -44,3 +44,22 @@ bus01，同次启动 6ad134d8，未替换系统库。新签名 HAP SHA-256 为 `
 在 arkcompiler 下，toolchain/tooling/dynamic/debugger_service.cpp 的 OnMessage 入队后可在接收线程同步执行 ProcessCommand。若队列已空，toolchain/inspector/inspector.cpp 不再投递到 VM 线程。profiler_impl.cpp 启动采样时，ets_runtime/ecmascript/dfx/cpu_profiler/cpu_profiler.cpp 记录调用线程 ID 和 pthread_self()，sampling_processor.cpp 随后向它发 SIGPROF。这条路径与 OS_DebugThread 的崩溃栈吻合。断点暂停时 WaitForDebugger 由 VM 线程消费队列，三次采样的 TID 均支持此解释。
 
 [候选补丁](../../ports/phone/ark/dispatch.patch) 在 OHOS 上将异线程命令留在队列中，依赖 Inspector 向 VM 所属线程投递。[独立构建脚本](../../ports/phone/ark/build_candidate.py) 校验源码和基线库，复制单元后分别加载编译与链接规则，输出到新目录。tests/test_ark_dispatch.py 仅验证本地模拟工程中的任务 ID、线程回退、队列状态和输出隔离。尚未在服务器编译或接入镜像。需验证各 attach 路径均可投递任务，再实测运行中采样、普通断点、DevEco 连接和重启回归。
+
+## hdr01 调试回归
+
+2026-12-25，panther，7.0.0.39、6.1.162，启动 e9782723。复用上节 01de0185 签名包及同次编译的源码映射。手机 /system/lib64/platformsdk/libark_tooling.so 与服务器原库 SHA-256 均为上表 dfb159fc 开头的摘要。
+
+按 [DevProbe 步骤](../../tools/devprobe/README.md#主线程-arkts-cpu-采样) 安装后依次运行暂停协议采样、hidebug、暂停协议采样、普通断点，再卸载重装运行暂停协议采样和普通断点。每次都重新拉起进程。以下为本机 out 下的目录与文件前缀，对应 .log 和 .cpuprofile。
+
+| 记录 | 方式 | PID = 采样 TID | 时长 μs | 总样本 | profileBatch 样本 |
+|---|---|---:|---:|---:|---:|
+| p2-arkhdr02/a | 暂停 | 17017 | 2091344 | 2965 | 1606 |
+| p2-arkhdr02/api | hidebug | 17249 | 720589 | 1124 | 714 |
+| p2-arkhdr02/b | 暂停 | 17354 | 2082519 | 2987 | 1617 |
+| p2-arkhdr03/c | 暂停 | 17551 | 2035886 | 2840 | 1648 |
+
+四份文件的调用栈均为 profileSlices → profileBatch，映射到 Index.ets 第 10 行。协议计算结果均为 81796，hidebug 为 71743。两组 normal.log 中 PID 17453、17857 在第 254 行命中并恢复，tap=1。end.log 显示测试包已卸载，转发为空，HDC 与 Wi-Fi 正常，已休眠，未见新增 DevProbe 崩溃。10:28 的三份旧记录来自[早期 Vulkan 探针](hdr-linear01.md)。
+
+旧脚本在 p2-arkhdr01/a.log 中已绑定断点，点击前未确认焦点，退出清理。未记录当时窗口，无法归因。现在每次点击前最多读取 6 次，间隔 250 ms，要求显示 0、目标 PID、焦点窗口、原点及 1080×2400 尺寸匹配。前两次暂停采样用内联检查，重装后复测独立 focus.mjs。重试分支用模拟窗口序列验证。
+
+服务器只读核查显示 JsRuntime::DebuggerConnectionHandler 把 JsEnvironment::GetDebuggerPostTask 返回的回调交给 StoreDebuggerInfo，回调依赖弱引用有效并调用 PostTask。Inspector::OnMessage 在两次状态检查均为 UNKNOWN 时尝试投递，socketpair 分支还校验任务或线程 ID。ProtocolHandler::GetDispatchStatus 仅在队列非空、未派发且未等待时返回 UNKNOWN。尚未证明所有运行中 attach 路径均成功投递。未运行曾触发崩溃的直接采样，也未替换系统库。

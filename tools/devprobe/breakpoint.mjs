@@ -4,6 +4,7 @@ import {readFileSync,writeFileSync} from 'node:fs'
 import {execFileSync} from 'node:child_process'
 import {join} from 'node:path'
 import {setTimeout as sleep} from 'node:timers/promises'
+import {waitForFocus} from './focus.mjs'
 import assert from 'node:assert/strict'
 const studio = process.env.STUDIO || '/Applications/DevEco-Studio.app/Contents'
 const WebSocket = createRequire(import.meta.url)(join(studio, 'tools/hvigor/hvigor/node_modules/ws'))
@@ -112,16 +113,12 @@ async function run() {
  await call('Runtime.enable')
  await call('Debugger.enable')
  await call('Runtime.runIfWaitingForDebugger')
- function assertFocus() {
-  const windows=shell('hidumper -s WindowManagerService -a "-a"')
-  const focus=windows.match(/Focus window:\s*(\d+)/)?.[1]
-  assert(focus && windows.split('\n').some(s=>s.includes('devprobe0') && s.trim().split(/\s+/).slice(2,4).join(':')===pid+':'+focus))
- }
+ const assertFocus=()=>waitForFocus(pid,()=>shell('hidumper -s WindowManagerService -a "-a"'))
  async function click() {
   for(let i=0; i<50 && !bound; ++i) await sleep(100)
   assert(bound,'no breakpoint')
   await sleep(1000)
-  assertFocus()
+  await assertFocus()
   if(failed) return
   clicked=true
   shell('uitest uiInput click 540 1667')
@@ -133,7 +130,7 @@ async function run() {
   if(profilePath) {
    if(!pausedProfile) {
     await call('Debugger.disable')
-    assertFocus()
+    await assertFocus()
     shell('uitest uiInput click 540 1667')
    }
    for(let i=0;i<30;i++) {
@@ -141,7 +138,7 @@ async function run() {
     await sleep(150)
    }
    if(pausedProfile) {
-    assertFocus()
+    await assertFocus()
     shell('uitest uiInput click 540 1667')
     await completed
     await sleep(400)

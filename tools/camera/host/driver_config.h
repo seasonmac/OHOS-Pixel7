@@ -43,6 +43,10 @@ static int configureRemote(const Remote &device, const uint8_t *ability, uint32_
         !sendCommand(device, Cam::CMD_CAMERA_DEVICE_GET_STREAM_OPERATOR, get, result)) return 103;
     auto stream = result.ReadRemoteObject();
     if (!stream) return 104;
+#ifdef HWL_DRIVER_BINDER
+    if (cameraProxy && (!device->IsProxyObject() || !stream->IsProxyObject())) return 121;
+    if (cameraProxy) printf("remote_device=1 remote_stream=1 index=%d\n", captureIndex);
+#endif
 #ifdef HWL_PREVIEW
     constexpr int32_t format = OHOS::GRAPHIC_PIXEL_FMT_YCRCB_420_SP;
 #else

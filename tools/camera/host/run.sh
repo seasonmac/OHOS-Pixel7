@@ -15,6 +15,13 @@ if [[ ${HWL_DRIVER_REPEAT:-0} == 1 ]]; then
     [[ ${HWL_PREVIEW:-0} == 1 && $driver == driver && ${HWL_CP2A_DRIVER:-0} == 0 ]]
     driver=driver-repeat
 fi
+launcher=
+run_driver="LD_LIBRARY_PATH=/vendor/lib64:/system/lib64/chipset-sdk-sp:/system/lib64/chipset-sdk:/system/lib64/platformsdk timeout -k 1 15 ./probe $driver"
+if [[ ${HWL_DRIVER_BINDER:-0} == 1 ]]; then
+    [[ $driver == driver-repeat ]]
+    launcher=camera-pair
+    run_driver='chmod 700 camera-pair && timeout -k 1 20 ./camera-pair pair'
+fi
 frames=1
 graphic=24
 if [[ ${HWL_PREVIEW:-0} == 1 ]]; then mode=synthetic; fi
@@ -33,10 +40,13 @@ hdc list targets -v |awk -v s="$serial" '$1==s && $2=="USB" && $3=="Connected"{o
 test "$(phone 'param get ohos.boot.hardware' |tr -d '[:space:]')" = panther
 phone 'sha256sum /system/lib64/chipset-sdk-sp/libhdf_host.z.so' |grep '^5d2ee26242ea481df6ddd261ed326c72b5cb91e81fff79d9898188587fb7010f '
 phone 'sha256sum /vendor/lib64/libcamera_host_service_1.0.z.so' |grep '^b9987448b91eb4c42969bc588c32adf42b0593479d70b1d06dcf09dd2387166b '
+if [[ -n $launcher ]]; then
+    phone 'sha256sum /vendor/lib64/liballocator_service_1.4.z.so' |grep '^e522fef19bcb945f1d90f52d268fe72cd52e6ca549d6b4cbf5f239ebb0250782 '
+fi
 dir=$(phone 'umask 077; mktemp -d /data/local/tmp/camhost.XXXXXXXX')
 [[ $dir =~ ^/data/local/tmp/camhost\.[a-zA-Z0-9]{8}$ ]]
-trap 'phone "cd $dir && rm -f probe camera_host_config.hcb $vdi && cd / && rmdir $dir && echo REMOVED" |grep -qx REMOVED' EXIT
-for file in probe camera_host_config.hcb "$vdi"; do
+trap 'phone "cd $dir && rm -f probe camera_host_config.hcb $vdi $launcher && cd / && rmdir $dir && echo REMOVED" |grep -qx REMOVED' EXIT
+for file in probe camera_host_config.hcb "$vdi" $launcher; do
     hash=$(shasum -a256 "$out/$file" |cut -d' ' -f1)
     hdc -t "$serial" file send "$out/$file" "$dir/$file"
     phone "sha256sum $dir/$file"|grep "^$hash "
@@ -49,8 +59,8 @@ unset LD_LIBRARY_PATH LD_PRELOAD
 before=\$(pidof camera_service)
 cat /proc/sys/kernel/random/boot_id
 test ! -e /vendor/lib64/$vdi
-timeout -k 1 15 ./probe $mode
-LD_LIBRARY_PATH=/vendor/lib64:/system/lib64/chipset-sdk-sp:/system/lib64/chipset-sdk:/system/lib64/platformsdk timeout -k 1 15 ./probe $driver
+if test -z \"$launcher\"; then timeout -k 1 15 ./probe $mode; fi
+$run_driver
 test ! -e /vendor/lib64/$vdi
 test \"\$before\" = \"\$(pidof camera_service)\"
 echo CLEAN" | tee "$out/host.log"
@@ -77,6 +87,10 @@ if [[ $driver == driver-capture ]]; then
     for id in 0 1; do
         grep -qx "driver_capture=$id callbacks=3 surface_events=1 nv21=matched returned=1 detached=1" "$out/host.log"
     done
+fi
+if [[ -n $launcher ]]; then
+    python3 -B "$(dirname "$0")/check_ipc.py" "$out/host.log"
+    exit 0
 fi
 grep -qx 'callbacks=replaced released=2 unsolicited=0' "$out/host.log"
 grep -qx 'VDI_OK version=1 cameras=2 closed=1' "$out/host.log"

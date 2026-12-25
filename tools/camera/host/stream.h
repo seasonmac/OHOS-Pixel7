@@ -111,7 +111,10 @@ static int preview(Preview::ICameraHostVdi *host, const std::string &id, Preview
             sequence->synthetic = synthetic;
             if (frames != 8 || !nv21) return 73;
             uint8_t debug = 1, mute = OHOS_CAMERA_MUTE_MODE_SOLID_COLOR_BLACK;
+            const bool dfxOnly = synthetic && id == "1";
+            std::vector<uint8_t> noMute;
             if (!ability->addEntry(OHOS_CONTROL_VIDEO_DEBUG_SWITCH, &debug, 1) ||
+                (dfxOnly && !OHOS::Camera::MetadataUtils::ConvertMetadataToVec(ability, noMute)) ||
                 !ability->addEntry(OHOS_CONTROL_MUTE_MODE, &mute, 1) ||
                 !OHOS::Camera::MetadataUtils::ConvertMetadataToVec(ability, request.captureSetting_) ||
                 op->Capture(10, request, true) != Preview::INVALID_ARGUMENT) return 80;
@@ -119,7 +122,11 @@ static int preview(Preview::ICameraHostVdi *host, const std::string &id, Preview
             request.captureSetting_.clear();
             if (!ability->updateEntry(OHOS_CONTROL_MUTE_MODE, &mute, 1) ||
                 !OHOS::Camera::MetadataUtils::ConvertMetadataToVec(ability, request.captureSetting_)) return 81;
-            if (synthetic && id == "1") request.enableShutterCallback_ = false;
+            if (dfxOnly) {
+                if (noMute.empty() || noMute.size() >= request.captureSetting_.size()) return 82;
+                request.captureSetting_.swap(noMute);
+                request.enableShutterCallback_ = false;
+            }
             printf("repeat_settings=%s bytes=%zu mute_rejected=1\n", id.c_str(), request.captureSetting_.size());
             if (id == "0") {
                 if (!sequence->Run(11, 3, request) || !sequence->Run(12, 5, request)) return 74;

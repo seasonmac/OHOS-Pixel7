@@ -35,6 +35,9 @@ public:
 
     int OnRemoteRequest(uint32_t code, MessageParcel &data, MessageParcel &, OHOS::MessageOption &) override
     {
+#ifdef HWL_DRIVER_BINDER
+        if (cameraProxy) printf("remote_event=%u sender=%d\n", code, OHOS::IPCSkeleton::GetCallingUid());
+#endif
         if (data.ReadInterfaceToken() != Cam::IStreamOperatorCallback::GetDescriptor() ||
             data.ReadInt32() != capture || data.ReadUint32() != 1 || terminal.load()) return -1;
         if (code == Cam::CMD_STREAM_OPERATOR_CALLBACK_ON_CAPTURE_ERROR) {

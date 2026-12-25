@@ -322,3 +322,27 @@ HWL_BURST=1 HWL_REPEAT=1 HWL_CP2A_DRIVER=1 HWL_BRIDGE=1 HWL_PREVIEW=1 HWL_CONFIG
 ```
 
 原厂版本只完成离线构建。验收要求 16 帧 HWL 请求、缓冲归还、传输、快门与 Surface 时间戳逐一吻合，排除合成数据。真实输入不从 Surface 回读像素，不保存图像。每次打开最多 8 帧，仍需验证实际传感器出帧、连续预览帧率和 CameraKit 应用链路。
+
+## 37de4ab3 私有 Binder 双进程预览
+
+OHOS 7.0.0.39、6.1.162，使用 gnss01 的系统库、相机 HDI 驱动和显示分配器。测试只在两个独立进程所在的私有 binderfs 中注册对象。相机宿主 UID 3028，客户端 UID 1000。先完成 GetVersion 1.0、SetCallback，再查询两路 ID、能力和设备。远端设备、流、分配器、调用方身份和回调事件次序均须匹配。
+
+初次在私有环境中没有系统服务管理器，分配器查询 SA 5100 超时。直接返回本地分配器时，显示库注册死亡通知出现空指针，测试进程崩溃。最终通过两端交换系统 AllocatorStub 并建立 AllocatorProxy 修复，保留真实分配器及远端生命周期。这个解析入口仅编入测试探针。实际系统分配器服务的发现路径没有改动。
+
+使用上文生成的 camera_host_config.hcb 及对应头文件，复测命令如下。
+
+```sh
+d=out/trio2/camera-ipc02
+mkdir -p "$d"
+cp out/trio2/camera-config01/camera_host_config.hcb "$d/"
+HWL_PREVIEW=1 bash tools/camera/vdi/build.sh out/trio2/driver-ref "$d"
+HWL_PREVIEW=1 HWL_DRIVER_BINDER=1 bash tools/camera/host/build.sh out/trio2/driver-ref "$d"
+for n in 1 2 3; do
+    HWL_PREVIEW=1 HWL_DRIVER_BINDER=1 HWL_DRIVER_REPEAT=1 bash tools/camera/host/run.sh "$serial" "$d" || break
+    cp "$d/host.log" "$d/pass$n.log"
+done
+```
+
+pass1.log 至 pass3.log 的宿主和客户端 PID 分别为 11798/11799、11849/11850、11898/11899。每轮 lcam001 第三帧取消并续提五帧，lcam002 连续八帧。共 48 帧 640×480 合成 NV21，回调来自 UID 3028，时间戳、内容和归还均通过。两端正常退出，私有挂载清理，原 camera_service PID 962 不变。
+
+另见 normal/result.log。单进程预览回归使用 HWL_PREVIEW=1、HWL_BURST=1、HWL_REPEAT=1。后摄默认请求含 MUTE_OFF，前摄只带调试项，均收到八次时间戳回调，黑帧静音请求仍被拒绝。未连接物理传感器，未向全局服务发布设备，CameraKit 应用链路待测。

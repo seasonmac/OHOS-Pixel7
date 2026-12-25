@@ -164,8 +164,13 @@ bool DefaultPreviewSetting(unsigned camera, const std::vector<uint8_t> &settings
     OHOS::Camera::MetadataUtils::ConvertVecToMetadata(bytes, ability);
     const uint8_t diagnostic = 1, mute = OHOS_CAMERA_MUTE_MODE_OFF;
     bytes.clear();
-    return ability && ability->addEntry(OHOS_CONTROL_VIDEO_DEBUG_SWITCH, &diagnostic, 1) &&
-        ability->addEntry(OHOS_CONTROL_MUTE_MODE, &mute, 1) &&
+    if (!ability || !ability->addEntry(OHOS_CONTROL_VIDEO_DEBUG_SWITCH, &diagnostic, 1) ||
+        !OHOS::Camera::MetadataUtils::ConvertMetadataToVec(ability, bytes)) return false;
+    // Start(nullptr) and UpdateFrameMuteSettings with no mute tag leave
+    // only the DFX switch. WithCapture separately enforces device mute.
+    if (bytes == settings) return true;
+    bytes.clear();
+    return ability->addEntry(OHOS_CONTROL_MUTE_MODE, &mute, 1) &&
         OHOS::Camera::MetadataUtils::ConvertMetadataToVec(ability, bytes) && bytes == settings;
 }
 

@@ -7,8 +7,20 @@
 
 namespace Cam = OHOS::HDI::Camera::V1_0;
 using OHOS::MessageParcel;
+#ifdef HWL_DRIVER_BINDER
+#include <ipc_skeleton.h>
+#include <sys/socket.h>
+static OHOS::sptr<OHOS::IRemoteObject> cameraProxy;
+#endif
+
 static bool dispatch(HdfDeviceObject &device, int code, MessageParcel &data, MessageParcel &reply)
 {
+#ifdef HWL_DRIVER_BINDER
+    if (cameraProxy) {
+        OHOS::MessageOption option;
+        return cameraProxy->SendRequest(code, data, reply, option) == 0;
+    }
+#endif
     HdfDeviceIoClient client {};
     client.device = &device;
     auto *input = ParcelToSbuf(&data);
@@ -52,6 +64,11 @@ static int enumerate(HdfDeviceObject &device, bool configure, unsigned capture, 
     return 0;
 }
 
+#ifdef HWL_DRIVER_BINDER
+#include "host_init.h"
+#include "private_ipc.h"
+#endif
+
 static int driverProbe(bool configure = false, unsigned capture = 0, bool real = false)
 {
     if (unshare(CLONE_NEWNS) || mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr)) return 20;
@@ -68,6 +85,10 @@ static int driverProbe(bool configure = false, unsigned capture = 0, bool real =
     int rc = (*entry)->Bind(&device);
     printf("driver_bind=%d\n", rc);
     if (rc || !device.service || !device.service->Dispatch) return 30;
+#ifdef HWL_DRIVER_BINDER
+    if (privateServer) rc = serveCamera(device);
+    else
+#endif
     rc = enumerate(device, configure, capture, real);
     (*entry)->Release(&device);
     if (!rc) puts("DRIVER_OK cameras=2 released=1");

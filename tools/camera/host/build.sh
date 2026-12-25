@@ -22,6 +22,25 @@ if [[ ${HWL_PREVIEW:-0} == 1 ]]; then
     flags+=(-DHWL_PREVIEW)
     preview_libs+=(chipset-sdk-sp/libsurface.z.so chipset-sdk/libbuffer_producer_sequenceable_1.0.z.so)
 fi
+if [[ ${HWL_DRIVER_BINDER:-0} == 1 ]]; then
+    [[ ${HWL_PREVIEW:-0} == 1 ]]
+    ohos=${CAMERA_OHOS_HEADERS:-out/p1-preset/live/ohos}
+    gen="$ohos/out/panther/gen/drivers/interface"
+    preview_libs+=(chipset-sdk-sp/libdisplay_buffer_proxy_1.0.z.so chipset-sdk-sp/libdisplay_buffer_proxy_1.4.z.so chipset-sdk-sp/libhdi.z.so)
+    for ver in 0 4; do
+        stub=libdisplay_buffer_stub_1.$ver.z.so
+        "$debugfs" -R "dump /lib64/$stub $tmp/$stub" "${VENDOR_IMG:-out/trio2/gnss01/vendor.img}"
+        libs+=("$tmp/$stub")
+    done
+    flags+=(-DHWL_DRIVER_BINDER -idirafter "$ohos/drivers/hdf_core/interfaces/inner_api/hdi"
+        -idirafter "$ohos/foundation/communication/ipc/interfaces/innerkits/ipc_core/include"
+        -idirafter "$ohos/drivers/hdf_core/adapter/uhdf2/ipc/include"
+        -idirafter "$gen" -idirafter "$gen/display/buffer"
+        "$src/private_allocator.cpp" -Wl,--export-dynamic-symbol=_ZN4OHOS3HDI7Display6Buffer4V1_010IAllocator3GetEb
+        -Wl,--export-dynamic-symbol=_ZN4OHOS3HDI7Display6Buffer4V1_410IAllocator3GetEb)
+    "$sdk/llvm/bin/clang" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" \
+        -std=c11 -O2 -Wall -Wextra -Werror "$src/binder_pair.c" -o "$out/camera-pair"
+fi
 for lib in ${preview_libs[@]+"${preview_libs[@]}"} platformsdk/libipc_single.z.so chipset-sdk-sp/libhdf_ipc_adapter.z.so chipset-sdk-sp/libhdf_utils.z.so chipset-sdk/libmetadata.z.so chipset-sdk-sp/libhdf_host.z.so chipset-sdk-sp/libc++.so chipset-sdk-sp/libutils.z.so; do
     path="$tmp/${lib##*/}"
     "$debugfs" -R "dump /system/lib64/$lib $path" "$img"

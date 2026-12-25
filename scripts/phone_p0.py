@@ -62,7 +62,7 @@ def install(img, part, inputs, entries, *, additions=()):
                 name = 'file'+str(len(commands))
                 (work/name).symlink_to(src.resolve())
                 # New files have no inode in the original reference.
-                if path not in NEW and path not in additions:
+                if path not in additions:
                     commands.append('rm '+dst)
                 commands.append(f'write {name} {dst}')
             label = 'label'+str(len(commands))
@@ -149,7 +149,7 @@ def assemble(out, module, root, manifest):
     result = {}
     for part in ('system','vendor'):
         img = out/(part+'.img')
-        install(img, part, overlay, entries)
+        install(img, part, overlay, entries, additions=NEW)
         result[part] = verify(img, part, entries, module)
     with zipfile.ZipFile(overlay/'system/app/com.ohos.medialibrary.MediaLibraryData/Media_Library_Ext.hap') as z:
         embedded = hashlib.sha256(z.read('libs/arm64-v8a/libmedialibrary_data_extension.z.so')).hexdigest()

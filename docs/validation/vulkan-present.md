@@ -243,3 +243,24 @@ done
 ```
 
 本机记录在 out/p2-alloc，正式样本为 edge1/test.log 和 edge2/test.log，fixed1 为单一宽度预试。clear、draw 为直接 DRM 回归，end.log 为清理与哈希检查，tests.log 为主机测试。正式测试程序 SHA-256 为 29c99b2a0dcdf3b699b3dc4d53f3729d424bd456a840ed2f31dd90299d2cbac3。离线检查另行注入像素错误、异常句柄、非零保留项、错误行跨度、进程失败、缺失释放、启动变化，七项均被拒绝。
+
+## linear01 离线图形镜像
+
+2026-12-25，基于现机 bus01，只更新系统 Vulkan ICD 与 vendor 分配器，未合入 HEVC 候选。构建树 foundation/graphic/graphic_2d/frameworks/vulkan_layers/swapchain_layer/swapchain_layer.cpp 第 521–524 行将格式 4 和 64 分别映射至 RGB_565 和 RGBA_1010102，和上节实际验证的接口一致。枚举的 HDR 色彩空间仍需单独验证。
+
+修复 P0 首次添加 libpanther_icd.so 的规则在增量构建中被复用导致的文件已存在错误。仅首次装入 P0 清单时使用 NEW，后续镜像对照原库哈希再替换。两份输入必须同时通过完整哈希校验。构建检查逻辑分区、内核与驱动、文件系统、目标库哈希、属主 0:0、模式 0644 和原 SELinux 标签，并校验 sparse super 的逻辑分区内容。
+
+```bash
+export PATH="/usr/local/opt/e2fsprogs/sbin:/usr/local/opt/e2fsprogs/bin:$PATH"
+python3 scripts/linear_incremental.py out/p1-peripherals/bus01 out/p1-rs/stock/lp.bin \
+    out/p1-kernel/link02 out/p2-gradient/run2/candidate.so out/p2-alloc/candidate.so out/p2-alloc/linear01
+(cd out/p2-alloc/linear01 && LC_ALL=C shasum -a 256 -c SHA256SUMS)
+```
+
+使用新输出目录。六份镜像独立校验通过。debugfs 再次提取两库与候选逐一匹配，libfcodec.z.so 仍是 bbd61bf5 开头的原库。init_boot 和两个 dlkm 镜像与 bus01 相同。记录在 out/p2-alloc/linear01/linear.json、SHA256SUMS，device_tested=false。本节只验证离线产物。启动、HDC、格式 4 和 64 的窗口合成、唤醒与重启仍未测。
+
+| 文件 | SHA-256 |
+|---|---|
+| system.img | ffbeaf24f62cd5e2d64a984ce10f04d229a2a8716fbf4449f6d717392b67f78b |
+| vendor.img | 617b946c799f26ef3637559888b2c98875ee073d3be07b52ac39c53b8d8b243d |
+| super.img | f7c097317784f2a6dc7d2aec0d1f989463c26df69b53c9b88c4711b8419634ee |

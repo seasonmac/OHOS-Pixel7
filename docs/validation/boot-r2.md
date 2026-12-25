@@ -35,3 +35,9 @@ UFS LUN、分区节点、启动完成参数、桌面、渲染服务、证书节�
 分区哈希。成功时 plan=0，不再写入。若重新部署完全相同的 r2 后成功位被清除，
 先确认开发机和应用正常，符合唯一允许的初始状态时可追加 --confirm。
 其他版本需重新验收。工具不会随每次开机运行，也不会对未知镜像确认成功。
+
+## 区分临时内核与分区内核
+
+只读复测命令为 `python3 -B tools/boot/compare_kernel.py "$serial" out/p1-kernel/r2/candidate/boot.img`。先比对 boot_a 的完整 SHA-256，再从 Android boot v3/v4 的 LZ4 内核中定位主内核 Linux notes，排除两个内嵌 vDSO 的 GNU notes。与当前 /sys/kernel/notes 比对，匹配返回 0，不匹配返回 1。该命令不会修改启动记录。
+
+启动 37de4ab3，boot_a 与 r2 存档一致，系统和厂商分区与 gnss01 一致。两边 uname 版本均为 6.1.162-android14-11-panther-ohos61，但存档内核 Build ID 为 4c898896903fe91d44e9ec99a07e2c63f8ffe8b4，运行内核为 8be82db71f537664d00f6619223d7449f6d24716。A 槽偏移 48 的四字节为 02 0c 00 00。当前启动不证明存档内核已正常启动，未设置成功位。记录见 out/trio2/health05/live.log 和 kernel.log。

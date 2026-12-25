@@ -74,7 +74,16 @@ if [ "$mode" = --janeiro ]; then
     fi
 fi
 rc=0
-LD_LIBRARY_PATH=/vendor/panther /vendor/panther/linker64 "$PWD/../hwl" $mode 2>&1 &
+if [ -f ../probe ]; then
+    test "$mode" = --janeiro
+    chmod 700 ../probe
+    mv ../libpanther_camera_vdi.z.so .
+    chmod 644 libpanther_camera_vdi.z.so
+    unset LD_LIBRARY_PATH
+    ../probe session 2>&1 &
+else
+    LD_LIBRARY_PATH=/vendor/panther /vendor/panther/linker64 "$PWD/../hwl" $mode 2>&1 &
+fi
 probe=$!
 sleep 2
 if [ -r /proc/$probe/wchan ]; then

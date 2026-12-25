@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -11,6 +12,21 @@ from tools.gnss.hdi.configure import check_extension
 
 
 class CameraHost(unittest.TestCase):
+    def test_session_and_channel(self):
+        with TemporaryDirectory() as tmp:
+            sources = ['vdi/test_session.cpp']
+            # Darwin lacks AF_UNIX SOCK_SEQPACKET. Run the transport test
+            # against OHOS itself using tools/camera/bridge/test-device.sh.
+            if sys.platform.startswith('linux'):
+                sources.append('bridge/test_channel.cpp')
+            for source in sources:
+                with self.subTest(source=source):
+                    exe = Path(tmp)/'client'
+                    subprocess.run([os.getenv('CXX', 'c++'), '-std=c++17', '-pthread', '-Wall', '-Wextra',
+                                    '-Werror', 'tools/camera/' + source, '-o', exe],
+                                   check=True, timeout=60)
+                    subprocess.run([exe], check=True, timeout=10)
+
     def test_callback_lifetime(self):
         with TemporaryDirectory() as tmp:
             exe = Path(tmp)/'callback'

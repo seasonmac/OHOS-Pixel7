@@ -21,6 +21,10 @@ if [[ ${HWL_MAPPER:-0} == 1 ]]; then
     [[ ${HWL_SESSION:-0} == 1 ]]
     extra+=(-DHWL_MAPPER)
 fi
+if [[ ${HWL_BRIDGE:-0} == 1 ]]; then
+    [[ ${HWL_MAPPER:-0} == 1 && ${HWL_JANEIRO:-0} == 1 && ${HWL_GXP:-0} == 1 && ${HWL_CONFIGURE:-0} == 0 ]]
+    extra+=(-DHWL_BRIDGE)
+fi
 if [[ ${HWL_CONFIGURE:-0} == 1 ]]; then
     [[ ${HWL_MAPPER:-0} == 1 ]]
     extra+=(-DHWL_CONFIGURE)
@@ -57,6 +61,9 @@ with tarfile.open(sys.argv[1]) as archive:
         raise ValueError('incomplete CP2A runtime')
 CHECK
 files=(hwl runtime.tar)
+if [[ ${HWL_BRIDGE:-0} == 1 ]]; then
+    files+=(bridge/probe bridge/libpanther_camera_vdi.z.so)
+fi
 if [[ ${HWL_COMPILER:-0} == 1 ]]; then
     "$ndk/toolchains/llvm/prebuilt/$host/bin/aarch64-linux-android35-clang" -O2 -Wall -Wextra -Werror \
         -fPIC -shared -Wl,-z,defs,-soname,libandroid.so tools/camera/hwl_sharedmem.c -o "$d/compiler/libandroid.so"
@@ -123,3 +130,4 @@ if [[ ${HWL_MAPPER:-0} == 1 ]]; then checks+=(--mapper); fi
 if [[ ${HWL_CONFIGURE:-0} == 1 ]]; then checks+=(--configure); fi
 if [[ ${HWL_FRAME:-0} == 1 ]]; then checks+=(--frame); fi
 python3 tools/camera/hwl.py "$d/hwl.log" "${mode:-${3:-}}" ${checks[@]+"${checks[@]}"}
+if [[ ${HWL_BRIDGE:-0} == 1 ]]; then python3 tools/camera/bridge/check.py "$d/hwl.log"; fi

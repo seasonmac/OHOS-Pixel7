@@ -149,7 +149,7 @@ int enumerate_hwl(void *provider, void *expected_base);
 int collect_factory_stack(void);
 int start_factory_sampler(void);
 int hwl_private_binder;
-#ifdef HWL_COMPILER
+#if defined(HWL_COMPILER) || defined(HWL_BRIDGE)
 #define HWL_TIMEOUT 45
 #else
 #define HWL_TIMEOUT 15

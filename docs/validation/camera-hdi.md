@@ -185,3 +185,20 @@ out/trio2/host-probe/host.log 中版本 1，ID 0 与 1 各 129 字节。用设�
 - 当前只在查询时采样设备状态。完成枚举后，三个设备及其 sysfs 节点都消失且父目录可读，才通知不可用。未在真机拔除传感器，未实现后台监听或恢复通知。主机八线程并发、重入和释放测试通过。
 - 启动 082f6bd3，第二个隔离进程载入 /vendor/lib64/libcamera_host_service_1.0.z.so，私有挂载 camera_host_config.hcb 和 VDI。降权后使用 driverDesc 的 Bind，返回 0。调用实际 Dispatch，命令 2 返回 lcam001 和 lcam002，命令 3 各返回 129 字节。解码位置、朝向、有效阵列、640×480 流和格式通过，随后执行 Release。系统 camera_service 的 PID 未改变。回调注册在 VDI 层独立测试，未通过远程 HDI 发送回调对象。
 - 此探针只测进程内分发，不调用需要真实设备管理器的 Init，也不注册服务。未打开相机、读取帧或使用麦克风。下一步是通过真实设备和流对象接通 CP2A 会话、请求及缓冲区归还，再验证 CameraKit。不能将进程内枚举结果计为应用预览。
+
+### VDI 打开与关闭 CP2A 会话
+
+2026-12-26，启动 082f6bd3，6.1.162。上节的隔离驱动分发测试仍然单独运行。这里以 OHOS 原生探针调用 VDI 的 OpenCamera，使用 fork 前建立的私有 SOCK_SEQPACKET 通道，把请求发给原有隔离环境内的 Bionic 工作进程。两端各自持有文件描述符 198，无监听套接字。工作进程校验 ID 在实际枚举结果中，创建 CameraDevice 并读取特征，只有原厂 CreateCameraDeviceSession 成功且返回有效指针才确认打开。关闭应答在会话和设备均析构后发送。通道异常时关闭连接，不重试不确定的请求。此路径不启用 HWL_CONFIGURE 或 HWL_FRAME。
+
+使用前述 CP2A 输入、已验证双路出帧记录和包含 camera_host_driver 编译依赖的头文件集。以下命令只适用于未加载 Janeiro/GXP 的正常启动，沿用前文的模块和重启清理要求。
+
+```bash
+bash tools/camera/vdi/build.sh out/trio2/driver-ref out/cp2a/bridge out/trio2/jan29.log
+bash tools/camera/host/build.sh out/trio2/driver-ref out/cp2a/bridge
+HWL_BRIDGE=1 HWL_MAPPER=1 HWL_SESSION=1 HWL_METADATA=1 HWL_CL_SEGMENTER=1 \
+  HWL_GXP=1 HWL_JANEIRO=1 HWL_EDGE_RUNTIME=1 HWL_LOCAL_SENSOR=1 \
+  bash tools/camera/hwl.sh "$serial" out/cp2a --mali
+python3 -B tools/camera/bridge/check.py out/cp2a/hwl.log
+```
+
+实测日志 out/trio2/session01.log。两路均先拒绝无回调和无效 ID，原厂打开成功后 VDI 返回 0 和有效设备。持有期间重复打开返回 CAMERA_BUSY（-1），Close 返回 0，再次关闭为 CAMERA_CLOSED（-5）。工作进程已回收，两份宿主回调均释放，未产生帧请求。24 个 LWIS 节点恢复空闲，固件路径恢复。本次只允许一个活动会话，未实现流操作、设备参数和采集结果回调。进程间只传输命令和状态，不传图像。

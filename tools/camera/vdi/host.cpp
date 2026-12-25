@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <unistd.h>
 #include "callback_state.h"
+#include "session.h"
+#include "../bridge/channel.h"
 #include <memory>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -71,6 +73,51 @@ bool CheckSensors()
     return status == Sensors::Present;
 }
 
+panther::Session<sptr<ICameraDeviceVdiCallback>> session(panther::call);
+
+int32_t Status(panther::Result result)
+{
+    switch (result) {
+        case panther::Result::Ok: return NO_ERROR;
+        case panther::Result::Invalid: return INVALID_ARGUMENT;
+        case panther::Result::Busy: return CAMERA_BUSY;
+        case panther::Result::Closed: return CAMERA_CLOSED;
+        default: return DEVICE_ERROR;
+    }
+}
+
+class Device final : public ICameraDeviceVdi {
+public:
+    ~Device() override { Close(); }
+
+    int32_t Open(unsigned id, const sptr<ICameraDeviceVdiCallback> &cb)
+    {
+        return Status(session.Open(id, cb, token_));
+    }
+
+    int32_t Close() override { return Status(session.Close(token_)); }
+
+    int32_t GetStreamOperator(const sptr<IStreamOperatorVdiCallback> &,
+        sptr<IStreamOperatorVdi> &op) override
+    {
+        op = nullptr;
+        return METHOD_NOT_SUPPORTED;
+    }
+
+    int32_t UpdateSettings(const std::vector<uint8_t> &) override { return METHOD_NOT_SUPPORTED; }
+    int32_t SetResultMode(VdiResultCallbackMode) override { return METHOD_NOT_SUPPORTED; }
+    int32_t GetEnabledResults(std::vector<int32_t> &results) override
+    {
+        results.clear();
+        return METHOD_NOT_SUPPORTED;
+    }
+    int32_t EnableResult(const std::vector<int32_t> &) override { return METHOD_NOT_SUPPORTED; }
+    int32_t DisableResult(const std::vector<int32_t> &) override { return METHOD_NOT_SUPPORTED; }
+
+private:
+    uint64_t token_ = 0;
+};
+
 class Host final : public ICameraHostVdi {
 public:
     int32_t SetCallback(const sptr<ICameraHostVdiCallback> &cb) override
@@ -122,15 +169,33 @@ public:
         return INVALID_ARGUMENT;
     }
 
-    int32_t OpenCamera(const std::string &, const sptr<ICameraDeviceVdiCallback> &,
+    int32_t OpenCamera(const std::string &id, const sptr<ICameraDeviceVdiCallback> &cb,
         sptr<ICameraDeviceVdi> &device) override
     {
-        device = nullptr;
-        return METHOD_NOT_SUPPORTED;
+        if (!cb || (id != "0" && id != "1") ||
+            std::none_of(std::begin(records), std::end(records), [&](const Record &r) { return id == r.id; })) {
+            return INVALID_ARGUMENT;
+        }
+        if (device != nullptr) {
+            return CAMERA_BUSY;
+        }
+        if (!CheckSensors()) {
+            return DEVICE_ERROR;
+        }
+        // Allocate before the request. Failure cannot leave a worker session behind.
+        sptr<Device> candidate = new (std::nothrow) Device();
+        if (!candidate) {
+            return INSUFFICIENT_RESOURCES;
+        }
+        const int32_t rc = candidate->Open(id[0] - '0', cb);
+        if (rc == NO_ERROR) {
+            device = candidate;
+        }
+        return rc;
     }
 
     int32_t SetFlashlight(const std::string &, bool) override { return METHOD_NOT_SUPPORTED; }
-    int32_t CloseAllCameras() override { return NO_ERROR; }
+    int32_t CloseAllCameras() override { return Status(session.CloseAll()); }
 };
 
 int Create(HdfVdiBase *base)
@@ -151,9 +216,11 @@ int Destroy(HdfVdiBase *base)
 {
     auto &host = reinterpret_cast<VdiWrapperCameraHost *>(base)->module;
     if (host) {
+        const int32_t rc = host->CloseAllCameras();
         callbacks.Reset();
         host->DecStrongRef(base);
         host = nullptr;
+        return rc == NO_ERROR ? HDF_SUCCESS : HDF_FAILURE;
     }
     return HDF_SUCCESS;
 }

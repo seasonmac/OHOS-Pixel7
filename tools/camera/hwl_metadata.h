@@ -2,6 +2,9 @@
 #pragma once
 #include <camera/NdkCameraMetadataTags.h>
 #include <cstddef>
+#ifdef HWL_BRIDGE
+#include "bridge/channel.h"
+#endif
 #ifdef HWL_CONFIGURE
 #include "hwl_configure.h"
 #endif
@@ -101,7 +104,16 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
     auto wrapped = wrap(&provider);
     std::fprintf(stderr, "hwl wrapped valid=%d moved=%d\n", wrapped.ptr != nullptr, !provider);
     if (!wrapped.ptr || provider) return 32;
+#ifdef HWL_BRIDGE
+    if (!panther::connected()) return 80;
+    for (;;) {
+        panther::Packet req {};
+        if (!panther::receive(req) || req.op != 1 || req.status) return 81;
+        unsigned id = req.id;
+        if (ids.size() != 2 || (ids[0] != id && ids[1] != id)) return 82;
+#else
     for (unsigned id : ids) {
+#endif
         void *device = nullptr;
         int rc = create(wrapped.ptr, id, &device);
         std::fprintf(stderr, "hwl device id=%u rc=%d valid=%d\n", id, rc, device != nullptr);
@@ -118,6 +130,10 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
             rc = open_session(device, &session);
             std::fprintf(stderr, "hwl session id=%u rc=%d valid=%d\n", id, rc, session != nullptr);
             if (rc || !session) result = 38;
+#ifdef HWL_BRIDGE
+            if (!result && (!panther::sendPacket({panther::magic, 1, id, 1}) ||
+                !panther::receive(req) || req.op != 2 || req.id != id || req.status)) result = 83;
+#endif
 #ifdef HWL_CONFIGURE
             if (!result) result = configure(hal, session, id);
 #endif
@@ -136,6 +152,13 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
         destroy_device(device);
         std::fprintf(stderr, "hwl device released id=%u result=%d\n", id, result);
         if (result) return result;
+#ifdef HWL_BRIDGE
+        if (!panther::sendPacket({panther::magic, 2, id, 1})) return 84;
+        char next;
+        auto n = recv(panther::socketFd, &next, 1, MSG_PEEK);
+        if (!n) break;
+        if (n < 0) return 85;
+#endif
     }
     return 0;
 }

@@ -94,6 +94,8 @@ int32_t Status(panther::Result result)
         case panther::Result::Invalid: return INVALID_ARGUMENT;
         case panther::Result::Busy: return CAMERA_BUSY;
         case panther::Result::Closed: return CAMERA_CLOSED;
+        case panther::Result::Denied: return NO_PERMISSION;
+        case panther::Result::Unsupported: return METHOD_NOT_SUPPORTED;
         default: return DEVICE_ERROR;
     }
 }
@@ -165,6 +167,36 @@ bool DefaultPreviewSetting(unsigned camera, const std::vector<uint8_t> &settings
     return ability && ability->addEntry(OHOS_CONTROL_VIDEO_DEBUG_SWITCH, &diagnostic, 1) &&
         ability->addEntry(OHOS_CONTROL_MUTE_MODE, &mute, 1) &&
         OHOS::Camera::MetadataUtils::ConvertMetadataToVec(ability, bytes) && bytes == settings;
+}
+
+using DeviceCallback = sptr<ICameraDeviceVdiCallback>;
+using panther::DeviceState;
+
+// HCameraService::UpdateMuteSetting sends a single byte tag in a (1,1)
+// metadata container. Compare locally encoded bytes, never decode user input.
+bool MatchMute(const std::vector<uint8_t> &settings, uint8_t mode)
+{
+    auto metadata = std::make_shared<OHOS::Camera::CameraMetadata>(1, 1);
+    std::vector<uint8_t> bytes;
+    return metadata->addEntry(OHOS_CONTROL_MUTE_MODE, &mode, 1) &&
+        OHOS::Camera::MetadataUtils::ConvertMetadataToVec(metadata, bytes) && bytes == settings;
+}
+
+bool NotifyTimestamp(uint64_t token, uint64_t shutter)
+{
+    if (!shutter || shutter > INT64_MAX) return false;
+    DeviceCallback cb;
+    session.WithDevice(token, [&](DeviceState &device, const DeviceCallback &current) {
+        if (device.ShouldNotify(shutter)) cb = current;
+        return Result::Ok;
+    });
+    if (!cb) return true; // Not subscribed, or closed by a preceding callback.
+    const int64_t timestamp = static_cast<int64_t>(shutter);
+    auto metadata = std::make_shared<OHOS::Camera::CameraMetadata>(1, sizeof(timestamp));
+    std::vector<uint8_t> bytes;
+    return metadata->addEntry(OHOS_SENSOR_INFO_TIMESTAMP, &timestamp, 1) &&
+        OHOS::Camera::MetadataUtils::ConvertMetadataToVec(metadata, bytes) && !bytes.empty() &&
+        !cb->OnResult(shutter, bytes);
 }
 #endif
 
@@ -308,6 +340,9 @@ public:
         return Status(result);
     }
 
+#ifdef HWL_PREVIEW
+#include "device.inc"
+#else
     int32_t UpdateSettings(const std::vector<uint8_t> &) override { return METHOD_NOT_SUPPORTED; }
     int32_t SetResultMode(VdiResultCallbackMode) override { return METHOD_NOT_SUPPORTED; }
     int32_t GetEnabledResults(std::vector<int32_t> &results) override
@@ -317,6 +352,7 @@ public:
     }
     int32_t EnableResult(const std::vector<int32_t> &) override { return METHOD_NOT_SUPPORTED; }
     int32_t DisableResult(const std::vector<int32_t> &) override { return METHOD_NOT_SUPPORTED; }
+#endif
 
 private:
     uint64_t token_ = 0;

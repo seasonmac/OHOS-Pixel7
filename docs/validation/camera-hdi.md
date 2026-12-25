@@ -273,3 +273,9 @@ HWL_REPEAT=1 HWL_BURST=1 HWL_PREVIEW=1 bash tools/camera/host/run.sh "$serial" "
 repeat1.log 至 repeat3.log 三轮均通过。ID 0 在第三次快门回调中取消，结束计数 3，重新请求完成 5 帧。ID 1 关闭快门通知，Surface 收到 8 次事件，逐帧核验内容和时间戳。默认请求为 247 字节，拒绝静音黑帧请求以免输出真实图像。线程回收和驱动释放通过。single.log 和 burst.log 覆盖原有非重复路径。
 
 仅支持每次打开最多 8 帧、单路 640×480。原厂 HWL 重复请求仅做构建检查，仍需验证传感器到 Surface、非默认设置、结果回调和系统 CameraKit 应用预览。
+
+## 37de4ab3 结果订阅与静音
+
+沿用上一节命令，改用 d=out/trio2/result01。两次真机回环见 first.log 和 second.log。ID 0 订阅 PER_FRAME，ID 1 订阅 ON_CHANGED。每个 ID 收到 8 次 OnResult，逐帧核对回调时间、单项 OHOS_SENSOR_INFO_TIMESTAMP 的 INT64 值和 Surface 消费时间，取消订阅后结果列表为空。第一次开发测试错误地将 INT64 写为类型号 3，在首帧失败，改用系统头文件的 META_TYPE_INT64 后通过。
+
+仅在预览版提供时间戳。单项 MUTE_OFF 设置可用，SOLID_COLOR_BLACK 返回不支持并阻断后续请求，直至解除静音。此处使用合成帧，尚未验证物理传感器时间戳、其他结果标签和系统应用预览。

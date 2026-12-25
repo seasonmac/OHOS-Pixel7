@@ -5,7 +5,21 @@
 #include <utility>
 
 namespace panther {
-enum class Result { Ok, Invalid, Busy, Closed, Failed };
+enum class Result { Ok, Invalid, Busy, Closed, Failed, Unsupported, Denied };
+
+struct DeviceState {
+    bool blocked = false;
+    bool timestamps = false;
+    bool onChange = false;
+    uint64_t last = 0;
+
+    bool ShouldNotify(uint64_t shutter)
+    {
+        if (blocked || !timestamps || !shutter || (onChange && shutter == last)) return false;
+        last = shutter;
+        return true;
+    }
+};
 
 // CP2A owns a single HWL pipeline until device close. A logical release
 // drops the stream ID but cannot reconfigure that same pipeline.
@@ -104,6 +118,14 @@ public:
     }
 
     template<class Action>
+    Result WithDevice(uint64_t token, Action action)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!active_ || token != generation_) return Result::Closed;
+        return action(device_, active_);
+    }
+
+    template<class Action>
     Result WithPreview(uint64_t token, Action action)
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -116,6 +138,7 @@ public:
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!active_ || token != generation_ || !stream_) return Result::Closed;
+        if (device_.blocked) return Result::Denied;
         return action(preview_, id_, stream_);
     }
 
@@ -146,6 +169,7 @@ private:
         if (closing_) closing_(generation_);
         bool ok = request_(2, id_);
         preview_ = {};
+        device_ = {};
         std::swap(previousStream, stream_);
         std::swap(previous, active_); // release callback after unlocking
         return ok ? Result::Ok : Result::Failed;
@@ -159,5 +183,6 @@ private:
     Callback active_{};
     StreamCallback stream_{};
     Preview preview_;
+    DeviceState device_;
 };
 } // namespace panther

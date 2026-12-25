@@ -64,6 +64,9 @@ if [[ $mode == synthetic* ]]; then
     done
 fi
 if [[ $mode == synthetic-repeat ]]; then
+    for id in 0 1; do
+        grep -qx "timestamp_results=$id count=8 disabled=1" "$out/host.log"
+    done
     grep -qx 'surface_events=8 shutter=off' "$out/host.log"
     test "$(grep -c '^repeat_settings=.* mute_rejected=1$' "$out/host.log")" = 2
     test "$(grep -c '^repeat_' "$out/host.log")" = 6

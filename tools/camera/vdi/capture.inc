@@ -53,6 +53,10 @@
         }
         int32_t first = callback->OnCaptureStarted(capture, info.streamIds_);
         int32_t stamp = info.enableShutterCallback_ ? callback->OnFrameShutter(capture, info.streamIds_, shutter) : 0;
+        if (!NotifyTimestamp(token_, shutter)) {
+            callback->OnCaptureError(capture, {{id, UNKNOWN_ERROR}});
+            return DEVICE_ERROR;
+        }
         int32_t last = callback->OnCaptureEnded(capture, {{id, 1}});
         return first || stamp || last ? DEVICE_ERROR : NO_ERROR;
     }
@@ -100,7 +104,8 @@ private:
             // Never call the client with a session or repeater lock held.
             ++frames;
             if ((frames == 1 && callback->OnCaptureStarted(capture, info.streamIds_)) ||
-                (info.enableShutterCallback_ && callback->OnFrameShutter(capture, info.streamIds_, shutter))) {
+                (info.enableShutterCallback_ && callback->OnFrameShutter(capture, info.streamIds_, shutter)) ||
+                !NotifyTimestamp(token_, shutter)) {
                 failed = true;
                 break;
             }

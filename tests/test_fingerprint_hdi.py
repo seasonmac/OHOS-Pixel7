@@ -57,3 +57,52 @@ class HdiPropertyProbe(unittest.TestCase):
                                  {'goodix-display', 'fp-display', 'SHA256SUMS', 'linker64'})
                 self.assertIn('libgf_hal.so', items)
                 self.assertFalse(items & {'libfingerprint_auth_proxy_2.0.z.so', 'libhdi.z.so', 'libutils.z.so'})
+
+    def test_private_factory_and_late_ipc_linkage(self):
+        for path in (TOOLS/'clang++', TRIO/'cp3a-fp/SHA256SUMS',
+                     Path(os.getenv('FP_DRIVER_HEADERS', TRIO/'driver-ref')),
+                     Path(os.getenv('FP_OHOS_HEADERS', ROOT/'out/p1-preset/live/ohos')),
+                     Path(os.getenv('FP_HDI_GEN', TRIO/'reference/out/panther/gen/drivers/interface/fingerprint_auth')),
+                     Path(os.getenv('SYSTEM_IMG', ROOT/'out/p2-meta/images/system.img')),
+                     Path(os.getenv('DEBUGFS', '/usr/local/opt/e2fsprogs/sbin/debugfs'))):
+            if not path.exists():
+                self.skipTest(f'needs local build input {path.name}')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)/'bind'
+            subprocess.run(['bash', 'tools/fingerprint/hdi/build-bind.sh', TRIO, work],
+                           cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+            bootstrap = work/'fp-bind'
+            service = work/'panther-service.so'
+            dispatch = work/'panther-dispatch.so'
+
+            def elf(file, *args):
+                return subprocess.check_output([TOOLS/'llvm-readelf', '--wide', *args, file], text=True)
+
+            def needed(file):
+                return set(re.findall(r'Shared library: \[(.*?)\]', elf(file, '-d')))
+
+            self.assertEqual(needed(bootstrap), {'libc.so'})
+            self.assertEqual(needed(service), {'libc.so', 'libc++.so', 'libutils.z.so'})
+            self.assertEqual(needed(dispatch), needed(service) | {
+                'libipc_single.z.so', 'libhdf_ipc_adapter.z.so', 'libhdf_utils.z.so'})
+            self.assertIn('Library soname: [libfingerprint_auth_interface_service_2.0.z.so]',
+                          elf(service, '-d'))
+            for name in ('FingerprintAuthInterfaceImplGetInstance', 'PreparePantherSensor', 'PantherSensorStage'):
+                self.assertIn(name, elf(service, '--dyn-syms'))
+            symbols = elf(dispatch, '--dyn-syms')
+            for name in ('DispatchPantherProperty', 'ReadRemoteObject', 'ParcelToSbuf', 'HdfSbufRecycle'):
+                self.assertIn(name, symbols)
+            self.assertNotIn('fork', symbols)
+            self.assertNotIn('panther_read_sensor_info', symbols)
+            self.assertNotIn('IServiceManager', symbols)
+            # The generated static marshaller used via dlsym must be in
+            # the real client proxy, not in a locally invented implementation.
+            proxy = work/'link/libfingerprint_auth_proxy_2.0.z.so'
+            functions = subprocess.check_output([TOOLS/'llvm-nm', '-D', '--defined-only', proxy], text=True)
+            names = [line.split()[-1] for line in functions.splitlines() if '12GetProperty_' in line]
+            self.assertEqual(len(names), 1)
+            self.assertIn(names[0].encode() + b'\0', dispatch.read_bytes())
+            for name in ('/vendor/lib64/libfingerprint_auth_driver.z.so',
+                         '/vendor/lib64/libfingerprint_auth_stub_2.0.z.so'):
+                self.assertIn(name.encode() + b'\0', dispatch.read_bytes())

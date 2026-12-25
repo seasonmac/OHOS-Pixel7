@@ -5,7 +5,7 @@ export LC_ALL=C
 serial=${1:?USB serial}
 work=${2:?build-display output directory}
 mode=${3:-display}
-[[ $mode == display || $mode == hdi ]]
+[[ $mode == display || $mode == hdi || $mode == bind ]]
 phone() { hdc -t "$serial" shell "$1" |tr -d '\r'; }
 hdc list targets -v |awk -v s="$serial" '$1==s && $2=="USB" && $3=="Connected"{ok=1} END{exit !ok}'
 test "$(phone 'param get ohos.boot.hardware' |tr -d '[:space:]')" = panther
@@ -24,7 +24,7 @@ CHECK
 hash=$(shasum -a256 "$work/storage.tar" |cut -d' ' -f1)
 dir=$(phone 'umask 077; mktemp -d /data/local/tmp/fpdisplay.XXXXXXXX')
 [[ $dir =~ ^/data/local/tmp/fpdisplay\.[a-zA-Z0-9]{8}$ ]]
-trap 'phone "cd $dir && rm -f storage.tar *.so SHA256SUMS linker64 fp-display goodix-display fp-hdi && cd / && rmdir $dir && echo CLEAN" |grep -qx CLEAN' EXIT
+trap 'phone "cd $dir && rm -f storage.tar *.so SHA256SUMS linker64 fp-display goodix-display fp-hdi fp-bind && cd / && rmdir $dir && echo CLEAN" |grep -qx CLEAN' EXIT
 hdc -t "$serial" file send "$work/storage.tar" "$dir/storage.tar"
 extra=
 if [[ $mode == hdi ]]; then
@@ -40,6 +40,29 @@ rc=0
 timeout 10 ./fp-hdi discover || rc=$?
 echo discovery_exit=$rc
 test "$rc" = 0 || test "$rc" = 12'
+elif [[ $mode == bind ]]; then
+    for list in vendor system bind; do
+        while read -r expected path; do
+            phone "sha256sum $path" </dev/null |grep -Fx "$expected  $path"
+        done <"tools/fingerprint/hdi/$list.sha256"
+    done
+    for file in fp-bind panther-service.so panther-dispatch.so; do
+        binary=$(shasum -a256 "$work/$file" |cut -d' ' -f1)
+        hdc -t "$serial" file send "$work/$file" "$dir/$file"
+        phone "sha256sum $dir/$file" |grep "^$binary "
+    done
+    extra='chown 0:0 fp-bind panther-service.so panther-dispatch.so
+chmod 700 fp-bind panther-service.so panther-dispatch.so
+service=/vendor/lib64/libfingerprint_auth_interface_service_2.0.z.so
+before=$(sha256sum "$service")
+test "$(cat /sys/module/goodixfp/refcnt)" = 0
+rc=0
+timeout -k 1 40 ./fp-bind bind || rc=$?
+echo bind_exit=$rc
+test "$before" = "$(sha256sum "$service")"
+test "$(cat /sys/module/goodixfp/refcnt)" = 0
+echo system_unchanged=1
+test "$rc" = 0'
 fi
 phone "set -eu
 cd $dir
@@ -70,4 +93,13 @@ if [[ $mode == hdi ]]; then
         echo 'Remote HDI not confirmed' >&2
         exit 12
     fi
+fi
+if [[ $mode == bind ]]; then
+    for marker in 'bind_rc=0 stage=2' 'list_rc=0 stage=3' 'property_rc=0 stage=4' \
+        'driver_released=1' 'private_mount_released=1 rc=0' 'FP_BIND_PROPERTY_OK' \
+        'bind_exit=0' 'system_unchanged=1'; do
+        grep -Fxq "$marker" "$work/display.log"
+    done
+    test "$(grep -c '^sensorInfo=' "$work/display.log")" = 2
+    test "$(grep '^sensorInfo=' "$work/display.log" |sort -u |wc -l)" -eq 1
 fi

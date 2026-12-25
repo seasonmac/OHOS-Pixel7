@@ -288,3 +288,14 @@ bash tools/fingerprint/hdi/run-driver.sh "$serial" out/trio2/fp-driver01
 ```
 
 gnss01 共核对七个库。HCB 未声明指纹宿主、模块或服务，hdf_devhost.cfg 也缺宿主。启动 37de4ab3，设备上驱动、服务端 stub 和服务库摘要均匹配，驱动版本 1，生命周期和工厂符号来源检查通过。现有工厂使用示例执行器，未调用 Bind 或工厂，goodixfp 引用数保持 0。见 out/trio2/fp-driver01/audit.log 和 live.log。接入时还需真实可信执行器信息、注册回调和认证指令，不能直接把示例服务发布到系统。
+
+## 37de4ab3 驱动绑定及属性分发
+
+7.0.0.39、6.1.162。使用新目录构建，指定唯一设备 serial。
+
+```sh
+bash tools/fingerprint/hdi/build-bind.sh out/trio2 out/trio2/fp-bind01
+bash tools/fingerprint/run-display.sh "$serial" out/trio2/fp-bind01 bind
+```
+
+out/trio2/fp-bind01/{device,display}.log 记录 CP3A Goodix 显示类型 7。仅在子进程挂载命名空间中将示例工厂替换为只读属性服务。系统驱动 Bind、Dispatch 获取执行器列表、代理查询 SENSOR_INFO 均返回 0，传感器几何信息与原厂查询一致。驱动和挂载已释放，系统库哈希未变，goodixfp 引用数为 0。未注册全局服务，未执行录入或认证。还需对接可信执行器和 UserAuth。

@@ -32,5 +32,24 @@ $(cat tools/video/wake-device.sh)" >>"$out/run.log"
     done
     echo "completed $round"
 done
+if [[ ${VIDEO_SOAK:-0} == 1 ]]; then
+    phone "cd $dir || exit 1
+$(cat tools/video/sample.sh)
+for n in \$(seq 1 31); do
+    test \"\$(pidof org.panther.devprobe)\" = \"\$p\"
+    test \"\$(pidof av_codec_service)\" = \"\$codec\"
+    sample loop-\$n
+    grep VmRSS /proc/\$codec/status
+    test \$n = 31 || sleep 10
+done
+echo DONE" >"$out/loop.log"
+    grep -qx DONE "$out/loop.log"
+    app=$(sed -nE '1s/^pid=([0-9]+) codec=[0-9]+$/\1/p' "$out/loop.log")
+    [[ "$app" =~ ^[0-9]+$ ]]
+    phone "hilog -x -P $app -T DevVideo" >"$out/events.log"
+    for n in $(seq 1 31); do
+        hdc -t "$target" file recv "$dir/loop-$n.jpeg" "$out/loop-$n.jpeg" >/dev/null
+    done
+fi
 phone 'cat /proc/sys/kernel/random/boot_id' >>"$out/run.log"
 bash tools/video/release.sh "$target" >>"$out/run.log"

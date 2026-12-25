@@ -258,3 +258,24 @@ python3 scripts/hevc_incremental.py out/p1-peripherals/bus01 out/p1-rs/stock/lp.
 | super.img | 20bd82f4e380db9ff58d1ea896ec872a426685dda8057b6dd471322fc83c6618 |
 
 vendor、init_boot、system_dlkm、vendor_dlkm 与 bus01 的哈希均相同。产物位于本机 out/p2-fcodec/hevc01，hevc.json 记录 device_tested=false。未刷写，尚需验证启动、HDC、重启前后服务可见库、ArkUI HEVC 及 AVC 播放。
+
+## hdr01 五轮唤醒后持续播放
+
+2026-12-25，Pixel 7 panther，OHOS 7.0.0.39，6.1.162，启动 e9782723。使用上述静音 24 秒 AVC 1080p30 DevProbe，签名包 SHA-256 为 `8826edffe4be4a015510b567ffd814b10e5f935d7ffb60ff052d48e1c0381b18`。确认无同名应用后安装专用测试包，设备息屏，Wi-Fi 已连接，准备好 `out/wifi/resolve`。每次使用新目录，结束卸载本次测试包。
+
+```bash
+d=out/p2-video/hdr01-long02
+VIDEO_SOAK=1 bash tools/video/wake.sh "$serial" "$d"
+python3 tools/video/check_wake.py "$d"
+python3 tools/video/check_loop.py "$d"
+```
+
+每轮锁屏后检查暂停、MFC 中断停止，唤醒后检查网关应答，显式拉回前台两次取图。第五轮后继续播放，约每 10.5 秒记录焦点、截图、硬解设备、解码日志、中断和两个进程的 RSS。逐秒回调必须连续，最大间隔不得超过 2 秒。日志和截图位于 `out/p2-video/hdr01-long01/`、`out/p2-video/hdr01-long02/` 下的 run.log、loop.log、events.log 和 *.jpeg。
+
+首轮 5/5 恢复，持续 315.43 秒，13 次回绕，31/31 色区匹配，最大进度回调间隔 1.101 秒，分段 MFC-0 为 29.58–31.33 次/秒。应用 RSS 196452 → 196460 KiB，服务 17932 → 16216 KiB。首轮运行中修改脚本导致收尾命令解析失败，退出清理及卸载成功，events.log 单独采集。另取 post.log 追加到 run.log，确认同次启动、同一解码服务、零实例且未持有 video6。首轮没有释放计时。
+
+第二轮用固定脚本重装重测。**唤醒续播未通过**。第 3 次拉回窗口 172 后焦点正确，但 resumed、playing 和下一次 before 均停在 paused，MFC 中断一直为 16435。两张截图的取样 RGB 均为 (238,13,237)，与暂停时第 19 秒一致。events.log 从 13:28:12.433 暂停到 13:28:37.737 才再次出现 keep=true，随后收到 started。第 4 轮才恢复。现有日志不能区分窗口生命周期分发与播放器问题，下一步跟踪 Ability 前后台、窗口焦点和页面显隐回调的顺序。
+
+单独调用 tools.video.check_loop.playback_segment(Path('out/p2-video/hdr01-long02')) 检查第 5 次拉回后的连续播放。315.56 秒，13 次回绕，31/31 色区匹配，最大回调间隔 1.103 秒，MFC-0 为 29.90–31.12 次/秒。应用 RSS 196296 → 196304 KiB，服务首尾均为 18184 KiB。停止后第 1 秒实例归零并释放 video6。测试包卸载后恢复息屏，HDC 和渲染服务 PID 未变，未发现新增 DevProbe 崩溃或 MFC、Mali 故障记录。
+
+完整检查仍要求五轮全部通过。以上只覆盖静音本地 AVC、显式拉回和色区抽样，不证明音画同步、逐帧流畅度、自动恢复或长时无泄漏。

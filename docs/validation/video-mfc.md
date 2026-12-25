@@ -279,3 +279,18 @@ python3 tools/video/check_loop.py "$d"
 单独调用 tools.video.check_loop.playback_segment(Path('out/p2-video/hdr01-long02')) 检查第 5 次拉回后的连续播放。315.56 秒，13 次回绕，31/31 色区匹配，最大回调间隔 1.103 秒，MFC-0 为 29.90–31.12 次/秒。应用 RSS 196296 → 196304 KiB，服务首尾均为 18184 KiB。停止后第 1 秒实例归零并释放 video6。测试包卸载后恢复息屏，HDC 和渲染服务 PID 未变，未发现新增 DevProbe 崩溃或 MFC、Mali 故障记录。
 
 完整检查仍要求五轮全部通过。以上只覆盖静音本地 AVC、显式拉回和色区抽样，不证明音画同步、逐帧流畅度、自动恢复或长时无泄漏。
+
+### hdr01 唤醒生命周期追踪
+
+同一启动 e9782723，重新构建同片源静音 HAP，SHA-256 为 `d3f977e4e67a3542c4ccc3d2ccda1f12d95f1b9128b750e330a0d5286361fab9`。仅增加 UIAbility、WindowStage 和页面显隐日志，沿用 onPageShow 续播。按上节准备后运行以下命令，每组使用不同目录。
+
+```bash
+d=out/p2-video/life01/b
+bash tools/video/wake.sh "$serial" "$d"
+python3 tools/video/check_wake.py "$d"
+python3 tools/video/lifecycle.py "$d"
+```
+
+2026-12-25，life01/a 至 d 共 20/20 轮通过，40 张图均匹配，四组均在停止后第 1 秒检查时释放。未复现此前的第 3 轮卡住，原故障仍开放。run.log 共 11 次报告 10106101（另一 Ability 正在启动），均有实际续播。此前卡住的那一轮 aa 返回成功，不能据此判断播放状态。
+
+a 组只记录回调。b、c、d 组另在设备端记下 aa 调用前和末次截图后的时间，从 lifecycle.log 提取其间事件。15 次从命令前到窗口 ACTIVE 中位 415 ms，页面显示 447 ms，Ability 前台 451 ms，播放器 started 470 ms（394–508 ms）。窗口激活早于页面显示 16–57 ms，页面显示至 started 为 11–43 ms。onNewWant 有 9 次早于 started，6 次晚于 started，不能依赖两者的固定顺序。回调延迟不能代表首帧呈现。下次失败时对照这四个时间点和 MFC 计数，区分窗口获焦但页面未显示、页面显示后播放未启动和已启动无画面。

@@ -31,6 +31,7 @@ struct Playback {
   }
 
   onPageShow(): void {
+    hilog.info(0x1200, 'DevLife', 'show')
     this.keep(true)
     if (this.previous >= 0) {
       this.player.start()
@@ -38,6 +39,7 @@ struct Playback {
   }
 
   onPageHide(): void {
+    hilog.info(0x1200, 'DevLife', 'hide')
     this.player.pause()
     this.keep(false)
   }

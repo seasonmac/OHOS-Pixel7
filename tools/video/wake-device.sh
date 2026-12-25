@@ -50,11 +50,13 @@ case "$step" in
         power-shell wakeup
         sleep 3
         sample awake
+        date "+launch $round %H:%M:%S.%3N"
         aa start -b org.panther.devprobe -a EntryAbility --ps probe video
         sleep 2
         sample resumed
         sleep 4
         sample playing
+        date "+observed $round %H:%M:%S.%3N"
         ;;
 esac
 echo "done $round $step"

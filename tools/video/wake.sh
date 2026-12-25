@@ -32,6 +32,9 @@ $(cat tools/video/wake-device.sh)" >>"$out/run.log"
     done
     echo "completed $round"
 done
+app=$(sed -nE 's/^state=AWAKE app=([0-9]+) .*/\1/p' "$out/run.log" | head -1)
+[[ "$app" =~ ^[0-9]+$ ]]
+phone "hilog -x -P $app -T DevLife,DevVideo" >"$out/lifecycle.log"
 if [[ ${VIDEO_SOAK:-0} == 1 ]]; then
     phone "cd $dir || exit 1
 $(cat tools/video/sample.sh)

@@ -29,7 +29,30 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  private trace(event: string): void {
+    if (this.page === 'pages/Playback') {
+      hilog.info(0x1200, 'DevLife', '%{public}s', event)
+    }
+  }
+
+  onNewWant(want: Want): void {
+    this.trace('want')
+  }
+
+  onForeground(): void {
+    this.trace('foreground')
+  }
+
+  onBackground(): void {
+    this.trace('background')
+  }
+
   onWindowStageCreate(stage: window.WindowStage): void {
+    if (this.page === 'pages/Playback') {
+      stage.on('windowStageEvent', (event: window.WindowStageEventType) => {
+        this.trace('stage=' + event.toString())
+      })
+    }
     stage.loadContent(this.page, (err) => {
       hilog.info(0x1200, 'DevProbe', 'load status=%{public}d', err.code || 0)
     })

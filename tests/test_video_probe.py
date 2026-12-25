@@ -10,6 +10,29 @@ class PlaybackTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 phase(pixel)
 
+    def test_arkui_codec_must_match_every_sample(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from tools.video.check import check
+        log = 'pid=12 codec=34\n'
+        for i in range(7):
+            log += (f'capture={i+1}\n{i*4} 0\nVmRSS: 1024 kB\n356: {i*120} 0 0 0 0 0 0 0 MFC-0\n'
+                    'DEC Normal, HEVC Encoded Stream\nfd -> /dev/video6\n'
+                    f'time 12 13 I A/DevVideo: position={i*4%24}\n'
+                    'time 34 35 I FCodec: PantherMFC decoded 60 1920x1080\nsuccess: snapshot display\n')
+        log += 'keep=false DevVideo: paused keep=true DevVideo: started DevVideo: position=1\nDONE\n'
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            (path/'run.log').write_text(log)
+            with patch('tools.video.check.subprocess.check_output', side_effect=list(map(bytes, COLORS+COLORS[:1]))):
+                self.assertEqual(len(check(path, 'HEVC')), 7)
+            with self.assertRaisesRegex(ValueError, 'MFC'):
+                check(path)
+            (path/'run.log').write_text(log.replace('HEVC', 'H264', 1))
+            with self.assertRaisesRegex(ValueError, 'MFC'):
+                check(path, 'HEVC')
+
     def test_cycle(self):
         log = 'capture=7 keep=false DevVideo: paused keep=true DevVideo: started DevVideo: position=3'
         rows = [(i*4, i*120, 100, i*4 % 24, i % 6) for i in range(7)]

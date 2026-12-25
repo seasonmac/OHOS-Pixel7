@@ -1,4 +1,4 @@
-# Pixel 7 应用内 AVC 硬解
+# Pixel 7 应用内 AVC 与 HEVC 硬解
 
 2026-12-25，OpenHarmony 7.0.0.39，6.1.162，optical02，启动 81ef725f。独立 DevProbe 调试 HAP 使用 ArkUI Video，未修改 OHBili。片源是 1920×1080、30 fps、24 秒、720 帧的本地 H.264 SDR 文件，带 B 帧，只有视频轨。测试片 SHA-256 为 9a50768b536ed6ab720d9a1602687c2f81ee90d4e70d7f4524d639aad4f84453。每 4 秒改变背景，中间显示动态测试图。图像与日志在本地 out/p2-video。
 
@@ -179,3 +179,38 @@ done
 ```
 
 此验证没有经过正在运行的服务 IPC、播放器和屏幕合成。服务包与现机 libav_codec_service.z.so 的哈希不同，不能据此认定现机服务、ArkUI 上屏或重启回归已通过。服务器正式重编和部署仍待进行。
+
+### ArkUI Video 真机 HEVC 对照与恢复
+
+2026-12-25，Pixel 7，bus01，OpenHarmony 7.0.0.39，内核 6.1.162，启动 6ad134d8。已在用户授权的临时挂载窗口内验证系统服务 IPC、ArkUI Video 和实际屏幕合成。当前手机已恢复原库，仍不支持此 HEVC 片源。记录目录为本机 out/p2-fcodec/live。
+
+| 阶段 | 现机结果 | 证据 |
+|---|---|---|
+| 原库 | 进程 10437 报 5400106，video/hevc 无可用解码器，MFC 实例为零 | before.log |
+| 临时库 | 服务 11369 读取 51e30e07 开头的候选库。应用 10843 收到时长 24 秒、开始播放和连续进度，内核记录 1920×1080 HEVC | mount4.log、hevc1/run.log |
+| AVC 回归 | 同一服务，进程 11413 播放 H.264，内核记录 H264，前后台切换通过 | avc1/run.log |
+| 再次播放 HEVC | 应用 11913 睡眠时暂停，唤醒后未自动获得焦点。显式拉回前台后原进程从 4 秒继续，循环与再次前后台切换通过 | sleep.log、resume.log、hevc3/run.log |
+| 恢复原库 | 解除挂载，服务 12847 与系统路径均读回 bbd61bf5 开头的原库，挂载记录消失。同一 HEVC HAP 进程 12317 再次报 5400106 | restore.log、after.log |
+
+用上文闭合 GOP 的 HEVC Main 片和原始 AVC 片，签名后从 HAP 提取 resources/rawfile/avc.mp4 分别核对 SHA-256 为 8aad14dc 和 9a50768b 开头的片源。每轮 7 张截图均在测试窗口前台采集，校验画面色块、应用进度、服务日志、服务持有 /dev/video6、硬件编码格式和中断计数。最后一张在 Home 暂停、回到前台继续后采集。颜色编号依次为红、绿、蓝、黄、品红、青，从 0 开始。
+
+| 记录 | 色块顺序 | 前六次采样间 MFC-0 中断/秒 | 应用 RSS 范围 KiB |
+|---|---|---:|---:|
+| hevc1 | 2 3 4 5 0 1 3 | 30.49 | 195200–195836 |
+| avc1 | 0 1 2 3 4 5 1 | 29.97 | 194104–195920 |
+| hevc3 | 1 2 4 5 0 1 3 | 30.50 | 195256–196136 |
+
+睡眠复测用 power-shell suspend，3 秒后 power-shell wakeup，电源状态为 AWAKE → SLEEP → AWAKE。DevVideo 在 09:32:30.016 暂停。唤醒后等待 8 秒仍暂停，焦点窗口为 3，测试窗口为 180。hevc2 因未获焦点退出，未采集其他应用截图。用原 aa start 命令恢复焦点后，09:32:59.512 继续播放，09:32:59.602 报 position=4。不能认定唤醒自动恢复通过。
+
+**复测方法**。在已部署候选库的版本上，使用本文开头的 DevProbe 流程，分别传入 HEVC 和 AVC 片源。先核对 /proc/服务PID/root/system/lib64/libfcodec.z.so 哈希。每轮以新目录捕获，HEVC 指定流类型，AVC 保留默认值。休眠轮在开始播放 4 秒后执行上述电源操作并核对焦点。若未自动恢复，记录状态后用 aa start 拉回前台，再采样。以下命令可离线复核本次结果。
+
+```bash
+d=out/p2-fcodec/live
+python3 tools/video/check.py --stream HEVC "$d/hevc1"
+python3 tools/video/check.py "$d/avc1"
+python3 tools/video/check.py --stream HEVC "$d/hevc3"
+```
+
+**挂载与恢复记录**。首次在 shell 视图临时挂载后新服务仍读取原库，哈希检查触发回退，见 mount3.log。第二次在编解码服务所在挂载命名空间对单个文件做 bind，预设 300 秒回退，重启服务后核对新进程实际路径。测试结束主动解除挂载并重启服务，核对哈希和挂载记录，确认硬解实例归零、临时目录和本次安装的包均已移除，恢复息屏。media_service PID 968 不变。未修改系统分区。对照检查 libav_codec_service.z.so，服务器包与手机文件的可执行段逐字节相同，四个 PT_LOAD 段覆盖范围内只有节表偏移和 GNU build ID 共 17 字节不同，完整文件仍有调试数据等差异。
+
+本次只验证短时无声 SDR 测试片，中断频率不能推算实际呈现帧率。未验收正式服务器镜像、重启持久性、长播、音画同步、Main10、HDR 或 OHBili 的 HEVC 通路。

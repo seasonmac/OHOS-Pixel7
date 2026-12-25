@@ -1,8 +1,8 @@
-"""Cross-check silent AVC playback with MFC evidence and the rendered color phases."""
+"""Cross-check silent AVC or HEVC playback with MFC evidence and the rendered color phases."""
 from pathlib import Path
 import re
 import subprocess
-import sys
+import argparse
 
 COLORS = [(255,0,0), (0,255,0), (0,0,255), (255,255,0), (255,0,255), (0,255,255)]
 
@@ -19,7 +19,8 @@ def phase(rgb):
     return matches[0]
 
 
-def check(path):
+def check(path, stream='H264'):
+    require(stream in ('HEVC', 'H264'), 'unsupported MFC stream')
     log = (path/'run.log').read_text()
     require(log.rstrip().endswith('DONE') and 'playback failed' not in log, 'incomplete')
     start, *blocks = log.split('capture=')
@@ -28,7 +29,7 @@ def check(path):
     rows = []
     for i, block in enumerate(blocks, 1):
         lines = block.splitlines()
-        require(int(lines[0]) == i and 'DEC Normal, H264 Encoded Stream' in block and
+        require(int(lines[0]) == i and f'DEC Normal, {stream} Encoded Stream' in block and
                 ' -> /dev/video6' in block and 'success: snapshot display' in block, 'MFC or image missing')
         uptime = float(lines[1].split()[0])
         irq = sum(map(int, lines[3].split()[1:9]))
@@ -59,4 +60,8 @@ def validate(rows, log):
 
 
 if __name__ == '__main__':
-    print(check(Path(sys.argv[1])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--stream', choices=['H264', 'HEVC'], default='H264')
+    parser.add_argument('path', type=Path)
+    args = parser.parse_args()
+    print(check(args.path, args.stream))

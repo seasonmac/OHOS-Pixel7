@@ -44,3 +44,25 @@ python3 tools/graphics/present/hdr_check.py "$d"
 ```
 
 本机 out/p2-hdr/buffer 下各组 render.log、drm.log、frame.jpeg，另有 hlg-errors.log、live.log、end.log。out/p2-hdr/summary.log 为检查结果，当前预期非零退出。第一版测试程序三次在 vkEnumerateDeviceExtensionProperties 附近崩溃，见 out/p2-hdr/crash.log。移除约 65 KiB 固定栈数组，按扩展数在堆上分配后，窗口预试和六组正式测试均未再出现该崩溃。收尾时测试包已卸载，RenderService 981 保持，HDC 和 Wi-Fi 在线，手机息屏。
+
+## 10 位缓冲区元数据隔离验证
+
+2026-12-25，仍为上述 linear01，启动 0203e741。补查产品源码发现，0031 在 panther 上直接读写每个 SurfaceBufferImpl 的 metaDataCache_，不会进入 VDI 的元数据方法。WriteToMessageParcel 传递的是句柄与原始几何信息，新对象缺少原来的缓存。原版隔离对照能复现 HAP 的底层错误码。是否足以解释 HAP 的全部失败，仍需整机验证。
+
+[0079](../../patches/0079-panther-hdr-metadata.patch) 在 0031 后应用。只为 panther 新分配、无预留项的 RGBA_1010102 句柄追加一个带版本标记的 memfd。沿用已有的句柄序列化与释放路径。共享页固定 4096 字节，按键单独发布，键 1–4 每项最多 248 字节，键 5 最多 3064 字节。超长写入返回错误，旧值不变。空值和删除分开表示。共享键绕过旧的写缓存，防止另一对象删除后，原对象重写相同值被错误跳过。其他键和未标记句柄仍用本地缓存。
+
+| 真机测试 | 对照 | 候选 |
+|---|---|---|
+| 同进程两个 SurfaceBufferImpl，经系统 MessageParcel 序列化再读取，三轮 | 格式 12 和 34 均为 0/0 个预留项，读键 3 返回 40602000 | 格式 12 不变。格式 34 为 1 FD 和 1 整数，五键全部匹配。双向删除、同值重写、混合列表和释放原对象后读取均通过 |
+| 两进程真实 GBM 分配，分配前 fork，经 SCM_RIGHTS 发送 DMA-BUF 和共享页，三轮 | 未跑原版 | 1080×2292 格式 34，五键上限写入、越界拒绝、反向删除与空值、禁止截断、错误标记拒绝、释放后两个 FD 关闭均通过 |
+
+第一项使用产品头文件、SDK 23 和真机动态库，直接将原版或修改后的 SurfaceBufferImpl 编入独立程序。第二项直接测试补丁中的共享页和真实 GBM，未经过 Binder。两项均用测试字节验证传递，未验证 HDR 载荷语义。未安装系统库，未重启服务。尚未测 Binder 跨进程完整链路、并发高负载、应用沙箱、合成和面板。每次访问需要映射和解除映射，需实测开销。写入中进程死亡可能使该键不可用，读取会有限重试后报错。普通 HAP 六组原始失败结果不变。
+
+复测时在仓库根目录执行。第一个源码目录为 linear01 的 OHOS 树或其 surface_static.ninja 及 surface_buffer_impl.cpp 编译依赖快照，第二个为相同产品的预编译 libc++ 头和 out/panther/packages/phone/system/lib64 运行库根所在的 OHOS 树。输出目录须为新目录。
+
+```bash
+bash tools/graphics/present/metadata_ipc.sh "$serial" out/hdr-ipc-repeat
+python3 tools/graphics/present/metadata_parcel.py "$serial" out/p2-meta/vendor-src out/p2-fcodec/ohos out/hdr-parcel-repeat
+```
+
+证据在本机 out/p2-meta/run1/test.log、out/p2-meta/repro/parcel.log。复测程序 SHA-256 对照 1a881855a828642bfe6220811becff4c199591573b1667a5e9c196acf589e059，候选 6ba3af696df6dd27c574d4409a8e8a03b6f2cdf59e609ae64fb4cdf39ff20db2。

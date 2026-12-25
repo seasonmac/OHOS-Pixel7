@@ -1,0 +1,244 @@
+--- a/surface/src/surface_buffer_impl.cpp
++++ b/surface/src/surface_buffer_impl.cpp
+@@ -14,6 +14,7 @@
+  */
+ 
+ #include "surface_buffer_impl.h"
++#include "buffer_handle_utils.h"
+ 
+ #include <cinttypes>
+ #include <dlfcn.h>
+@@ -30,13 +31,13 @@
+ #include "v1_2/display_buffer_type.h"
+ #include "v1_4/include/idisplay_buffer.h"
+ 
++#include "panther_metadata.h"
+ namespace OHOS {
+ namespace {
+ using IDisplayBufferSptr = std::shared_ptr<OHOS::HDI::Display::Buffer::V1_4::IDisplayBuffer>;
+ static IDisplayBufferSptr g_displayBuffer;
+ 
+-// Panther GBM has no handle metadata operations. Retain local annotations
+-// for the lifetime of this SurfaceBuffer; they are not shared across IPC.
++// Panther still needs local storage for untagged buffers and non-HDR keys.
+ static bool UseLocalMetadata()
+ {
+     static const bool local = system::GetParameter("ohos.boot.hardware", "") == "panther";
+@@ -264,6 +265,10 @@
+         dRet = displayBuffer->AllocMem(info, handle_);
+     }
+     if (dRet == GRAPHIC_DISPLAY_SUCCESS && handle_ != nullptr) {
++        if (UseLocalMetadata() && handle_->format == GRAPHIC_PIXEL_FMT_RGBA_1010102 &&
++            !PantherMetadata::Attach(handle_)) {
++            BLOGW("Panther HDR metadata unavailable, keeping local storage");
++        }
+         dRet = displayBuffer->RegisterBuffer(*handle_);
+         if (dRet != GRAPHIC_DISPLAY_SUCCESS && dRet != GRAPHIC_DISPLAY_NOT_SUPPORT) {
+             BLOGE("AllocMem RegisterBuffer Failed with %{public}d", dRet);
+@@ -794,6 +799,9 @@
+         return GSERROR_NOT_INIT;
+     }
+ 
++    if (UseLocalMetadata() && key <= PantherMetadata::LAST && PantherMetadata::Tagged(*handle_)) {
++        return PantherMetadata::Page(*handle_).Write(key, &value) ? GSERROR_OK : GSERROR_HDI_ERROR;
++    }
+     if (enableCache && MetaDataCachedLocked(key, value)) {
+         return GSERROR_OK;
+     }
+@@ -828,6 +836,13 @@
+     if (handle_ == nullptr) {
+         return GSERROR_NOT_INIT;
+     }
++    if (UseLocalMetadata() && key <= PantherMetadata::LAST && PantherMetadata::Tagged(*handle_)) {
++        auto result = PantherMetadata::Page(*handle_).Read(key, &value);
++        if (result == PantherMetadata::Page::ABSENT) {
++            return GSERROR_NO_ENTRY;
++        }
++        return result == PantherMetadata::Page::FOUND ? GSERROR_OK : GSERROR_HDI_ERROR;
++    }
+     if (UseLocalMetadata()) {
+         auto it = metaDataCache_.find(key);
+         if (it == metaDataCache_.end()) {
+@@ -855,6 +870,20 @@
+         return GSERROR_NOT_INIT;
+     }
+     if (UseLocalMetadata()) {
++        if (PantherMetadata::Tagged(*handle_)) {
++            PantherMetadata::Page page(*handle_);
++            std::vector<uint32_t> shared;
++            for (uint32_t key = 1; key <= PantherMetadata::LAST; ++key) {
++                auto result = page.Read(key, nullptr);
++                if (result == PantherMetadata::Page::ERROR) {
++                    return GSERROR_HDI_ERROR;
++                }
++                if (result == PantherMetadata::Page::FOUND) {
++                    shared.push_back(key);
++                }
++            }
++            keys.insert(keys.end(), shared.begin(), shared.end());
++        }
+         for (const auto &entry : metaDataCache_) {
+             keys.push_back(entry.first);
+         }
+@@ -881,6 +910,9 @@
+     std::lock_guard<std::mutex> lock(mutex_);
+     if (handle_ == nullptr) {
+         return GSERROR_NOT_INIT;
++    }
++    if (UseLocalMetadata() && key <= PantherMetadata::LAST && PantherMetadata::Tagged(*handle_)) {
++        return PantherMetadata::Page(*handle_).Write(key, nullptr) ? GSERROR_OK : GSERROR_HDI_ERROR;
+     }
+     if (UseLocalMetadata()) {
+         metaDataCache_.erase(key);
+--- /dev/null
++++ b/surface/src/panther_metadata.h
+@@ -0,0 +1,149 @@
++// Pixel 7 GBM: one sealed-size page carried by the handle through MessageParcel.
++// Keys 1..5 are colorspace info/type, HDR type, static and dynamic metadata.
++#pragma once
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <vector>
++#include <cstdint>
++
++namespace OHOS::PantherMetadata {
++constexpr int32_t TAG = 0x504d4401;
++constexpr uint32_t LAST = 5;
++constexpr size_t PAGE_BYTES = 4096;
++constexpr int SEALS = F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL;
++
++inline bool Tagged(const BufferHandle& h)
++{
++    return h.format == GRAPHIC_PIXEL_FMT_RGBA_1010102 && h.reserveFds == 1 &&
++        h.reserveInts == 1 && h.reserve[1] == TAG;
++}
++
++// Only called on newly allocated, unregistered panther GBM handles.
++inline bool Attach(BufferHandle*& h)
++{
++    if (h->format != GRAPHIC_PIXEL_FMT_RGBA_1010102 || h->reserveFds || h->reserveInts || h->fd < 0) {
++        return false;
++    }
++    int fd = memfd_create("panther-hdr", MFD_CLOEXEC | MFD_ALLOW_SEALING);
++    if (fd < 0) {
++        return false;
++    }
++    if (ftruncate(fd, PAGE_BYTES) || fcntl(fd, F_ADD_SEALS, SEALS)) {
++        close(fd);
++        return false;
++    }
++    BufferHandle* next = AllocateBufferHandle(1, 1);
++    if (!next) {
++        close(fd);
++        return false;
++    }
++    *next = *h;
++    next->reserveFds = next->reserveInts = 1;
++    next->reserve[0] = fd;
++    next->reserve[1] = TAG;
++    h->fd = -1;
++    FreeBufferHandle(h);
++    h = next;
++    return true;
++}
++
++class Page {
++public:
++    explicit Page(const BufferHandle& h)
++    {
++        if (!Tagged(h)) {
++            return;
++        }
++        int fd = h.reserve[0];
++        struct stat st {};
++        if (fcntl(fd, F_GET_SEALS) != SEALS || fstat(fd, &st) || st.st_size != PAGE_BYTES) {
++            return;
++        }
++        void* ptr = mmap(nullptr, PAGE_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++        if (ptr != MAP_FAILED) {
++            data_ = static_cast<uint32_t*>(ptr);
++        }
++    }
++    Page(const Page&) = delete;
++    Page& operator=(const Page&) = delete;
++    ~Page()
++    {
++        if (data_) {
++            munmap(data_, PAGE_BYTES);
++        }
++    }
++
++    // Even sequence = published. A dead writer cannot stall another slot or hang a reader.
++    bool Write(uint32_t key, const std::vector<uint8_t>* value)
++    {
++        if (!data_ || !key || key > LAST || (value && value->size() > Capacity(key))) {
++            return false;
++        }
++        auto slot = data_ + (key - 1) * WORDS;
++        for (int attempt = 0; attempt < RETRIES; ++attempt) {
++            uint32_t seq = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
++            if ((seq & 1) || !__atomic_compare_exchange_n(slot, &seq, seq + 1, false,
++                __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
++                continue;
++            }
++            // Store length + 1 to distinguish empty values from erased ones.
++            __atomic_store_n(slot + 1, value ? value->size() + 1 : 0, __ATOMIC_RELAXED);
++            if (value) {
++                auto bytes = reinterpret_cast<uint8_t*>(slot + 2);
++                for (size_t i = 0; i < value->size(); ++i) {
++                    __atomic_store_n(bytes + i, (*value)[i], __ATOMIC_RELAXED);
++                }
++            }
++            __atomic_store_n(slot, seq + 2, __ATOMIC_RELEASE);
++            return true;
++        }
++        return false;
++    }
++
++    enum Result { ERROR, ABSENT, FOUND };
++    Result Read(uint32_t key, std::vector<uint8_t>* out) const
++    {
++        if (!data_ || !key || key > LAST) {
++            return ERROR;
++        }
++        auto slot = data_ + (key - 1) * WORDS;
++        for (int attempt = 0; attempt < RETRIES; ++attempt) {
++            uint32_t seq = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
++            if (seq & 1) {
++                continue;
++            }
++            uint32_t size = __atomic_load_n(slot + 1, __ATOMIC_RELAXED);
++            if (size > Capacity(key) + 1) {
++                return ERROR;
++            }
++            std::vector<uint8_t> tmp;
++            if (size && out) {
++                tmp.resize(size - 1);
++                auto bytes = reinterpret_cast<uint8_t*>(slot + 2);
++                for (size_t i = 0; i < tmp.size(); ++i) {
++                    tmp[i] = __atomic_load_n(bytes + i, __ATOMIC_RELAXED);
++                }
++            }
++            __atomic_thread_fence(__ATOMIC_ACQUIRE);
++            if (seq == __atomic_load_n(slot, __ATOMIC_RELAXED)) {
++                if (size && out) {
++                    out->swap(tmp);
++                }
++                return size ? FOUND : ABSENT;
++            }
++        }
++        return ERROR;
++    }
++
++private:
++    static constexpr size_t WORDS = 64;
++    static constexpr int RETRIES = 128;
++    static constexpr size_t Capacity(uint32_t key)
++    {
++        return (key == LAST ? PAGE_BYTES - (LAST - 1) * WORDS * 4 : WORDS * 4) - 8;
++    }
++    uint32_t* data_ = nullptr;
++};
++}

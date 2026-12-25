@@ -46,3 +46,23 @@ class HdrSpaceTest(unittest.TestCase):
             subprocess.run(['c++', '-std=c++17', '-x', 'c++', '-', '-o', binary],
                            input=source, text=True, check=True)
             subprocess.run([binary], check=True)
+
+
+class HdrParcelTest(unittest.TestCase):
+    def test_reject_partial_or_unchanged_runs(self):
+        from tools.graphics.present.metadata_parcel import verify
+        old = 'format=12 reserve=0/0 read=40602000\n'
+        control = old + 'format=34 reserve=0/0 read=40602000\n'
+        candidate = (old + 'format=34 reserve=1/1 read=0\n'
+                     'parcel keys=5 mixed-list=ok erase=ok rewrite=ok owner-released=ok\n')
+        verify((control + candidate) * 3)
+        for log in (control * 6, (control + candidate) * 2, (candidate + control) * 3,
+                    (control + candidate.replace('1/1', '0/0')) * 3):
+            with self.assertRaises(ValueError):
+                verify(log)
+
+    def test_surface_patch_order(self):
+        series = (ROOT / 'patches/series').read_text().splitlines()
+        project = 'foundation/graphic/graphic_surface '
+        self.assertLess(series.index(project + '0031-surface-local-metadata.patch'),
+                        series.index(project + '0079-panther-hdr-metadata.patch'))

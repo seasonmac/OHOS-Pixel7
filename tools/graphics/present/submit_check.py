@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 from ..composer_trace import calls, timeline, inspect_gap
 from .check import need, stats
-from .pacing import check_run, panel_intervals
+from .pacing import ORDER, check_priority, check_run, panel_intervals
 
 
 def classify(data, prev, cur, pulse):
@@ -52,7 +52,39 @@ def scheduling(raw):
     return events
 
 
-def analyze(path, boot):
+def scheduling_rows(frames, cpu, sender, switches):
+    """Collect wake-to-run intervals without conditioning on a missed pulse."""
+    result = []
+    def record(stage, tid, wake, run):
+        if wake is None:
+            return
+        need(wake <= run, 'negative scheduling latency')
+        w = cpu[tid, wake, 'wake']
+        r = cpu[tid, run, 'run']
+        result.append(dict(stage=stage, tid=tid, wait=run-wake, wake_prio=w[0],
+                           run_prio=r[0] if r else None, target=w[1], core=r[1] if r else None))
+
+    for frame in frames:
+        for key in ('request', 'sleep'):
+            item = frame[key]
+            if item:
+                record(key, frame['tid'], item['wake'], item['run'])
+    for wake, run in switches:
+        if frames[0]['begin'] <= wake <= run <= frames[-1]['end']:
+            record('sender', sender, wake, run)
+    return result
+
+
+def summarize_wakes(rows):
+    return {stage: dict(wake=Counter(r['wake_prio'] for r in group),
+                        run=Counter(r['run_prio'] for r in group),
+                        delay=stats([r['wait'] for r in group]),
+                        over_10ms=sum(r['wait'] > 10000 for r in group))
+            for stage in ('sender', 'request', 'sleep')
+            if (group := [r for r in rows if r['stage'] == stage])}
+
+
+def analyze(path, boot, priority=None):
     raw = (path/'render.log').read_text()
     report, _ = check_run(path, '-wake-' in path.name, 0, boot, True)
     pid, = re.findall(r'^pid=(\d+)$', raw, re.M)
@@ -105,22 +137,37 @@ def analyze(path, boot):
             item['wake_cpu'] = cpu[tid, pulse+item['ready'], 'wake']
             item['run_cpu'] = cpu[tid, pulse+item['scheduled'], 'run']
         slow.append(item)
-    return dict(name=path.name, cpu_events=len(cpu), unknown_runs=sum(v is None for v in cpu.values()), ids=[host, *rs_sender], hz=hz, app=report, repeated=repeated, gaps=gaps, slow=slow)
+    wakes = []
+    if priority is not None:
+        need(cpu and check_priority(raw, rs_sender[0], priority) == rs_sender[1], 'wrong sender')
+        subset = frames[aligned[0]:aligned[-1]+1]
+        wakes = scheduling_rows(subset, cpu, rs_sender[1], data[2])
+        need({r['stage'] for r in wakes} == {'sender', 'request', 'sleep'}, 'missing wake class')
+    return dict(name=path.name, priority=priority, wakes=wakes, cpu_events=len(cpu), unknown_runs=sum(v is None for v in cpu.values()), ids=[host, *rs_sender], hz=hz, app=report, repeated=repeated, gaps=gaps, slow=slow)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
-    root = parser.parse_args().root
+    parser.add_argument('--inheritance', action='store_true')
+    args = parser.parse_args()
+    root = args.root
     before, after = [(root/f'{k}.log').read_text().splitlines()[:3] for k in ('before','after')]
     need(before == after and len(before) == 3, 'process change')
-    runs = [analyze(root/f'{i}-{mode}-hlg', before[0]) for i, mode in
-            enumerate(('steady','wake','wake','steady'), 1)]
+    if args.inheritance:
+        runs = [analyze(root/f"{i}-{label.replace('Next', 'Nice')}", before[0],
+                        110 if label.endswith('Next') else 120) for i, label in enumerate(ORDER, 1)]
+    else:
+        runs = [analyze(root/f'{i}-{mode}-hlg', before[0]) for i, mode in
+                enumerate(('steady','wake','wake','steady'), 1)]
     need(len({tuple(r['ids']) for r in runs}) == 1 and runs[0]['ids'][1] == before[1], 'identity change')
     slow = [item for r in runs for item in r['slow']]
     summary = dict(intervals=stats([v for r in runs for v in r['gaps']]),
                    sides=Counter(x['side'] for x in slow),
                    sender=Counter(x['phase'] for x in slow if x['side'] == 'sender'),
                    runnable=Counter(x['side'] for x in slow if 'ready' in x))
+    if args.inheritance:
+        summary['priorities'] = {prio: summarize_wakes([w for r in runs if r['priority'] == prio
+                                                       for w in r['wakes']]) for prio in (120, 110)}
     (root/'submit.json').write_text(json.dumps(dict(runs=runs, summary=summary), indent=2)+'\n')
     print(summary)

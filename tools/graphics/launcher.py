@@ -132,7 +132,24 @@ def parse(text, mode):
 
 
 if __name__ == '__main__':
-    rows = [parse((Path(sys.argv[1])/(run+'.log')).read_text(), int(run[1:]))
-            for run in ('a90','b60','c90')]
+    if sys.argv[2:] == ['--priority']:
+        rows = []
+        senders = set()
+        for run, target in [('a90',120), ('n90',110), ('m90',110), ('c90',120)]:
+            text = (Path(sys.argv[1])/(run+'.log')).read_text()
+            start, = re.findall(r'^PRIORITY (\d+) (\d+) (\d+)$', text, re.M)
+            restored, = re.findall(r'^PRIORITY_RESTORED (\d+) (\d+) (\d+)$', text, re.M)
+            require(start[2] == str(target) and restored == (*start[:2], '120') and
+                    text.index('PRIORITY ') < text.index('ROUND 1 ') < text.index('DONE\n') <
+                    text.index(f'PRIORITY_END {target}\n') < text.index('PRIORITY_RESTORED '), 'priority')
+            boot, = re.findall(r'^[0-9a-f-]{36}$', text, re.M)
+            row = parse(text[text.index(boot):], 90)
+            require(row['processes'][1] == start[0], 'RS changed')
+            senders.add(start[1])
+            rows.append(dict(**row, priority=target, sender=start[1]))
+        require(len(senders) == 1, 'sender changed')
+    else:
+        rows = [parse((Path(sys.argv[1])/(run+'.log')).read_text(), int(run[1:]))
+                for run in ('a90','b60','c90')]
     require(len({(r['boot'],r['processes'],r['brightness']) for r in rows}) == 1, 'series mismatch')
     print(json.dumps(rows, indent=2))

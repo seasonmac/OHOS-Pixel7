@@ -11,6 +11,7 @@ bundles=$(phone 'bm dump -a')
 [[ "$bundles" == *com.ohos.launcher* && "$bundles" != *org.panther.devprobe* ]]
 case ${PACE_COMPARE:-vsync} in
     priority|priority-reverse) trial=hlgNice; export PACE_PANEL=1 PACE_SAMPLE=1 ;;
+    inheritance) trial=hlgNice; export PACE_SUBMIT=1 PACE_PANEL=1 PACE_SAMPLE=1; PACE_COMPARE=priority ;;
     submit) trial=hlg; export PACE_SUBMIT=1 PACE_PANEL=1 PACE_SAMPLE=1 ;;
     depth) trial=hlg3 ;;
     vsync) trial=hlgNext ;;

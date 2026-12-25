@@ -72,3 +72,19 @@ class PresentSubmitTest(unittest.TestCase):
                     raw.replace('END 110', 'END 120'), raw.replace('SAMPLE 2', 'missing')):
             with self.assertRaises(ValueError):
                 check_priority(bad, '1038', 110)
+
+    def test_all_wakes_including_fast_and_missing_metadata(self):
+        from tools.graphics.present.submit_check import scheduling_rows, summarize_wakes
+        frames = [dict(tid='3', begin=10, end=30000, request=dict(wake=5, run=7),
+                       sleep=dict(wake=12, run=12013))]
+        cpu = {('3', 5, 'wake'): [120, 6], ('3', 7, 'run'): [110, 7, 100],
+               ('3', 12, 'wake'): [110, 6], ('3', 12013, 'run'): None,
+               ('4', 30, 'wake'): [110, 5], ('4', 31, 'run'): [110, 6, 120]}
+        rows = scheduling_rows(frames, cpu, '4', [(3, 6), (30, 31), (30000, 30001)])
+        summary = summarize_wakes(rows)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(summary['request']['wake'], {120: 1})
+        self.assertEqual(summary['request']['run'], {110: 1})
+        self.assertEqual(summary['sleep']['run'], {None: 1})
+        self.assertEqual(summary['sleep']['over_10ms'], 1)
+        self.assertEqual(summary['sender']['delay']['p95_us'], 1)

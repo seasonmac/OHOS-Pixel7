@@ -1,0 +1,33 @@
+; Full-screen triangle with no vertex buffer.
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint Vertex %main "main" %index %position
+OpDecorate %index BuiltIn VertexIndex
+OpDecorate %position BuiltIn Position
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%float = OpTypeFloat 32
+%int = OpTypeInt 32 1
+%bool = OpTypeBool
+%vec = OpTypeVector %float 4
+%in = OpTypePointer Input %int
+%out = OpTypePointer Output %vec
+%index = OpVariable %in Input
+%position = OpVariable %out Output
+%one = OpConstant %int 1
+%two = OpConstant %int 2
+%lo = OpConstant %float -1
+%hi = OpConstant %float 3
+%z = OpConstant %float 0
+%w = OpConstant %float 1
+%main = OpFunction %void None %fn
+%entry = OpLabel
+%i = OpLoad %int %index
+%right = OpIEqual %bool %i %one
+%bottom = OpIEqual %bool %i %two
+%x = OpSelect %float %right %hi %lo
+%y = OpSelect %float %bottom %hi %lo
+%v = OpCompositeConstruct %vec %x %y %z %w
+OpStore %position %v
+OpReturn
+OpFunctionEnd

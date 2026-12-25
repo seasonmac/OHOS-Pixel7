@@ -185,3 +185,31 @@ for mode in resume wake; do
   python3 tools/graphics/present/check.py --images 3 --resume "$d/$mode"
 done
 ```
+
+## bus01 线性缓冲区片段着色器验证
+
+2026-12-25，Pixel 7 bus01，OpenHarmony 7.0.0.39，内核 6.1.162，启动 6ad134d8，Mali-G710。两组独立构建，每组三次启动测试进程。沿用上文的私有 DMA-BUF 和候选 ICD 导入路径，不更换系统库。原有清屏后增加一次全屏三角形绘制。片段着色器分别将 x、y、x 与 y 按位异或、x 与 y 之和按通道位宽取低位并归一化。CPU 按目标格式独立打包预期值，等待队列完成并同步 DMA-BUF 后逐行比对 1080×2292 个像素，跳过行尾填充。
+
+| 格式 | 每行字节 | 渐变帧 | 可见像素比对数 | 差异 |
+|---|---:|---:|---:|---:|
+| RGBA8 | 4352 | 6 | 14,852,160 | 0 |
+| RGB565 | 2176 | 6 | 14,852,160 | 0 |
+| A2B10G10R10 | 4352 | 6 | 14,852,160 | 0 |
+
+10 位颜色各通道覆盖 0–1023，透明度覆盖 0–3。两组日志相同，另以默认配置单独复测 30 帧清屏通过。收尾内核环形日志中 Mali/GPU 后跟 reset、hang、timeout、fault 的匹配为零，临时目录计数为零，设备息屏、wlan0 up。不能据此认定 OHOS 分配器、交换链、合成、面板 10 位显示或 HDR 通过。格式 4 和 64 的系统交换链失败项仍保留。
+
+### 复测与构建
+
+使用可正常运行的 spirv-as 和 spirv-val 时，设置 SPIRV_TOOLS 为其目录并省略下面构建主机工具及导出 SPIRV_AS_VALIDATE 的两行。本机 NDK 30 预编译工具在处理完整输入时出现 dyld missing symbol，改用随 NDK 安装的 SPIRV-Tools 源码，离线构建只做汇编和 Vulkan 1.0 校验的辅助程序。缺少 OpMemoryModel 的反例返回 1，未生成着色器。
+
+```bash
+p=performance/panther/native-vk/vkloader
+d=out/p2-gradient-repeat
+mkdir "$d"
+bash "$p/build_spirv_host.sh" "$d/clean"
+export SPIRV_AS_VALIDATE="$d/clean/host"
+DRAW_GRADIENT=1 bash "$p/linear.sh" "$serial" "$d/run"
+bash "$p/linear.sh" "$serial" "$d/clear"
+```
+
+本机记录为 out/p2-gradient 下的 run1/test.log、run2/test.log、clear/test.log、end.log 和 tests.log。run2 用仓库脚本从新目录构建主机工具。两组手机测试程序 SHA-256 均为 942dca909ab3441c6a1b33393ca2520b07cbb05426c51628065e79100d01d81c。测试程序直接编入候选 ICD 代码，另行编译的候选库哈希仍为上文的 a25e1d3c 开头的值。

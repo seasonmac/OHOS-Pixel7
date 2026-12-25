@@ -6,6 +6,10 @@
 #define OK(call) do { int r_ = (call); if (r_) { printf("line=%d error=%d\n", __LINE__, r_); return 1; } } while (0)
 #define S(t) .sType = VK_STRUCTURE_TYPE_##t
 
+#ifdef DRAW_GRADIENT
+#include "gradient.h"
+#endif
+
 static int run(VkDevice d, VkQueue q, int card, VkFormat format, int native, int bytes, const uint32_t rgb[3])
 {
     const int width = 1080, height = 2292;
@@ -54,29 +58,44 @@ static int run(VkDevice d, VkQueue q, int card, VkFormat format, int native, int
     void *ptr = mmap(NULL, size, PROT_READ, MAP_SHARED, b.fd, 0);
     if (ptr == MAP_FAILED) return 3;
     int frames = format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ? 4 : 3;
-    for (int channel = 0; channel < frames; channel++) {
+    int total = frames;
+#ifdef DRAW_GRADIENT
+    Gradient gradient = {0};
+    ++total;
+#endif
+    for (int channel = 0; channel < total; channel++) {
         VkCommandBufferBeginInfo begin = {S(COMMAND_BUFFER_BEGIN_INFO)};
         OK(PROC(d, BeginCommandBuffer)(cmd, &begin));
         VkImageMemoryBarrier barrier = {S(IMAGE_MEMORY_BARRIER), .image = img,
             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
             .newLayout = VK_IMAGE_LAYOUT_GENERAL, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
-        PROC(d, CmdPipelineBarrier)(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-            0, 0, NULL, 0, NULL, 1, &barrier);
-        VkClearColorValue color = {.float32 = {0, 0, 0, 1}};
-        uint32_t expected;
-        if (channel == 3) {
-            color = (VkClearColorValue){.float32 = {1.0f/1023, 513.0f/1023, 1022.0f/1023, 2.0f/3}};
-            expected = 1u | (513u << 10) | (1022u << 20) | (2u << 30);
-        } else {
-            color.float32[channel] = 1;
-            expected = rgb[channel];
+        uint32_t expected = 0;
+        VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+#ifdef DRAW_GRADIENT
+        if (channel == frames) {
+            OK(draw_gradient(d, cmd, img, format, (VkExtent2D){width, height}, &gradient));
+            stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        } else
+#endif
+        {
+            PROC(d, CmdPipelineBarrier)(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                0, 0, NULL, 0, NULL, 1, &barrier);
+            VkClearColorValue color = {.float32 = {0, 0, 0, 1}};
+            if (channel == 3) {
+                color = (VkClearColorValue){.float32 = {1.0f/1023, 513.0f/1023, 1022.0f/1023, 2.0f/3}};
+                expected = 1u | (513u << 10) | (1022u << 20) | (2u << 30);
+            } else {
+                color.float32[channel] = 1;
+                expected = rgb[channel];
+            }
+            PROC(d, CmdClearColorImage)(cmd, img, VK_IMAGE_LAYOUT_GENERAL, &color, 1, &barrier.subresourceRange);
+            barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         }
-        PROC(d, CmdClearColorImage)(cmd, img, VK_IMAGE_LAYOUT_GENERAL, &color, 1, &barrier.subresourceRange);
         barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-        PROC(d, CmdPipelineBarrier)(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+        PROC(d, CmdPipelineBarrier)(cmd, stage, VK_PIPELINE_STAGE_HOST_BIT,
             0, 0, NULL, 0, NULL, 1, &barrier);
         OK(PROC(d, EndCommandBuffer)(cmd));
         VkSubmitInfo submit = {S(SUBMIT_INFO), .commandBufferCount = 1, .pCommandBuffers = &cmd};
@@ -90,17 +109,26 @@ static int run(VkDevice d, VkQueue q, int card, VkFormat format, int native, int
             for (int x = 0; x < width; x++) {
                 uint32_t value = 0;
                 memcpy(&value, row + x * bytes, bytes);
+#ifdef DRAW_GRADIENT
+                if (channel == frames) expected = packed_pixel(format, x, y);
+#endif
                 if (value != expected) {
-                    if (!bad) printf("first mismatch x=%d y=%d value=%x\n", x, y, value);
+                    if (!bad) printf("first mismatch x=%d y=%d value=%x expected=%x\n", x, y, value, expected);
                     bad++;
                 }
             }
         }
         sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
         OK(ioctl(b.fd, DMA_BUF_IOCTL_SYNC, &sync));
-        printf("channel=%d expected=%08x mismatch=%u\n", channel, expected, bad);
+        if (channel == frames)
+            printf("gradient format=%u pixels=%d mismatch=%u\n", format, width * height, bad);
+        else
+            printf("channel=%d expected=%08x mismatch=%u\n", channel, expected, bad);
         if (bad) return 4;
     }
+#ifdef DRAW_GRADIENT
+    release_gradient(d, &gradient);
+#endif
     PROC(d, DestroyCommandPool)(d, pool, NULL);
     destroyImage(d, img, NULL);
     OK(munmap(ptr, size));

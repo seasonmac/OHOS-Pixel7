@@ -13,7 +13,12 @@ for mode in control candidate; do
     "${cc[@]}" $flags -fPIC -shared -Wl,-z,defs,-soname,libpanther_icd.so \
         -o "$out/$mode.so" "$src/icd.c" -ldl
 done
-"${cc[@]}" -DPANTHER_EXTENDED_LINEAR "$src/linear.c" -ldl -o "$out/linear"
+draw=()
+if [[ ${DRAW_GRADIENT:-0} == 1 ]]; then
+    bash "$src/gradient.sh" "$out"
+    draw=(-DDRAW_GRADIENT -I"$out")
+fi
+"${cc[@]}" ${draw[@]+"${draw[@]}"} -DPANTHER_EXTENDED_LINEAR "$src/linear.c" -ldl -o "$out/linear"
 phone() { hdc -t "$target" shell "$1"; }
 hash() { LC_ALL=C shasum -a 256 "$1" |cut -d' ' -f1; }
 test "$(phone 'param get ohos.boot.hardware'|tr -d '[:space:]')" = panther
@@ -29,4 +34,9 @@ for i in 1 2 3; do ./linear; rc=\$?; echo rc=\$rc; test \$rc = 0 || break; done
 cat /proc/sys/kernel/random/boot_id" |tee "$out/test.log"
 test "$(head -1 "$out/test.log")" = "$(tail -1 "$out/test.log")"
 test "$(grep -cx 'rc=0' "$out/test.log")" = 3
-test "$(grep -c ' mismatch=0$' "$out/test.log")" = 30
+test "$(grep -c '^channel=.* mismatch=0$' "$out/test.log")" = 30
+if [[ ${DRAW_GRADIENT:-0} == 1 ]]; then
+    for fmt in 37 4 64; do
+        test "$(grep -cx "gradient format=$fmt pixels=2475360 mismatch=0" "$out/test.log")" = 3
+    done
+fi

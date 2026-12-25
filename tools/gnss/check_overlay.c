@@ -7,8 +7,18 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifdef SESSION_TEST
+#include "hdi/binder_pair.h"
+int main(int argc, char **argv)
+{
+    if (argc == 2 && (!strcmp(argv[1], "binder-check") || !strcmp(argv[1], "binder-session") ||
+        !strcmp(argv[1], "binder-death") || !strcmp(argv[1], "binder-stale")))
+        return pair(argv[1]);
+    if (argc != 1 && (argc != 3 || strcmp(argv[1], "run"))) return 15;
+#else
 int main(void)
 {
+#endif
     const char *target = "/vendor/lib64/vendorGnssAdapter.so";
     struct stat file, dir;
     if (geteuid() || stat(".", &dir) || dir.st_uid || (dir.st_mode & 077) ||
@@ -25,7 +35,7 @@ int main(void)
         mkdir(pkg, 0700) || mount(".", pkg, NULL, MS_BIND, NULL) ||
         mount(NULL, pkg, NULL, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NODEV | MS_NOSUID, NULL))
         return 13;
-    char *const args[] = {"sh", "./session.sh", NULL};
+    char *const args[] = {"sh", "./session.sh", argc == 3 ? argv[2] : "session", NULL};
 #else
     char *const args[] = {"sh", "-ec",
         "sh ./receiver check\n"

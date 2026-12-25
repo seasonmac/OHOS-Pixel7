@@ -10,6 +10,11 @@ test "$(cat /sys/module/bcm47765/refcnt)" = 0
 test -z "$(pidof gpsd lhd scd || true)"
 echo "5269a59536ea8f5021de3946cdd694869473d8272cdea768bc95fc3244896c5f  /vendor/lib64/liblocation_gnss_stub_2.0.z.so" | sha256sum -cs
 sh "$entry" check
+case "$1" in
+    binder-check) exec ./check-overlay binder-check ;;
+    binder-session|binder-death|binder-stale|session) ;;
+    *) exit 2 ;;
+esac
 timeout -k 5 115 sh "$entry" serve >broker.log 2>&1 &
 pid=$!
 for i in 1 2 3 4 5; do
@@ -19,7 +24,11 @@ done
 client=99
 if grep -qx receiver_broker=armed broker.log; then
     client=0
-    LD_LIBRARY_PATH=$PWD ./gnss-hdi session || client=$?
+    if test "$1" = session; then
+        LD_LIBRARY_PATH=$PWD ./gnss-hdi session || client=$?
+    else
+        ./check-overlay "$1" || client=$?
+    fi
 fi
 broker=0
 wait "$pid" || broker=$?

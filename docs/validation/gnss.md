@@ -205,3 +205,13 @@ broker03 的 out/trio2/live02/check.log 首次通过完整启停。系统日志 
 super.img SHA256 为 c5c1b502f8d91b7111b791bd2029efc1db333fca3a76a3b3514eb32ffc899c22。四分区回读及 SHA256SUMS 通过。未刷写。仍需常驻 HDF、应用定位和室外冷启动验证。
 
 恢复后 out/trio2/hdi-post04/hdi.log 记录系统远端配置返回 0，按名可用，按描述符仍未列出。宿主 PID 897，启动 ID 不变。
+
+## 37de4ab3 跨进程 HDI 与客户端退出
+
+在 7.0.0.39、6.1.162 临时内核上复用 broker04，按[私有 Binder 步骤](../../tools/gnss/hdi/death/README.md)复测。单独的 binderfs 设备只在两个测试进程所在的私有挂载空间可见。客户端 UID 1000，服务 UID 1022，真实系统代理和桩完成 IPC。每个状态、星表和位置回调均检查发送方 UID。接收机只做离线短时测试。以下目录相对于 out/trio2。
+
+- binder01/normal.log 中库存服务正常启停，启动 7045 ms，停止 3521 ms，7 次空星表。binder01/abrupt.log 中当前客户端进程直接退出，宿主回收接收机并接受新客户端。
+- binder01/stale.log 中旧客户端 A 已 Disable，仍保留回调对象。B 启动并收到首份星表后终止 A。系统日志 PID 6732 在 01:29:36.456 触发 ResetGnss 和 StopGnss，比 B 主动停止早约 5.7 秒。B 后续星表为 0，测试失败。代理正常恢复待机。
+- 修复版用每次注册独立的死亡监听器识别当前会话。正常关闭注销监听器，当前客户端死亡时关闭接收机并清理回调。SDK 23 独立候选含跨库 CFI，重复构建 SHA256 为 deff31f33e772013f0dd78a8d7442c968a5a6e8266a3962502ad312f547d9be7。relink1/stale-check.log 中 A 退出后 B 继续收到 6 份星表，共 7 份，启动 7041 ms、停止 3420 ms，发送方身份异常 0 次。
+- relink1/unit.log 覆盖源版本检查、生命周期模型、上游编译和两次独立链接。候选未替换系统服务，也未打入 broker04 整包。应用定位和室外有效定位仍待测。
+- relink1/death-check.log 为同一 SHA256 的反向测试。当前客户端在 4 份星表后直接退出，未显式 Stop 或 Disable。接收机停止、待机及模块引用恢复为 0，原独立宿主继续运行，新客户端配置和关闭均返回 0。

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Validate a candidate against the running vendor without starting a receiver.
+# Validate a candidate against the running vendor without starting a receiver by default.
 set -euo pipefail
 export LC_ALL=C
 serial=${1:?USB serial}
@@ -7,9 +7,14 @@ out=${2:?receiver package root}
 live=0
 case "${3:-}" in
     "") ;;
-    --session) live=1 ;;
+    --session|--binder-check|--binder-session|--binder-death|--binder-stale) live=1 ;;
     *) exit 2 ;;
 esac
+candidate=0
+if [[ $# -gt 3 ]]; then
+    [[ $# == 4 && $4 == --candidate && $3 == --binder-* ]] || exit 2
+    candidate=1
+fi
 export GNSS_SESSION_TEST=$live
 pkg="$out/vendor/bin/panther_gnss"
 phone(){ hdc -t "$serial" shell "$1" |tr -d '\r'; }
@@ -42,10 +47,15 @@ if [[ -f "$pkg/broker" ]]; then
     flags=(-USESSION_TEST)
     command='timeout -k 1 15 ./check-overlay'
     if ((live)); then
+        if ((candidate)); then
+            bash tools/gnss/hdi/death/link.sh "$out"
+            files+=("$out/candidate.so")
+        fi
         flags=(-DSESSION_TEST)
         command='chmod 700 broker receiver
 timeout -k 5 135 ./check-overlay'
-        files+=(tools/gnss/hdi/session.sh)
+        command="$command run ${3#--}"
+        files+=(tools/gnss/hdi/session.sh tools/gnss/hdi/pair.sh)
     fi
     sdk=${OHOS_NATIVE_HOME:-"$HOME/Library/OpenHarmony/Sdk/23/native"}
     bash tools/gnss/hdi/build.sh "$out/check-hdi"
@@ -60,6 +70,7 @@ rc=0
 '"$command"' || rc=$?
 test "$installed" = "$(sha256sum /vendor/lib64/vendorGnssAdapter.so)"
 test "$service" = "$(pidof location_host)"
+echo overlay_exit=$rc
 echo overlay_removed=1
 test "$rc" = 0'
 elif ((live)); then
@@ -67,7 +78,7 @@ elif ((live)); then
 fi
 dir=$(phone 'umask 077; mktemp -d /data/local/tmp/gnsscheck.XXXXXXXX')
 [[ $dir =~ ^/data/local/tmp/gnsscheck\.[a-zA-Z0-9]{8}$ ]]
-trap 'phone "cd $dir && rm -f receiver SHA256SUMS session-control.sh gps.tar adapter-probe vendorGnssAdapter.so broker gnss-hdi check-overlay session.sh broker.log && cd / && rmdir $dir && echo CLEAN" |grep -qx CLEAN' EXIT
+trap 'phone "cd $dir && rm -f receiver SHA256SUMS session-control.sh gps.tar adapter-probe vendorGnssAdapter.so broker gnss-hdi check-overlay session.sh pair.sh server.log broker.log candidate.so old.log active.log && cd / && rmdir $dir && echo CLEAN" |grep -qx CLEAN' EXIT
 for path in "${files[@]}"; do
     file=${path##*/}
     hash=$(shasum -a256 "$path" |cut -d' ' -f1)
@@ -85,6 +96,28 @@ test \"\$before\" = \"\$(cat \$node)\"
 echo standby_unchanged=\$before" |tee "$out/check.log"
 grep -qx receiver_package=verified "$out/check.log"
 if ((live)); then
+    if [[ $3 == --binder-* ]]; then
+        grep -qx "service_candidate=$candidate" "$out/check.log"
+        grep -qx binder_isolated=1 "$out/check.log"
+        if [[ $3 == --binder-death ]]; then
+            grep -Eq '^abrupt_exit=1 statuses=10 reports=[1-9][0-9]* unexpected=0$' "$out/check.log"
+            grep -qx server_alive_after_recovery=1 "$out/check.log"
+            grep -qx 'binder_config=0 disable=0' "$out/check.log"
+        elif [[ $3 == --binder-stale ]]; then
+            grep -qx old_callback_alive=1 "$out/check.log"
+            grep -Eq '^post_exit_reports=([2-9]|[1-9][0-9]+)$' "$out/check.log"
+            grep -qx unexpected_callback_uid=0 "$out/check.log"
+        elif [[ $3 == --binder-session ]]; then
+            grep -qx unexpected_callback_uid=0 "$out/check.log"
+        fi
+        grep -qx binder_pair=verified "$out/check.log"
+        grep -qx overlay_removed=1 "$out/check.log"
+        grep -qx standby_unchanged=0 "$out/check.log"
+        if [[ $3 == --binder-check ]]; then
+            grep -qx 'binder_config=0 disable=0' "$out/check.log"
+            exit 0
+        fi
+    fi
     grep -qx 'session_exit=0 broker_exit=0' "$out/check.log"
     grep -qx RESTORED "$out/check.log"
     grep -qx overlay_removed=1 "$out/check.log"

@@ -6,6 +6,7 @@
 #include <location/gnss/v2_0/ignss_interface.h>
 #include "location_vendor_lib.h"
 #include <cstdio>
+#include <sys/stat.h>
 #include <cstring>
 #include <dlfcn.h>
 #include <unistd.h>
@@ -62,7 +63,7 @@ static int remote(bool configure)
 #include "session.h"
 #endif
 
-static int local(bool live = false)
+static int local(bool live = false, bool serve = false, bool candidateService = false)
 {
     // Only the temporary process can see the candidate adapter. Verify the
     // loader resolved exactly this table before testing in-memory config.
@@ -75,13 +76,20 @@ static int local(bool live = false)
     if (!dev || dev->size != sizeof(*dev) || !dev->getGnssInterface) return 21;
     auto *expected = dev->getGnssInterface();
     if (!expected || expected->size != sizeof(*expected)) return 22;
-    void *service = dlopen("/vendor/lib64/libgnss_interface_service_2.0.z.so", RTLD_NOW | RTLD_LOCAL);
+    const char *library = candidateService ? "./candidate.so" : "/vendor/lib64/libgnss_interface_service_2.0.z.so";
+    void *service = dlopen(library, RTLD_NOW | RTLD_LOCAL);
     if (!service) return 23;
     auto factory = (IGnssInterface *(*)())dlsym(service, "GnssInterfaceImplGetInstance");
     auto loader = (void *(*)())dlsym(service, "_ZN4OHOS3HDI8Location23LocationVendorInterface11GetInstanceEv");
     auto resolve = (const GnssVendorInterface *(*)(const void *))dlsym(service,
         "_ZNK4OHOS3HDI8Location23LocationVendorInterface22GetGnssVendorInterfaceEv");
     if (!factory || !loader || !resolve) return 24;
+    Dl_info origin {};
+    struct stat requested {}, loaded {};
+    if (!dladdr(reinterpret_cast<void *>(factory), &origin) || !origin.dli_fname ||
+        stat(library, &requested) || stat(origin.dli_fname, &loaded) ||
+        requested.st_dev != loaded.st_dev || requested.st_ino != loaded.st_ino) return 28;
+    if (serve) printf("service_candidate=%d\n", int(candidateService));
     sptr<IGnssInterface> api = factory();
     if (!version(api, false)) return 25;
     auto *self = loader();
@@ -90,9 +98,10 @@ static int local(bool live = false)
     cfg.gnssBasic.minInterval = 1000;
     cfg.gnssBasic.gnssMode = GN::GNSS_WORKING_MODE_STANDALONE;
 #ifdef SESSION_TEST
-    if (live) return session(api, cfg);
+    if (live) return session(api, cfg, serve);
 #else
     (void)live;
+    (void)serve;
 #endif
     int rc = api->SetGnssConfigPara(cfg);
     printf("adapter_table=96 local_config_rc=%d\n", rc);
@@ -104,6 +113,21 @@ int main(int argc, char **argv)
     if (argc != 2) return 2;
     setbuf(stdout, nullptr);
 #ifdef SESSION_TEST
+    if (!strcmp(argv[1], "serve") || !strcmp(argv[1], "candidate")) {
+        alarm(85);
+        int rc = local(true, true, !strcmp(argv[1], "candidate"));
+        printf("server_exit=%d\n", rc);
+        return rc;
+    }
+    if (!strcmp(argv[1], "hold")) {
+        alarm(45);
+        return binderClient(true, false, true);
+    }
+    if (!strcmp(argv[1], "binder-check") || !strcmp(argv[1], "binder-session") ||
+        !strcmp(argv[1], "binder-death")) {
+        alarm(65);
+        return binderClient(!strcmp(argv[1], "binder-check"), !strcmp(argv[1], "binder-death"), false);
+    }
     if (!strcmp(argv[1], "session")) {
         alarm(65);
         return local(true);

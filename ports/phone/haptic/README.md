@@ -39,3 +39,15 @@ python3 "$WORK/build.py" "$PWD" --presets
 ```
 
 候选仅支持 haptic.effect.soft、hard、sharp，强度使用 1 至 100 的百分比。未承诺支持其他预设、自定义波形或 HD 触感。新库不适用于固定原版摘要的 haptic_incremental.py。部署只需替换已注册的 VDI，保留现有 HCB 和服务配置。参见[验证记录](../../../docs/validation/haptic-input01.md#fence01-预设触感)。
+
+### 本地 SDK 交叉编译与真实 VDI 工厂检查
+
+在本地 OHOS 构建树副本上运行。需要 out/panther 的 libhdi_vibrator_impl.ninja、其引用的系统和生成头文件、vibrator_interface_impl.cpp、libhilog.so、产品目录的 libc.so 与 chipset-sdk-sp/libc++.so，以及 Linux 系统工具链的 libc++ 头文件和 libcxx-ohos 的 __config_site。默认 SDK 为 OpenHarmony 23，可用 OHOS_NATIVE_HOME 指定。此路径复用服务器脚本的源码拼接逻辑，单独构建 VDI，不生成或更改 HCB。
+
+```bash
+python3 ports/phone/haptic/sdk_build.py "$tree" out/haptic-control
+python3 ports/phone/haptic/sdk_build.py "$tree" out/haptic-presets --presets
+bash tools/haptic/check-vdi.sh "$serial" out/haptic-control out/haptic-presets
+```
+
+适用于尚未启用预设的原版系统。脚本检查三份库的加载、工厂创建和销毁、初始化、设备枚举及效果查询。每份库使用独立进程，测试进程直接读取 VDI 导出，未经过系统服务或应用 API。不会调用播放或停止接口。开始前与结束时检查驱动空闲，结束时确认原服务 PID 不变。

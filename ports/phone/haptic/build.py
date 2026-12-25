@@ -29,21 +29,25 @@ def configure(out):
     run('extended.hcs')
 
 
+def prepare_vdi(root, work, presets):
+    src = (root/'drivers/peripheral/vibrator/hdi_impl/vibrator_interface_impl.cpp').read_text()
+    prefix = src[:src.index('#include "vibrator_interface_impl.h"')]
+    headers = src[src.index('#include <securec.h>'):src.index('constexpr int32_t')]
+    factory = src[src.index('static int32_t CreateLightVdiInstance'):src.index('} // V1_1')]
+    adapter = HERE/'panther.cpp'
+    if presets:
+        adapter = work/'preset-adapter.cpp'
+        subprocess.run(['patch', '-F0', '-f', '-o', adapter, HERE/'panther.cpp', HERE/'presets.patch'], check=True)
+    (work/'vdi.cpp').write_text(prefix + headers + adapter.read_text() + factory + '}\n')
+
+
 def build(root, presets=False, control=None):
     root = root.resolve()
     os.chdir(root/'out/panther')
     work = HERE.relative_to(Path.cwd())
     configure(Path.cwd())
     (work/"lib.unstripped"/work).mkdir(parents=True, exist_ok=True)
-    src = Path('../../drivers/peripheral/vibrator/hdi_impl/vibrator_interface_impl.cpp').read_text()
-    prefix = src[:src.index('#include "vibrator_interface_impl.h"')]
-    headers = src[src.index('#include <securec.h>'):src.index('constexpr int32_t')]
-    factory = src[src.index('static int32_t CreateLightVdiInstance'):src.index('} // V1_1')]
-    adapter = HERE/'panther.cpp'
-    if presets:
-        adapter = HERE/'preset-adapter.cpp'
-        subprocess.run(['patch', '-F0', '-f', '-o', adapter, HERE/'panther.cpp', HERE/'presets.patch'], check=True)
-    (work/'vdi.cpp').write_text(prefix + headers + adapter.read_text() + factory + '}\n')
+    prepare_vdi(root, work, presets)
     source = work/'vdi.cpp'
     if control:
         # Retain the original debug source path without writing its build directory.

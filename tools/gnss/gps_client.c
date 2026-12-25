@@ -68,13 +68,20 @@ static int64_t ms(void)
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
+// Called with lock held. Keep the write side open for the final error packet.
+// Wake a worker already waiting for STOP so it can unsubscribe and stop the HAL.
+static void badCallback(void)
+{
+    if (++s.bad == 1 && ipc) shutdown(WORKER_FD, SHUT_RD);
+}
+
 static void event(const void *p, size_t expected)
 {
     pthread_mutex_lock(&lock);
     size_t bytes = 0;
     if (p) memcpy(&bytes, p, sizeof(bytes));
-    if (bytes != expected) s.bad++;
-    else if (!s.active) s.late++;
+    if (bytes != expected) badCallback();
+    else if (!s.active || (ipc && s.bad)) s.late++;
     else if (expected == 112) {
         uint16_t flags;
         memcpy(&flags, (const char *)p + 8, sizeof(flags));
@@ -84,9 +91,9 @@ static void event(const void *p, size_t expected)
     } else {
         int count;
         memcpy(&count, (const char *)p + 8, sizeof(count));
-        if (count < 0 || count > (expected == 800 ? 32 : 64)) s.bad++;
+        if (count < 0 || count > (expected == 800 ? 32 : 64)) badCallback();
         else {
-            if (ipc && !publishSatellites(p, count, expected == 800)) s.bad++;
+            if (ipc && !publishSatellites(p, count, expected == 800)) badCallback();
             s.reports++;
             if (count > s.peak) s.peak = count;
             if (count && s.first_sv < 0) s.first_sv = ms() - s.start;
@@ -105,10 +112,10 @@ static void status(const void *p)
     if (p) memcpy(&bytes, p, sizeof(bytes));
     if (bytes == 16) memcpy(&code, (const char *)p + 8, sizeof(code));
     pthread_mutex_lock(&lock);
-    if (bytes != 16 || code > 4) s.bad++;
+    if (bytes != 16 || code > 4) badCallback();
     else {
         s.status++;
-        if (code) control(STATUS, code);
+        if (code && !s.bad) control(STATUS, code);
         dprintf(output, "gps_status=%u since_init_ms=%lld\n",
                 (unsigned)code, (long long)(ms() - s.init_ms));
     }
@@ -170,23 +177,34 @@ static int session(const Api *api, Extension send, unsigned seconds)
     int rc = api->init(&cb);
     dprintf(output, "init=%d\n", rc);
     if (rc) return 13;
-    // Standalone, periodic, 1 second. No time, location or assistance injection.
+    pthread_mutex_lock(&lock);
+    const bool invalidInit = ipc && s.bad;
+    pthread_mutex_unlock(&lock);
+    if (invalidInit) { api->cleanup(); return 17; }
+    // Standalone, periodic. No time, location or assistance injection.
     rc = api->mode(0, 0, intervalMs, 0, 0, false);
     dprintf(output, "mode=%d\n", rc);
     if (rc) { api->cleanup(); return 14; }
     if (subscribe(send, true)) { api->cleanup(); return 20; }
     pthread_mutex_lock(&lock);
     s.start = ms();
-    s.active = true;
+    const bool canStart = !ipc || (!s.bad && !channelFailed);
+    s.active = canStart;
     pthread_mutex_unlock(&lock);
+    if (!canStart) {
+        subscribe(send, false);
+        api->cleanup();
+        return channelFailed ? 22 : 17;
+    }
     rc = api->start();
     dprintf(output, "start=%d\n", rc);
     bool requested = false;
     if (!rc && ipc) {
         pthread_mutex_lock(&lock);
-        control(READY, 0);
+        const bool ready = !s.bad && !channelFailed;
+        if (ready) control(READY, 0);
         pthread_mutex_unlock(&lock);
-        requested = awaitStop();
+        if (ready && !channelFailed) requested = awaitStop();
     } else if (!rc) sleep(seconds);
     pthread_mutex_lock(&lock);
     s.active = false;
@@ -204,8 +222,10 @@ static int session(const Api *api, Extension send, unsigned seconds)
             (long long)s.first_fix, s.bad, s.late);
     int result = rc ? 15 : stop ? 16 : off ? 21 : s.bad ? 17 : s.fixes ? 0 : s.peak ? 18 : 19;
     if (ipc) {
-        if (!requested || channelFailed) result = 22;
-        else if (result == 18 || result == 19) result = 0; // IPC transport result only
+        // No STOP is expected after a failed start or a rejected callback.
+        // Preserve those errors rather than overwriting them with a timeout.
+        if (!result || result == 18 || result == 19)
+            result = requested && !channelFailed ? 0 : 22; // IPC transport only
         if (!result) control(STOPPED, 0);
     }
     pthread_mutex_unlock(&lock);

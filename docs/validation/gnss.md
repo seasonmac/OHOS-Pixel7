@@ -144,3 +144,7 @@ GNSS_DIAG=1 GNSS_ADAPTER=1 bash tools/gnss/session.sh "$serial" out/cp2a 25
 2026-12-25，基于 rcp01 刷写 super，SHA-256 为 094ccf0484874d4fd49be5df7a6aeba7f0c52683922aef427baec239632524eb。保留 A 槽和 userdata。仅变更 vendor 内 HCB、宿主启动配置并安装 vendorGnssAdapter.so。构建与基线校验见[复测步骤](../../tools/gnss/hdi/README.md)。
 
 刷前 `out/trio2/hdi-check/hdi.log` 只有私有实例通过，按名称查找远程服务失败。刷后执行 `bash tools/gnss/hdi/run.sh "$serial" out/trio2/hdi-gnss01-config --config`。启动 745f9a45 与后续临时内核启动 d5a7390f 的 system_a、vendor_a 均与候选一致。两次均为 listed=1、described=0，按接口描述符列举仍未命中。按名称获取的实际远端代理返回 2.0，remote_config_rc=0，宿主进程映射 /vendor/lib64/vendorGnssAdapter.so。第二次记录在 out/trio2/hdi-reboot/hdi.log。未启动定位，nstandby 保持 0。gps-client、lhd、gpsd 及运行目录尚未集成到宿主生命周期，不能通过系统应用定位。
+
+### 接收机错误恢复
+
+gps-client 在 IPC 模式下保留启动失败 15 和无效回调 17，避免在未进入正常等待时被缺少 STOP 的错误 22 覆盖。回调异常终止本轮等待。执行 `python3 -B -m unittest discover -s tests -p test_gnss_adapter.py`，用本机 socketpair 验证 C 客户端与 C++ 适配库的状态序列 3、1、2、4，空星表、错误以及重开。未改已部署的适配库。本轮设备仍在室内，未再次请求位置，室外非空星表及首次有效定位待验。

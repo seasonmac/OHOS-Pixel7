@@ -154,7 +154,11 @@ int main()
             self.skipTest('requires build tree location_vendor_lib.h')
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp)/'disconnect'
+            obj = Path(tmp)/'worker.o'
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-c',
+                            SRC/'test_ipc_worker.c', '-o', obj], check=True)
             subprocess.run(['c++', '-std=c++17', '-pthread', '-Wall', '-Wextra', '-Werror',
-                            '-I'+str(header.parent), SRC/'test_adapter_disconnect.cpp', '-o', exe],
+                            '-I'+str(header.parent), '-DTEST_CLIENT', SRC/'test_adapter_disconnect.cpp',
+                            obj, '-ldl', '-o', exe],
                            check=True)
             subprocess.run([exe], timeout=15, check=True)

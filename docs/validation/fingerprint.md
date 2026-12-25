@@ -220,3 +220,24 @@ CP3A 的 DataSynchronizer::injectMtCali 路径会尝试读写生产校准分区�
 2026-12-25 在新启动的工程机上，先以 app 模式核验并加载 CP3A g7.app，随后在授权范围内运行 init。原厂 HalContextExt::init 返回 0，初始化完成线程已结束，连接期间各持有一个 Goodix、Trusty 设备描述符，正常析构后全部释放。出现 hal_init=0 ready=1、hal_released=1、init_status=0、HAL_INIT_OK、SESSION_EXIT_OK 和 RESTORED。模块引用和局部高亮状态测试前后均为 0。仅客户端被隔离，TEE 可通过正常存储代理自行持久化。未读取或比对内部校准内容。
 
 本次不包含指纹录入、认证或模板操作。服务器 OHOS drivers/peripheral/fingerprint_auth/hdi_service/src/all_in_one_executor_impl.cpp 仍为示例实现，Enroll 返回 OPERATION_NOT_SUPPORT，Authenticate 返回 NOT_ENROLLED。需要另行对接实际执行器和 UserAuth 凭据流程。
+
+## UserAuth 与 CP3A 的凭据边界
+
+以下路径相对于服务器 `clean/.build/openharmony`。已核对 `baselines/openharmony.xml` 对应的 drivers/interface（fc80a41187c4）、drivers/peripheral（141a70d855a6）和 base/useriam/fingerprint_auth（2db6d3f63e4b）。CP3A 一侧依据本地已校验的 `out/trio2/cp3a-fp/private` 静态检查，未调用录入或认证。
+
+| 环节 | OHOS 7.0 源码依据 | 原厂接口与缺项 |
+|---|---|---|
+| 注册 | `drivers/interface/fingerprint_auth/v2_0/FingerprintAuthTypes.idl:115` 定义 sensorId、executorMatcher、角色、安全等级、publicKey 等，`IAllInOneExecutor.idl:72` 的 OnRegisterFinish 接收 frameworkPublicKey 等注册信息。 | `fingerprint-goodix.xml` 声明 Android AIDL V3 IFingerprint/default。`android.hardware.biometrics.fingerprint-V3-ndk.so` 的 createSession 使用传感器 ID、用户 ID 和回调。Android 会话没有实现 OHOS 执行器注册契约。 |
+| 录入 | `drivers/peripheral/user_auth/hdi_service/idm/src/enroll_specification_check.c:50` 的 CheckIdmOperationToken 校验本地 PIN 令牌、有效期、挑战、用户及安全用户标识。随后 HDI `IAllInOneExecutor.idl:103` 的 Enroll 接收 scheduleId、extraInfo 和 callback。 | `libgf_hal.so` 的 GoodixFingerprintEngine 导出 generateChallenge、enroll(HardwareAuthToken const&, int)、revokeChallenge，resetLockout 同样要求 HardwareAuthToken。OHOS PIN 校验不产生绑定到该挑战和 Android 安全用户的 HAT，不能将 extraInfo 或 PIN 令牌直接转发。 |
+| 认证 | `IAllInOneExecutor.idl:116` 的 Authenticate 还带有 templateIdList 和 endAfterFirstFail。`IExecutorCallback.idl:61` 的 OnResult 回传 result 和 extraInfo。`drivers/peripheral/user_auth/hdi_service/coauth/src/executor_message.c:391–415` 的 CreateExecutorResultInfo 以 needSignature=true、KEY_TYPE_EXECUTOR 解析并验证结果。 | GoodixFingerprintEngine::authenticate(long, int) 对应 Android 操作请求。V3 的 onAuthenticationSucceeded 返回标识和 HAT。该回调本身不能证明 OHOS 调度、用户和模板范围匹配，也不能替代已注册执行器的签名结果。 |
+
+下一步应先确认厂商支持的可信接口能否完成两项工作。一是依据合法的用户验证为本次 Goodix 挑战取得有效 HAT，二是验证 Goodix 的认证结果、绑定 OHOS 用户和调度、由真实执行器产生 UserAuth 接受的结果。还需明确多用户标识、模板生命周期、锁定和撤销的归属。现有提取物中未找到直接完成上述对接的接口。取得支持前不发布示例执行器，不将初始化、普通回调或无签名结果报告为认证成功。
+
+## 屏下指纹光斑与局部高亮
+
+- **位置**。原厂 `pantah-stock/private/google-modules/display/samsung/panel/panel-samsung-s6e3fc3-p10.c:146–172,547` 在面板初始化时配置 LHBM 区域。第 163 行给出中心 (0x21C, 0x6B1)，即竖屏 1080×2400 下的 **(540, 1713) px**，尺寸字段 size=0x63。已有 `out/p2-p10/wake1.log:168` 和 `wake2.log:169` 均记录主机发送 `68 21 c6 b1 63`。未确认当前面板实际显示的光斑边界。
+- **尺寸与坐标换算**。上述 size 的十进制值是 99，驱动注释未说明它与像素半径的换算。CP3A 的 GoodixFingerprintEngine::getSensorLocation 从运行时对象读取坐标与半径。应先通过原厂 IFingerprint::getSensorProps 核对公开传感器位置和半径，再核实其与面板高亮区的关系。`FingerprintAuthTypes.idl:225` 的 SaCommandParamEnableSensorIllumination 以屏幕宽高的千分比表示圆心，半径用像素。`base/useriam/fingerprint_auth/services_ex/src/sensor_illumination_task.cpp:195–205` 转换圆心并保留半径。原生竖屏圆心对应 (500, 713.75)‰，整数候选 (500, 714)‰，需核对转换后的像素及旋转映射。
+- **控制顺序**。原厂 `device/google/pantah/device-panther.mk:399–400` 启用 HAL 控制 LHBM。CP3A 的 CustomizedSensor::setSensorUIReady、FingerprintCore::onEnrollDownEvt 和 onAuthDownEvt 都有请求开启的分支，setPointerUp 等有关闭分支。实际分支受配置和事件影响。请求经 `fp_utils.so` 的 DisplayController::SetLhbm 调用 Pixel Display V4 的 setLhbmState(bool)。隔离 init 没有显示 Binder 服务，未验证此链路。OHOS 可复用 RegisterSaCommandCallback、ISaCommandCallback::OnSaCommands 及 `services/src/sensor_illumination_manager.cpp:55–95` 的启用、点亮、熄灭、禁用和断连清理。绘制图层与控制硬件高亮应分别验证，并确保只有一个控制方。
+- **当前面板限制**。同目录 `panel-samsung-drv.c:3508–3552,4859–4864` 要求面板已启用，在可获取 vblank 时等待一个 vblank 再延迟半帧。P10 启用局部高亮受峰值刷新模式限制，判断依据是当前 DRM 模式。即使内部拒绝请求，属性写入也可能返回完整长度。现有 [90 Hz 记录](input01-graphics.md) 中切至 HS90 后物理 TE 仍约 60 Hz，不能按固定 90 Hz 延时推断高亮生效，也不能据此断定面板不支持高亮。
+
+可先独立检查 OHOS 光斑图层的坐标、取消、超时、灭屏和断连后的清理。确认半径和显示控制接口后，再在单独授权的短时显示测试中检查亮屏与实际模式、局部高亮状态、光学位置和恢复。任一条件不满足即停止，保留驱动刷新率限制和超时保护。上述核对没有操作设备或读写面板寄存器。

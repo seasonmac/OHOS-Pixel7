@@ -120,3 +120,13 @@ private_session.c 在独立挂载和网络命名空间使用 tmpfs，配置关�
 out/cp2a/session.log 中 lhd 能打开两条 BBD 通道。gpsd 识别 sensor_abi_v1_local 和 sensor_queue_v1_local。初次启动因动态加载 libsitril-client.so 失败退出。即使设置 RILEnabled=false，启动仍调用 RIL。加入原厂客户端及 radioExternal 1.0、1.1 两份库后，不再出现 dlopen failure，仍出现 hwservicemanager、radioExternal 和 Failed to start RIL client，daemon_exit_gpsd=1。当前 OHOS 没有对应服务。客户端 init=0、mode=-1、client_exit=14，未执行 start，未获得搜星或定位结果。不能把没有启动解释为卫星数为零。
 
 停止后接收机引脚、引用计数为零，临时目录和唤醒锁已清理，启动 ID 不变。session_result.py 对本次日志返回失败。后续需要可用的 radioExternal 与无线电服务，或支持独立 GNSS 的真实运行栈，再完成 OHOS vendorGnssAdapter.so、HDF 注册及应用验收。
+
+## CP2A 独立定位复测与 OHOS 厂商接口
+
+```sh
+GNSS_DIAG=1 GNSS_ADAPTER=1 bash tools/gnss/session.sh "$serial" out/cp2a 25
+```
+
+当前隔离会话对 GpsApi 开放本地 RIL 回调注册，向请求方明确报告蜂窝服务不可用，不合成基站、传感器或位置数据。该模式仅测试独立 GNSS。系统 libgnss_interface_service_2.0.z.so 的 getter 必须返回适配库的同一张 96 字节接口表。OHOS 的库搜索目录只包含 vendorGnssAdapter.so，Bionic 客户端用独立进程与本地消息套接字交互。
+
+真机两次 25 秒测试均收到状态 3、1、2、4 和 24 次空星表。第二次确认正式固件下载并校验通过，客户端运行期间 ttyBCM 中断增加 675，PPS、SPI 统计增量为零。会话退出后接收机待机，模块引用归零。未收到有效位置，验收脚本按预期拒绝通过。CP2A 原厂 /etc/gnss 没有 gps.conf，缺少可选紧急补丁也未阻止正式固件启动。仍需开阔区域验证星表和定位，以及集成守护进程的生命周期管理。

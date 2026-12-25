@@ -1,5 +1,5 @@
 // Short, isolated offline CP2A diagnostic. Caller pins gps.default.so by hash.
-// Read only callback headers. Never copy or print location, SV arrays or NMEA.
+// Standalone mode reads only headers. Private IPC mode relays real HDI data without logging it.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -13,6 +13,7 @@
 #include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
+#include "client_ipc.h"
 #ifdef __ANDROID__
 #include <android/log.h>
 static void quiet(const struct __android_log_message *m) { (void)m; }
@@ -57,7 +58,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static struct {
     bool active;
     int bad, reports, peak, fixes, locations, late, status, threads;
-    int64_t start, first_sv, first_fix;
+    int64_t start, first_sv, first_fix, init_ms;
 } s = {.first_sv=-1, .first_fix=-1};
 
 static int64_t ms(void)
@@ -78,12 +79,14 @@ static void event(const void *p, size_t expected)
         uint16_t flags;
         memcpy(&flags, (const char *)p + 8, sizeof(flags));
         s.locations++;
+        if (ipc && (flags & 1)) publishFix(p, flags);
         if ((flags & 1) && !s.fixes++) s.first_fix = ms() - s.start;
     } else {
         int count;
         memcpy(&count, (const char *)p + 8, sizeof(count));
         if (count < 0 || count > (expected == 800 ? 32 : 64)) s.bad++;
         else {
+            if (ipc && !publishSatellites(p, count, expected == 800)) s.bad++;
             s.reports++;
             if (count > s.peak) s.peak = count;
             if (count && s.first_sv < 0) s.first_sv = ms() - s.start;
@@ -94,10 +97,21 @@ static void event(const void *p, size_t expected)
 static void location(const void *p) { event(p, 112); }
 static void gps_sv(const void *p) { event(p, 800); }
 static void gnss_sv(const void *p) { event(p, 2576); }
-static void status(const void *p) {
-    (void)p;
+// CP2A UpdateGpsStatus(uint16_t) writes size=16 and the status at +8.
+static void status(const void *p)
+{
+    size_t bytes = 0;
+    uint16_t code = 0;
+    if (p) memcpy(&bytes, p, sizeof(bytes));
+    if (bytes == 16) memcpy(&code, (const char *)p + 8, sizeof(code));
     pthread_mutex_lock(&lock);
-    s.status++;
+    if (bytes != 16 || code > 4) s.bad++;
+    else {
+        s.status++;
+        if (code) control(STATUS, code);
+        dprintf(output, "gps_status=%u since_init_ms=%lld\n",
+                (unsigned)code, (long long)(ms() - s.init_ms));
+    }
     pthread_mutex_unlock(&lock);
 }
 
@@ -137,28 +151,48 @@ static Callbacks cb = {
     opaque, gnss_sv, request, opaque, emergency, array, opaque, array
 };
 
-static int session(const Api *api, unsigned seconds)
+// CP2A LibGpsSetGnssConfiguration sends extension 46. The GPS daemon
+// handles REPORT_CTRL independently of its start/stop navigation commands.
+typedef int (*Extension)(int, const void *, unsigned);
+static int subscribe(Extension send, bool enabled)
 {
-    if (!api || api->size != sizeof(*api) || !api->init || !api->start ||
+    const char *cmd = enabled ? "REPORT_CTRL=SVSTATUS_CB_ON\n" : "REPORT_CTRL=SVSTATUS_CB_OFF\n";
+    int rc = send(46, cmd, (unsigned)strlen(cmd));
+    dprintf(output, "sv_%s_rc=%d\n", enabled ? "on" : "off", rc);
+    return rc;
+}
+
+static int session(const Api *api, Extension send, unsigned seconds)
+{
+    if (!send || !api || api->size != sizeof(*api) || !api->init || !api->start ||
         !api->mode || !api->stop || !api->cleanup) return 12;
+    s.init_ms = ms();
     int rc = api->init(&cb);
     dprintf(output, "init=%d\n", rc);
     if (rc) return 13;
     // Standalone, periodic, 1 second. No time, location or assistance injection.
-    rc = api->mode(0, 0, 1000, 0, 0, false);
+    rc = api->mode(0, 0, intervalMs, 0, 0, false);
     dprintf(output, "mode=%d\n", rc);
     if (rc) { api->cleanup(); return 14; }
+    if (subscribe(send, true)) { api->cleanup(); return 20; }
     pthread_mutex_lock(&lock);
     s.start = ms();
     s.active = true;
     pthread_mutex_unlock(&lock);
     rc = api->start();
     dprintf(output, "start=%d\n", rc);
-    if (!rc) sleep(seconds);
+    bool requested = false;
+    if (!rc && ipc) {
+        pthread_mutex_lock(&lock);
+        control(READY, 0);
+        pthread_mutex_unlock(&lock);
+        requested = awaitStop();
+    } else if (!rc) sleep(seconds);
     pthread_mutex_lock(&lock);
     s.active = false;
     int64_t elapsed = ms() - s.start;
     pthread_mutex_unlock(&lock);
+    int off = subscribe(send, false);
     int stop = api->stop();
     dprintf(output, "stop=%d\n", stop);
     api->cleanup();
@@ -168,20 +202,33 @@ static int session(const Api *api, unsigned seconds)
             "abi_errors=%d outside_session=%d\n", (long long)elapsed, s.threads, s.status,
             s.reports, s.peak, (long long)s.first_sv, s.locations, s.fixes > 0,
             (long long)s.first_fix, s.bad, s.late);
-    int result = rc ? 15 : stop ? 16 : s.bad ? 17 : s.fixes ? 0 : s.peak ? 18 : 19;
+    int result = rc ? 15 : stop ? 16 : off ? 21 : s.bad ? 17 : s.fixes ? 0 : s.peak ? 18 : 19;
+    if (ipc) {
+        if (!requested || channelFailed) result = 22;
+        else if (result == 18 || result == 19) result = 0; // IPC transport result only
+        if (!result) control(STOPPED, 0);
+    }
     pthread_mutex_unlock(&lock);
     return result;
 }
 
 int main(int argc, char **argv)
 {
-    if (argc != 3 || argv[1][0] != '/') return 2;
+    ipc = argc == 4 && !strcmp(argv[2], "--ipc");
+    if ((!ipc && argc != 3) || argv[1][0] != '/') return 2;
     char *end;
-    long seconds = strtol(argv[2], &end, 10);
-    if (*end || seconds < 1 || seconds > 60) return 2;
+    long value = strtol(argv[ipc ? 3 : 2], &end, 10);
+    if (*end || value < 1 || value > (ipc ? 60000 : 60)) return 2;
+    if (ipc) {
+        int type = 0;
+        socklen_t len = sizeof(type);
+        if (getsockopt(WORKER_FD, SOL_SOCKET, SO_TYPE, &type, &len) || type != SOCK_SEQPACKET)
+            return 3;
+        intervalMs = (uint32_t)value;
+    }
     // Discard all vendor log output, including constructor and destructor logs.
     struct rlimit limit = {0,0};
-    output = fcntl(1, F_DUPFD_CLOEXEC, 3);
+    if (!ipc) output = fcntl(1, F_DUPFD_CLOEXEC, 3);
     int nullfd = open("/dev/null", O_WRONLY);
     if (output < 0 || nullfd < 0 || dup2(nullfd, 1) < 0 || dup2(nullfd, 2) < 0 ||
         setrlimit(RLIMIT_CORE, &limit)) return 3;
@@ -201,5 +248,9 @@ int main(int argc, char **argv)
         (uintptr_t)api->start != base + 0x28d54 || (uintptr_t)api->stop != base + 0x28d94 ||
         (uintptr_t)api->cleanup != base + 0x29088 || (uintptr_t)api->mode != base + 0x29ac8)
         return 12;
-    _exit(session(api, (unsigned)seconds));
+    Extension send = (Extension)dlsym(lib, "_Z23SendGpsExtensionMessageiPKvj");
+    if ((uintptr_t)send != base + 0x271fc) return 12;
+    int result = session(api, send, ipc ? 0 : (unsigned)value);
+    if (ipc && result) control(ERROR_REPORT, result);
+    _exit(result);
 }

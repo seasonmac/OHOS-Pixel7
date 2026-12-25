@@ -15,6 +15,9 @@ echo "$boot"
 stats
 idle
 cleanup() {
+    if grep -qw panther_gnss_session /sys/power/wake_lock; then
+        echo panther_gnss_session >/sys/power/wake_unlock
+    fi
     if test -n "$(pidof lhd gpsd scd || true)" || test "$(cat /sys/module/bcm47765/refcnt)" != 0; then
         echo BUSY
         return 1
@@ -31,6 +34,9 @@ cleanup() {
     echo RESTORED
 }
 trap cleanup EXIT
+test "$duration" -ge 1 && test "$duration" -le 60 || exit 2
+echo "panther_gnss_session $((duration+25))000000000" >/sys/power/wake_lock
+grep -qw panther_gnss_session /sys/power/wake_lock
 export outside=$(readlink /proc/self/ns/net)
 export mountns=$(readlink /proc/self/ns/mnt)
 test -n "$outside" && test -n "$mountns"

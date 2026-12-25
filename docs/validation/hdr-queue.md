@@ -42,7 +42,7 @@ python3 "$src/pacing.py" out/p2-release/plain --depth --panel
 
 - 2,880 帧均匹配到消费序号，未见这些帧的 DropBuffer。第八次在跟踪截止时另有一个未闭合操作，中心窗口内的配对完整。未观测到 DropBuffer 不能证明每帧都扫出。
 - 261 次慢取图中 254 次的请求内出现同序号释放。从请求入口到释放入口中位 20.20 ms，之后到请求返回中位 0.39 ms。结合 graphic_surface 的 buffer_queue.cpp 中 ReuseBufferForBlockMode 等待和 ReleaseBuffer 归还空闲槽位的路径，优先排查缓冲区何时可复用。另七次不能这样解释。
-- 释放线程为 RSUniRenderThre（1210）2,848 次和 render_service（1038）32 次。各组释放入口至此前最近一次显示完成的时间差中位数为 3.84–4.98 ms。只按单调时钟取前后都有显示事件的样本，不据此推断硬件栅栏归属。
+- 释放线程为 RSUniRenderThre（1210）2,848 次和 render_service（1038）32 次。后续核对发现显示事件与 HiTrace 时间戳有固定偏移，撤回原先按最近显示完成事件计算的释放相位。上表 DPU 间隔在显示控制器自身时间域内计算，窗口边缘可能偏移一帧。
 - 五图像的提交长帧率较低，但常规场景多出的占用时间主要发生在合成器取图前。三图像的收益主要在消费之后。三图像常规长帧数两次分别为 25 和 58，样本波动明显。
 
 ## 关闭 HiTrace 复测
@@ -59,3 +59,27 @@ python3 "$src/pacing.py" out/p2-release/plain --depth --panel
 **保留四图像默认值。** 关闭跟踪后三图像没有稳定改善提交或显示长间隔。五图像未做关闭跟踪复验。下一步同步记录合成任务开始、提交和释放栅栏完成时间，区分合成排队与等待硬件完成。以上首帧从渲染开始计，不能代替应用冷启动时间。
 
 两轮及补采均通过五档灰阶和末帧 48 字节 HLG 载荷校验。DRM 仍为 RX24、8 bpc，面板 HDR 和 90 Hz 未通过。end-retry.log 记录测试结束时启动 ID 未变、RS 1038、HDC 1071、桌面 1800、wlan0 up，未检出本时段 cppcrash、jscrash 或 GPU reset。DevProbe 已卸载，临时跟踪目录已清理，trace_clock 为 local、追踪开关和标签为 0、GPU 下限 202000，手机恢复睡眠。
+
+## 显示栅栏复测
+
+2026-12-25，同一启动、同一签名 HAP、四图像。启用 graphic 和 sync 跟踪，设备端过滤 DMA 事件，不保存 timeline 名称。跟踪前后须无其他事件开启。沿用上述构建方法，执行以下命令。
+
+```bash
+bash "$src/queue.sh" "$serial" "$signed" out/p2-release/sync2 steady-hlg wake-hlg wake-hlg steady-hlg
+python3 "$src/fence_check.py" out/p2-release/sync2
+```
+
+四次均完成 480 帧及灰阶、HLG 载荷、队列和 TE 完整性检查。结果在 sync2/fences.json。取中心窗口内相邻 Exynos signaled 事件，要求同 context、序号连续、其间只有一次对应 init 和一对 Mali wait_start、wait_end。用 Mali 的 context、seqno 找到同一栅栏的 signaled。仅适用于这里观察到的串行事件序列，不能识别具体 HAP 图像的释放栅栏。
+
+| 顺序 | 场景 | 超过 25 ms | 其中创建下一个显示栅栏已超过 16.667 ms | 帧开始与信号时间戳中位差 µs |
+|---|---|---:|---:|---:|
+| 1 | 常规 | 41 | 33 | 8401 |
+| 2 | 唤醒 | 31 | 28 | 8402 |
+| 3 | 唤醒 | 47 | 41 | 8402 |
+| 4 | 常规 | 32 | 22 | 8403 |
+
+940 个间隔的 P95 为 33.257 ms，151 个超过 25 ms。长间隔中，从上个信号到本次 init 的中位时间为 18.686 ms，init 到 Mali 等待开始为 90 µs，等待本身为 2 µs，等待返回到本次显示信号为 14.360 ms。分项中位数不能直接相加。全部等待 P95 为 6 µs，最长 1.460 ms。
+
+**150/151 个长间隔在 init 时所等的 Mali 栅栏已完成，130 个甚至在上个显示信号时已完成。** 对这一负载，下一步应检查合成任务入队至显示提交之间的调度，以及是否重复等待刷新周期。此结果不能排除更早的 GPU 依赖。跟踪有额外开销，不用于宣称性能提升。
+
+DECON_FRAMESTART 与显示信号按整段间隔序列唯一匹配，各轮扣除中位差后最大残差不超过 365 µs。该差值只说明两条事件流不能直接按最近时间归因，来源尚未确认。上述等待分解全程使用 HiTrace mono。sync2/end.log 确认手机恢复睡眠，HDC 和桌面进程不变，测试包已卸载，跟踪关闭、时钟恢复 local，未发现本时段新增崩溃或 GPU reset。

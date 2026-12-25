@@ -1,6 +1,5 @@
 """Correlate Vulkan calls and RenderService spans using CLOCK_MONOTONIC."""
 import argparse
-from bisect import bisect_right
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 import json
@@ -110,28 +109,17 @@ def correlate(spans, pairs, windows):
     return rows
 
 
-def phase(rows, raw):
-    # Temporal proximity only. DECON events have no Vulkan frame identity.
-    done = sorted({int(a+b) for a, b in re.findall(r'^DONE_US (\d+)\.(\d{6})$', raw, re.M)})
-    for row in rows:
-        t = row['release_time']
-        i = bisect_right(done, t)
-        row['since_done'] = t - done[i-1] if 0 < i < len(done) else None
-
-
 def aggregate(rows):
     slow = [r for r in rows if r['acquire'] > 10000]
     blocked = [r for r in slow if r['release_in_request']]
     sampled = [r['flush_to_acquire'] for r in rows if r['flush_to_acquire'] is not None]
     held = [r['hold'] - r['flush_to_acquire'] for r in rows if r['flush_to_acquire'] is not None]
-    previous = [r['since_done'] for r in rows if r.get('since_done') is not None]
     return dict(queue_frames=len(rows), slow=len(slow), reused_during_slow=len(blocked),
                 slow_request_us=stats([r['request'] for r in slow]) if slow else None,
                 until_release_us=stats([r['delay_to_release'] for r in blocked]) if blocked else None,
                 release_entry_to_return_us=stats([r['release_entry_to_return'] for r in blocked]) if blocked else None,
                 hold_us=stats([r['hold'] for r in rows]), dropped=sum(r['drop'] for r in rows),
                 release_threads=dict(Counter(r['release_tid'] for r in rows)),
-                since_done_us=stats(previous) if previous else None,
                 acquire_to_release_us=stats(held) if held else None,
                 consume_us=stats(sampled) if sampled else None)
 
@@ -149,7 +137,6 @@ def inspect(path):
     windows = frame_windows(raw, pid)
     key, pairs = align(queues, windows, images)
     rows = correlate(queues[key], pairs, windows)
-    phase(rows, raw)
     report.update(aggregate(rows), rs=rs, boot=boot, queue=key, pending=pending,
                   dpu=stats(panel), te_hz=hz, frames=rows)
     return report, panel, [sum(row) for row in stages]

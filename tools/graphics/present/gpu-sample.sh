@@ -48,8 +48,9 @@ while test "$n" -lt 36; do
         # Discard payloads, including addresses. Keep overlapping timestamp
         # windows so a missed collection is visible in the TE sequence.
         sed -nE 's/^< +([0-9]+[.][0-9]{6})> +TE_INTERRUPT[[:space:]]+te cnt\(([0-9]+)\).*/TE \1 \2/p
+                 s/^< +([0-9]+[.][0-9]{6})> +(ATOMIC_FLUSH|DECON_FRAMESTART)[[:space:]]*$/\2 \1/p
                  s/^< +([0-9]+[.][0-9]{6})> +DECON_FRAMEDONE.*/DONE_US \1/p' \
-            /sys/kernel/debug/dri/0/crtc-0/event |tail -100
+            /sys/kernel/debug/dri/0/crtc-0/event |tail -200
     fi
     n=$((n+1))
     sleep 0.25

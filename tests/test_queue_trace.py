@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tools.graphics.present.queue_check import Span, align, correlate, parse_spans, phase
+from tools.graphics.present.queue_check import Span, align, correlate, parse_spans
 
 
 class QueueTraceTest(unittest.TestCase):
@@ -47,8 +47,6 @@ class QueueTraceTest(unittest.TestCase):
                  Span('A', 7, 35, 36, 2), Span('L', 7, 53, 54, 2)]
         _, pairs = align({44: spans}, windows, 1)
         rows = correlate(spans, pairs, windows)
-        phase(rows, 'DONE_US 0.000050\nDONE_US 0.000061\n')
-        self.assertEqual(rows[0]['since_done'], 3)
         self.assertEqual(rows[0]['delay_to_release'], 14)
         self.assertEqual(rows[0]['hold'], 27)
         self.assertEqual(rows[0]['flush_to_acquire'], 9)
@@ -60,3 +58,27 @@ class QueueTraceTest(unittest.TestCase):
             correlate(spans + [Span('D', 7, 42, 43, 1)], pairs, windows)
         with self.assertRaisesRegex(ValueError, 'subsequent'):
             correlate(spans[:-1], pairs, windows)
+
+    def test_display_cycles(self):
+        from tools.graphics.present.fence_check import cycles, summarize
+        raw = """DMA signaled mali 24 9 90
+DMA signaled exynos 2 5 100
+DMA init exynos 2 6 20100
+DMA wait_start mali 24 9 20200
+DMA wait_end mali 24 9 20203
+DMA signaled exynos 2 6 33100"""
+        rows = cycles(raw, 100, 33100)
+        self.assertEqual(summarize(rows)['late_init'], 1)
+        self.assertEqual(rows[0]['wait'], 3)
+        with self.assertRaisesRegex(ValueError, 'wait pair'):
+            cycles(raw.replace('wait_end mali 24', 'wait_end mali 25'), 100, 33100)
+        with self.assertRaisesRegex(ValueError, 'sequence'):
+            cycles(raw.replace('init exynos 2 6', 'init exynos 2 7'), 100, 33100)
+
+    def test_clock_fit(self):
+        from tools.graphics.present.fence_check import compare_clock
+        raw = ''.join(f'DECON_FRAMESTART 0.{x:06d}\n' for x in (18400, 35000, 51600, 84800))
+        rows = [dict(signal=t) for t in (10000, 26600, 43200, 76400)]
+        self.assertEqual(compare_clock(raw, rows)['offset_us'], 8400)
+        with self.assertRaisesRegex(ValueError, 'ambiguous'):
+            compare_clock(raw, rows[:2])

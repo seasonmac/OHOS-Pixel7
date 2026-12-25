@@ -39,6 +39,22 @@ int main(int argc, char **argv)
     while (getline(&line, &capacity, stdin) >= 0) {
         if (sscanf(line, "# entries-in-buffer/entries-written: %u/%u", &stored, &total) == 2) continue;
         char *mark = strstr(line, ": tracing_mark_write: ");
+        char *dma = strstr(line, ": dma_fence_");
+        if (!mark && dma) {
+            *dma = 0;
+            char *stamp = strrchr(line, ' ');
+            uint64_t sec;
+            unsigned micro, context, seqno;
+            char driver[32], op[24];
+            if (stamp && sscanf(stamp, " %" SCNu64 ".%6u", &sec, &micro) == 2 &&
+                sscanf(dma + 2, "dma_fence_%23[a-z_]: driver=%31[a-zA-Z0-9_-] timeline=%*s context=%u seqno=%u",
+                    op, driver, &context, &seqno) == 4 &&
+                (!strcmp(op, "init") || !strcmp(op, "signaled") || !strcmp(op, "wait_start") ||
+                 !strcmp(op, "wait_end"))) {
+                printf("DMA %s %s %u %u %" PRIu64 "\n", op, driver, context, seqno, sec*1000000+micro);
+            }
+            continue;
+        }
         if (!mark) continue;
         *mark = 0;
         char *time = strrchr(line, ' ');

@@ -299,3 +299,7 @@ bash tools/fingerprint/run-display.sh "$serial" out/trio2/fp-bind01 bind
 ```
 
 out/trio2/fp-bind01/{device,display}.log 记录 CP3A Goodix 显示类型 7。仅在子进程挂载命名空间中将示例工厂替换为只读属性服务。系统驱动 Bind、Dispatch 获取执行器列表、代理查询 SENSOR_INFO 均返回 0，传感器几何信息与原厂查询一致。驱动和挂载已释放，系统库哈希未变，goodixfp 引用数为 0。未注册全局服务，未执行录入或认证。还需对接可信执行器和 UserAuth。
+
+## 宿主离线配置
+
+[生成步骤和约束](../../tools/fingerprint/hdi/README.md)。out/trio2/fp-config01 为独立配置，指纹宿主索引 11。out/trio2/fp-config-camera01 保留相机索引 11，指纹使用 12。两种 HCB 经 hc-gen 反编译、重编译后均一致。系统已有 UserIAM SA 943 的配置。当前 UID 1115 的宿主无法直接复用要求 root 的隔离助手，库存工厂创建的是示例执行器。候选标记 deployable=false，未写入镜像。

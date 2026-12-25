@@ -1,0 +1,25 @@
+# Panther 指纹 HDI 宿主候选
+
+仅用于离线检查，生成目录中的文件不能直接装入系统。当前 vendor 的服务工厂会构造示例执行器。私有绑定测试的工厂只允许同进程预先采集一次真实显示属性，不能作为全局服务使用。
+
+从仓库根目录执行以下命令。每次使用新的输出目录。
+
+```sh
+python3 -B tools/fingerprint/hdi/configure.py \
+  out/trio2/gnss01/system.img out/trio2/gnss01/vendor.img \
+  out/trio2/gnss-hdi/hc-gen out/trio2/fp-config-check
+python3 -B -m unittest discover -s tests -p 'test_fingerprint_configure.py'
+```
+
+若要在已校验的相机宿主之后追加指纹宿主，在生成命令末尾加入 `--after-camera out/trio2/camera-config01`。独立候选分配索引 11，组合候选保留相机索引 11 并使用 12。组合模式只处理公共的 HCB 和 devhost 配置，不复制相机私有配置或库。
+
+脚本读取本地 ext4 镜像，用 hc-gen 反编译、编译并逐字节核对 HCB，验证旧宿主顺序和配置未变。输出目录包含 HCB、反编译 HCS、init 配置和 `candidate.json`。其中 `baseline` 反映输入镜像，`output_sha256` 标记候选文件。脚本不写镜像、不启动服务。
+
+## 全局接入顺序
+
+1. 参考 `vendor/hihope/tablet_core_system/hdf_config/uhdf/device_info.hcs:541–553`，HDF 的 `fingerprint_auth_host` 宿主使用专用账户。system 镜像的 UID、主 GID 和组 ID 均为 1115。候选的设备节点使用 policy 2、priority 200，加载 `libfingerprint_auth_driver.z.so` 并声明 `fingerprint_auth_interface_service`。
+2. 系统驱动 Bind 经服务端 stub 的 `IFingerprintAuthInterface::Get(true)` 解析服务工厂及对象。全局流程还需 HDF 正常 Init 设置设备类别、注册和发布。私有 Bind 测试只验证了本地分发路径。
+3. `/system/etc/init/useriam.cfg` 启动 `sa_main /system/profile/useriam.json`。SA 943 的 `libfingerprintauthservice.z.so` 使用 HDI v2.0 代理。服务可用时应由 `fp-hdi discover` 同时验证名称、接口描述符、远端实例和版本。
+4. UserAuth 还要求真实执行器信息、可信注册完成和指令回调。当前属性实现拒绝这些入口，不能据此声明支持录入或认证。
+
+现有隔离读取程序需要私有挂载和降权，无法在 UID 1115 下直接使用。应先具备受支持的硬件访问路径和真实可信执行器，再评估全局接入。不要将宿主改为 root 或把 Goodix 直接返回值当作 UserAuth 签名结果。

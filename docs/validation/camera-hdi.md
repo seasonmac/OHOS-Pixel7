@@ -246,3 +246,12 @@ HWL_PREVIEW=1 bash tools/camera/host/run.sh "$serial" "$d"
 启动 37de4ab3，ID 0 在配流后 AttachBufferQueue，ID 1 在 CreateStreams 传入队列并设置 tunneledMode。两路各 8 帧合成 NV12 通过跨进程传递、Surface 逐行比对、快门时间戳核对和归还，重复挂接被拒绝，错误流 ID 不会释放现有队列，第 9 次请求返回 CAMERA_BUSY。释放流时能解绑创建时传入的队列。随后两路单帧复测通过。日志为上述 burst.log 与 host.log。固件和真实镜头均未参与此次测试。
 
 原厂候选在 HWL_PREVIEW=1 基础上显式增加 HWL_BURST=1 才请求每路 8 帧。单次打开复用原有硬件缓冲池和 ID，每次请求更新帧号，等待 Flush、所有返回位与 fence，拒绝时间戳倒退。构建及 --check 已通过。实际相机回调和复用仍需真机联测。此模式每帧发起一次非重复 Capture，尚无 Capture(repeat=true) 或持续预览帧率数据。
+
+### CameraKit 配置与预览格式
+
+启动 37de4ab3，按上一节命令使用 d=out/trio2/vdi21。单帧与八帧记录分别在 host0.log、host1.log。仅在隔离进程加载 VDI，未注册全局相机服务。
+
+- CameraManager 会为普通调用者筛除 NV12。预览版声明 640×480 的 NV21 与 NV12，元数据值分别为 3、4。流操作接收对应的图形格式 25、24，并原样返回 overrideFormat。HAL 仍配置原厂 YUV 35。队列在需要 NV21 时只交换色度字节顺序。
+- VDI 和系统驱动分发均验证前后摄各 9 项能力，包含内置类型、普通模式和当前未提供闪光灯控制的声明。把能力解码后重新序列化为 213 字节的 modeSetting 能完成配流，截断数据和另一摄像头的设置均被拒绝。
+- ID 0 在提交后挂接，ID 1 随流创建时绑定。两路各验证 1 帧 NV12 和 8 帧 NV21，使用不同的 U/V 图样逐字节检查。独立队列还在同一 Surface 交替提交 16 帧，见 out/trio2/queue21/queue.log。上述均为合成输入。
+- CP2A 的 --check、原始 jan29.log 和八组损坏日志验证通过。仍需真实传感器联测、设备设置和结果回调、可取消的重复采集、全局 CameraKit 枚举和 HAP 上屏。

@@ -27,6 +27,16 @@ int main()
     }
     output[padded.uv.offset]++;
     assert(!padded.Transfer(output.data(), output.size(), source.data(), Bytes, true));
+    assert(padded.Transfer(output.data(), output.size(), source.data(), Bytes, false, true));
+    for (size_t i = 0; i < Height; ++i)
+        assert(!memcmp(output.data() + padded.y.offset + i * padded.y.pitch, source.data() + i * Width, Width));
+    for (size_t i = 0; i < Height / 2; ++i) {
+        auto row = output.data() + padded.uv.offset + i * padded.uv.pitch;
+        for (size_t x = 0; x < Width; ++x)
+            assert(row[x] == source[(Height + i) * Width + (x ^ 1)]);
+        assert(row[-1] == 0xee && row[Width] == 0xee);
+    }
+    assert(!padded.Transfer(output.data(), output.size(), source.data(), Bytes, true));
     const auto saved = output;
     for (Plane uv : {Plane{0, Width}, Plane{Width * Height, Width - 1},
         Plane{UINT64_MAX - 1, Width}, Plane{Width * Height, UINT32_MAX}}) {

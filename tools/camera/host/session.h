@@ -49,7 +49,7 @@ static int exercise(ICameraHostVdi *host, const std::string &id, bool stream, un
     if (rc || !device) return 41;
     int busy = host->OpenCamera(id, cb, second);
     OHOS::sptr<IStreamOperatorVdi> op;
-    if (stream && (rc = preview(id, device.GetRefPtr(), op, frames, synthetic))) return rc;
+    if (stream && (rc = preview(host, id, device.GetRefPtr(), op, frames, synthetic))) return rc;
     int closed = device->Close();
     if (stream) {
         std::vector<VdiStreamAttribute> stale;

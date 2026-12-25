@@ -13,6 +13,6 @@ hdc -t "$serial" file send "$d/queue-probe" "$tmp/queue-probe"
 hash=$(shasum -a256 "$d/queue-probe" |cut -d' ' -f1)
 phone "sha256sum $tmp/queue-probe" |grep "^$hash "
 phone "cd $tmp && chmod 700 queue-probe && cat /proc/sys/kernel/random/boot_id && LD_LIBRARY_PATH=/system/lib64/chipset-sdk-sp:/system/lib64/chipset-sdk:/system/lib64/platformsdk timeout 10 ./queue-probe; echo exit=\$?" |tee "$d/queue.log"
-grep -qx 'transport=seqpacket sealed=8 worker_reaped=1' "$d/queue.log"
-grep -qx 'queue=verified nv12=640x480 synthetic=8 acquired=8 released=8' "$d/queue.log"
+grep -qx 'transport=seqpacket sealed=16 worker_reaped=1' "$d/queue.log"
+grep -qx 'queue=verified size=640x480 nv12=8 nv21=8 acquired=16 released=16' "$d/queue.log"
 grep -qx 'exit=0' "$d/queue.log"

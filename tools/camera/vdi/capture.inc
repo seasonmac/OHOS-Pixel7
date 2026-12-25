@@ -37,7 +37,7 @@
             bool ready = panther::requestPreview(camera, [&](const uint8_t *data, size_t size, uint64_t ns) {
                 if (ns <= previous_) return false;
                 shutter = ns;
-                return queue_.Push(data, size, ns);
+                return queue_.Push(data, size, ns, nv21_);
             });
             if (!ready) {
                 captured_ = panther::previewLimit;

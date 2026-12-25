@@ -6,11 +6,13 @@ out=${2:?private probe directory}
 vdi=libpanther_camera_vdi.z.so
 mode=
 frames=1
+graphic=24
 if [[ ${HWL_PREVIEW:-0} == 1 ]]; then mode=synthetic; fi
 if [[ ${HWL_BURST:-0} == 1 ]]; then
     [[ $mode == synthetic ]]
     mode=synthetic-burst
     frames=8
+    graphic=25
 fi
 phone(){ hdc -t "$serial" shell "$1" | tr -d '\r'; }
 hdc list targets -v |awk -v s="$serial" '$1==s && $2=="USB" && $3=="Connected"{ok=1} END{exit !ok}'
@@ -48,6 +50,8 @@ if [[ $mode == synthetic* ]]; then
     grep -qx "queue_binding=0 mode=attach frames=$frames" "$out/host.log"
     grep -qx "queue_binding=1 mode=create frames=$frames" "$out/host.log"
     for id in 0 1; do
+        grep -Eq "^mode_setting=$id bytes=[1-9][0-9]* rejected=2$" "$out/host.log"
+        grep -qx "queue_format=$id graphic=$graphic" "$out/host.log"
         test "$(grep -c "^bridge queued=$id " "$out/host.log")" = "$frames"
         for ((i=0; i<frames; ++i)); do
             grep -qx "bridge queued=$id count=1 timestamp_ns=$((1000000000 + id * frames + i)) returned=1" "$out/host.log"

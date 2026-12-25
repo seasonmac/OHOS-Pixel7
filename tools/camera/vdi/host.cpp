@@ -94,11 +94,66 @@ using panther::Preview;
 using panther::Result;
 static_assert(OHOS_CAMERA_FORMAT_YCBCR_420_888 == 2 && PREVIEW == 0 && ENCODE_TYPE_NULL == 0);
 
+int32_t BuildAbility(const std::string &id, std::vector<uint8_t> &out)
+{
+    for (const auto &record : records) {
+        if (id != record.id) {
+            continue;
+        }
+        auto data = std::make_shared<OHOS::Camera::CameraMetadata>(9, 256);
+        constexpr uint8_t type = OHOS_CAMERA_TYPE_UNSPECIFIED;
+        constexpr uint8_t connection = OHOS_CAMERA_CONNECTION_TYPE_BUILTIN;
+        constexpr uint8_t mode = NORMAL;
+        constexpr uint8_t flash = OHOS_CAMERA_FLASH_FALSE;
+#ifdef HWL_PREVIEW
+        // CameraKit removes NV12 for non-system callers. NV21 is produced
+        // by the queue's chroma conversion, not a second HAL stream.
+        constexpr int32_t formats[] = {OHOS_CAMERA_FORMAT_YCRCB_420_SP, OHOS_CAMERA_FORMAT_YCBCR_420_SP};
+        constexpr int32_t streams[] = {formats[0], 640, 480, formats[1], 640, 480};
+#else
+        constexpr int32_t formats[] = {OHOS_CAMERA_FORMAT_YCBCR_420_888};
+        constexpr int32_t streams[] = {formats[0], 640, 480};
+#endif
+        if (!data->addEntry(OHOS_ABILITY_CAMERA_POSITION, &record.facing, 1) ||
+            !data->addEntry(OHOS_ABILITY_CAMERA_TYPE, &type, 1) ||
+            !data->addEntry(OHOS_ABILITY_CAMERA_CONNECTION_TYPE, &connection, 1) ||
+            !data->addEntry(OHOS_ABILITY_CAMERA_MODES, &mode, 1) ||
+            !data->addEntry(OHOS_ABILITY_FLASH_AVAILABLE, &flash, 1) ||
+            !data->addEntry(OHOS_SENSOR_ORIENTATION, &record.angle, 1) ||
+            !data->addEntry(OHOS_SENSOR_INFO_ACTIVE_ARRAY_SIZE, record.bounds, 4) ||
+            !data->addEntry(OHOS_ABILITY_STREAM_AVAILABLE_BASIC_CONFIGURATIONS, streams, std::size(streams)) ||
+            !data->addEntry(OHOS_STREAM_AVAILABLE_FORMATS, formats, std::size(formats)) ||
+            !OHOS::Camera::MetadataUtils::ConvertMetadataToVec(data, out) || out.empty()) {
+            out.clear();
+            return DEVICE_ERROR;
+        }
+        return NO_ERROR;
+    }
+    return INVALID_ARGUMENT;
+}
+
+// Camera service V1_0 passes the device's static ability back as modeSetting.
+// Only the current camera's exact record or the empty diagnostic request is valid.
+bool ValidModeSetting(unsigned camera, const std::vector<uint8_t> &settings)
+{
+    if (settings.empty()) return true;
+    std::vector<uint8_t> expected;
+    return BuildAbility(std::to_string(camera), expected) == NO_ERROR && expected == settings;
+}
+
 class Stream final : public IStreamOperatorVdi {
     static bool Supports(const VdiStreamInfo &info)
     {
 #ifdef HWL_PREVIEW
-        return Preview::Supports(info, true) && (!info.bufferQueue_ || info.bufferQueue_->producer_);
+        // HStreamCommon maps CameraMetadata formats 3/4 to graphics 25/24.
+        // The worker still configures exactly one CP2A Android format 35.
+        static_assert(OHOS::GRAPHIC_PIXEL_FMT_YCBCR_420_SP == 24 && OHOS::GRAPHIC_PIXEL_FMT_YCRCB_420_SP == 25);
+        auto request = info;
+        if (request.format_ == OHOS::GRAPHIC_PIXEL_FMT_YCBCR_420_SP ||
+            request.format_ == OHOS::GRAPHIC_PIXEL_FMT_YCRCB_420_SP) {
+            request.format_ = OHOS_CAMERA_FORMAT_YCBCR_420_888;
+        }
+        return Preview::Supports(request, true) && (!info.bufferQueue_ || info.bufferQueue_->producer_);
 #else
         return Preview::Supports(info);
 #endif
@@ -110,8 +165,8 @@ public:
         const std::vector<VdiStreamInfo> &infos, VdiStreamSupportType &type) override
     {
         type = NOT_SUPPORTED;
-        return Status(session.WithPreview(token_, [&](Preview &, unsigned) {
-            if (mode == NORMAL && settings.empty() && infos.size() == 1 && Supports(infos[0])) {
+        return Status(session.WithPreview(token_, [&](Preview &, unsigned camera) {
+            if (mode == NORMAL && ValidModeSetting(camera, settings) && infos.size() == 1 && Supports(infos[0])) {
                 type = RE_CONFIGURED_REQUIRED;
             }
             return Result::Ok;
@@ -128,6 +183,10 @@ public:
             if (result == Result::Ok && info.bufferQueue_ && !queue_.Attach(info.bufferQueue_)) {
                 preview.Release(info.streamId_);
                 return Result::Failed;
+            }
+            if (result == Result::Ok) {
+                format_ = info.format_;
+                nv21_ = format_ == OHOS::GRAPHIC_PIXEL_FMT_YCRCB_420_SP;
             }
 #endif
             return result;
@@ -149,7 +208,7 @@ public:
     int32_t CommitStreams(VdiOperationMode mode, const std::vector<uint8_t> &settings) override
     {
         return Status(session.WithPreview(token_, [&](Preview &preview, unsigned camera) {
-            if (mode != NORMAL || !settings.empty()) return Result::Invalid;
+            if (mode != NORMAL || !ValidModeSetting(camera, settings)) return Result::Invalid;
             return preview.Commit(camera, panther::configurePreview);
         }));
     }
@@ -163,7 +222,7 @@ public:
             if (rc == Result::Ok) {
                 attr.width_ = 640;
                 attr.height_ = 480;
-                attr.overrideFormat_ = OHOS_CAMERA_FORMAT_YCBCR_420_888;
+                attr.overrideFormat_ = format_;
                 out.push_back(attr);
             }
             return rc;
@@ -190,6 +249,10 @@ public:
 
 private:
     const uint64_t token_;
+    int32_t format_ = OHOS_CAMERA_FORMAT_YCBCR_420_888;
+#ifdef HWL_PREVIEW
+    bool nv21_ = false;
+#endif
 };
 
 class Device final : public ICameraDeviceVdi {
@@ -260,24 +323,7 @@ public:
         if (!CheckSensors()) {
             return DEVICE_ERROR;
         }
-        for (const auto &record : records) {
-            if (id != record.id) {
-                continue;
-            }
-            auto data = std::make_shared<OHOS::Camera::CameraMetadata>(5, 256);
-            constexpr int32_t stream[] = {OHOS_CAMERA_FORMAT_YCBCR_420_888, 640, 480};
-            if (!data->addEntry(OHOS_ABILITY_CAMERA_POSITION, &record.facing, 1) ||
-                !data->addEntry(OHOS_SENSOR_ORIENTATION, &record.angle, 1) ||
-                !data->addEntry(OHOS_SENSOR_INFO_ACTIVE_ARRAY_SIZE, record.bounds, 4) ||
-                !data->addEntry(OHOS_ABILITY_STREAM_AVAILABLE_BASIC_CONFIGURATIONS, stream, 3) ||
-                !data->addEntry(OHOS_STREAM_AVAILABLE_FORMATS, stream, 1) ||
-                !OHOS::Camera::MetadataUtils::ConvertMetadataToVec(data, out) || out.empty()) {
-                out.clear();
-                return DEVICE_ERROR;
-            }
-            return NO_ERROR;
-        }
-        return INVALID_ARGUMENT;
+        return BuildAbility(id, out);
     }
 
     int32_t OpenCamera(const std::string &id, const sptr<ICameraDeviceVdiCallback> &cb,

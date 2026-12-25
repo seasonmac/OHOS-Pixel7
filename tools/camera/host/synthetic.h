@@ -14,6 +14,10 @@ static int syntheticWorker(unsigned frames)
                 if (!panther::producePreview(id, [&](int fd, uint64_t *stamp) {
                     static uint8_t data[panther::previewBytes];
                     memset(data, 90 + id + step - 2, sizeof(data));
+                    for (size_t j = 640 * 480; j < sizeof(data); j += 2) {
+                        data[j] = 39 + step;
+                        data[j + 1] = 189 - step;
+                    }
                     *stamp = 1000000000ULL + id * frames + step - 2;
                     return pwrite(fd, data, sizeof(data), 0) == sizeof(data);
                 })) return 93;

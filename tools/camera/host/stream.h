@@ -30,7 +30,7 @@ struct StreamEvents final : Preview::IStreamOperatorVdiCallback {
         { ++events; return 0; }
 };
 
-static int preview(const std::string &id, Preview::ICameraDeviceVdi *device,
+static int preview(Preview::ICameraHostVdi *host, const std::string &id, Preview::ICameraDeviceVdi *device,
     OHOS::sptr<Preview::IStreamOperatorVdi> &op, unsigned frames, [[maybe_unused]] bool synthetic)
 {
     OHOS::sptr<StreamEvents> callback = new StreamEvents;
@@ -42,6 +42,9 @@ static int preview(const std::string &id, Preview::ICameraDeviceVdi *device,
     info.format_ = OHOS_CAMERA_FORMAT_YCBCR_420_888;
     info.intent_ = Preview::PREVIEW;
 #ifdef HWL_PREVIEW
+    // CameraKit maps camera metadata to graphic pixel formats before CreateStreams.
+    const bool nv21 = !synthetic || frames > 1;
+    info.format_ = panther::nv12queue::PixelFormat(nv21);
     panther::PreviewLoopback loop;
     if (frames && !loop.Open()) return 60;
     // Exercise both OHOS queue lifecycles in the same dual-camera run.
@@ -50,17 +53,32 @@ static int preview(const std::string &id, Preview::ICameraDeviceVdi *device,
         info.bufferQueue_ = loop.Producer();
     }
 #endif
+    // Match CameraKit's decoded device ability -> serialized mode setting.
+    std::vector<uint8_t> raw, settings, other;
+    std::shared_ptr<OHOS::Camera::CameraMetadata> ability;
+    if (host->GetCameraAbility(id, raw) || raw.empty() ||
+        host->GetCameraAbility(id == "0" ? "1" : "0", other) || other.empty()) return 70;
+    OHOS::Camera::MetadataUtils::ConvertVecToMetadata(raw, ability);
+    if (!ability || !OHOS::Camera::MetadataUtils::ConvertMetadataToVec(ability, settings) ||
+        settings.empty()) return 71;
+    auto truncated = settings;
+    truncated.pop_back();
     auto invalid = info;
     invalid.width_++;
     Preview::VdiStreamSupportType support {};
     if (op->IsStreamsSupported(Preview::NORMAL, {}, {invalid}, support) ||
         support != Preview::NOT_SUPPORTED ||
-        op->IsStreamsSupported(Preview::NORMAL, {}, {info}, support) ||
+        op->IsStreamsSupported(Preview::NORMAL, other, {info}, support) ||
+        support != Preview::NOT_SUPPORTED ||
+        op->IsStreamsSupported(Preview::NORMAL, settings, {info}, support) ||
         support != Preview::RE_CONFIGURED_REQUIRED) return 52;
     if (op->CommitStreams(Preview::NORMAL, {}) != Preview::INVALID_ARGUMENT ||
         op->CreateStreams({info}) || op->CreateStreams({info}) != Preview::CAMERA_BUSY) return 53;
-    int rc = op->CommitStreams(Preview::NORMAL, {});
+    if (op->CommitStreams(Preview::NORMAL, truncated) != Preview::INVALID_ARGUMENT ||
+        op->CommitStreams(Preview::NORMAL, other) != Preview::INVALID_ARGUMENT) return 72;
+    int rc = op->CommitStreams(Preview::NORMAL, settings);
     if (rc || op->CommitStreams(Preview::NORMAL, {}) != Preview::CAMERA_BUSY) return 54;
+    printf("mode_setting=%s bytes=%zu rejected=2\n", id.c_str(), settings.size());
     std::vector<Preview::VdiStreamAttribute> attributes;
     if (op->GetStreamAttributes(attributes) || attributes.size() != 1) return 55;
     const auto &a = attributes.front();
@@ -84,8 +102,12 @@ static int preview(const std::string &id, Preview::ICameraDeviceVdi *device,
             if (synthetic) {
                 static uint8_t expected[panther::nv12queue::Bytes];
                 memset(expected, 90 + (id == "1") + n, sizeof(expected));
-                if (!loop.AcquireAndRelease(expected, sizeof(expected))) return 65;
-            } else if (!loop.AcquireAndRelease()) return 65;
+                for (size_t j = 640 * 480; j < sizeof(expected); ++j) {
+                    const bool u = (j % 2) == (nv21 ? 1 : 0);
+                    expected[j] = u ? 41 + n : 187 - n;
+                }
+                if (!loop.AcquireAndRelease(expected, sizeof(expected), nv21)) return 65;
+            } else if (!loop.AcquireAndRelease(nullptr, 0, nv21)) return 65;
             if (loop.Timestamp() <= 0 || static_cast<uint64_t>(loop.Timestamp()) != callback->shutter) return 66;
             printf("bridge queued=%s count=1 timestamp_ns=%llu returned=1\n", id.c_str(),
                    static_cast<unsigned long long>(callback->shutter));
@@ -93,6 +115,7 @@ static int preview(const std::string &id, Preview::ICameraDeviceVdi *device,
         if (synthetic && frames == panther::previewLimit &&
             op->Capture(frames + 1, request, false) != Preview::CAMERA_BUSY) return 67;
         if (!info.bufferQueue_ && op->DetachBufferQueue(1)) return 62;
+        printf("queue_format=%s graphic=%d\n", id.c_str(), int(a.overrideFormat_));
         printf("queue_binding=%s mode=%s frames=%u\n", id.c_str(),
                info.bufferQueue_ ? "create" : "attach", frames);
 #else

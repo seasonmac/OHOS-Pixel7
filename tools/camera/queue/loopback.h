@@ -29,7 +29,7 @@ public:
     }
     OHOS::sptr<nv12queue::Producer> Producer() const { return queue_; }
     int64_t Timestamp() const { return timestamp_; }
-    bool AcquireAndRelease(const uint8_t *expected = nullptr, size_t bytes = 0)
+    bool AcquireAndRelease(const uint8_t *expected = nullptr, size_t bytes = 0, bool nv21 = false)
     {
         using namespace nv12queue;
         if (!consumer_ || bytes != (expected ? Bytes : 0)) return false;
@@ -42,7 +42,7 @@ public:
             return false;
         }
         Layout layout {};
-        bool ok = WaitAndClose(fence) && stamp > timestamp_ && Describe(buffer, layout) &&
+        bool ok = WaitAndClose(fence) && stamp > timestamp_ && Describe(buffer, layout, nv21) &&
             (!expected || Transfer(buffer, layout, expected, true));
         if (consumer_->ReleaseBuffer(buffer, -1) != OHOS::GSERROR_OK || !ok) return false;
         timestamp_ = stamp;

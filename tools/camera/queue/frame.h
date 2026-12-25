@@ -25,13 +25,20 @@ struct Layout {
         return y.Fits(size, Height) && uv.Fits(size, Height / 2) &&
             y.offset + uint64_t(Height - 1) * y.pitch + Width <= uv.offset;
     }
-    bool Transfer(uint8_t *addr, size_t size, const uint8_t *packed, size_t bytes, bool compare) const
+    bool Transfer(uint8_t *addr, size_t size, const uint8_t *packed, size_t bytes, bool compare,
+                  bool swapChroma = false) const
     {
         if (!addr || !packed || bytes != Bytes || !Valid(size)) return false;
         for (int i = 0; i < Height * 3 / 2; ++i) {
             const Plane &plane = i < Height ? y : uv;
             auto row = addr + plane.offset + uint64_t(i % Height) * plane.pitch;
-            if (compare) {
+            if (swapChroma && i >= Height) {
+                if (compare) return false; // comparisons take expected bytes in Surface order
+                for (int x = 0; x < Width; x += 2) {
+                    row[x] = packed[x + 1];
+                    row[x + 1] = packed[x];
+                }
+            } else if (compare) {
                 if (std::memcmp(row, packed, Width)) return false;
             } else {
                 std::memcpy(row, packed, Width);

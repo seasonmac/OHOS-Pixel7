@@ -20,7 +20,7 @@ static int worker()
     struct { unsigned planeCount; Plane planes[3]; } src {
         3, {{pattern, 1, 640}, {pattern + 640 * 480, 2, 640}, {pattern + 640 * 480 + 1, 2, 640}}
     };
-    for (unsigned i = 1; i <= 8; ++i) {
+    for (unsigned i = 1; i <= 16; ++i) {
         panther::Packet req {};
         if (!panther::receive(req) || req.id != i % 2 || req.op != 4 || req.status) return 21;
         generate(i);
@@ -40,13 +40,17 @@ static int consume()
     if (!loop.Open()) return 11;
     if (!queue.Attach(loop.Producer())) return 12;
 
-    for (int i = 1; i <= 8; ++i) {
+    for (int i = 1; i <= 16; ++i) {
         generate(i);
+        const bool nv21 = i % 2 == 0;
+        if (nv21) {
+            for (size_t x = 640 * 480; x < sizeof(pattern); x += 2) std::swap(pattern[x], pattern[x + 1]);
+        }
         const int64_t stamp = i * 33333333LL;
         if (!panther::requestPreview(i % 2, [&](const uint8_t *data, size_t n, uint64_t ns) {
-            return queue.Push(data, n, ns);
+            return queue.Push(data, n, ns, nv21);
         })) return 13;
-        if (!loop.AcquireAndRelease(pattern, sizeof(pattern))) return 14;
+        if (!loop.AcquireAndRelease(pattern, sizeof(pattern), nv21)) return 14;
         if (loop.Timestamp() != stamp) return 15;
     }
     queue.Detach();
@@ -71,6 +75,6 @@ int main()
     if (waitpid(pid, &status, 0) != pid || !WIFEXITED(status)) return 33;
     if (WEXITSTATUS(status)) return WEXITSTATUS(status);
     if (rc) return rc;
-    puts("transport=seqpacket sealed=8 worker_reaped=1");
-    puts("queue=verified nv12=640x480 synthetic=8 acquired=8 released=8");
+    puts("transport=seqpacket sealed=16 worker_reaped=1");
+    puts("queue=verified size=640x480 nv12=8 nv21=8 acquired=16 released=16");
 }

@@ -36,7 +36,7 @@ static int enumerate(HdfDeviceObject &device)
         if (!size || size > 65536) return 28;
         auto *ptr = static_cast<const uint8_t *>(reply.ReadUnpadBuffer(size));
         if (!ptr || !validate(std::to_string(i), std::vector<uint8_t>(ptr, ptr + size))) return 29;
-        printf("driver_id=%s tags=5 bytes=%u\n", id, size);
+        printf("driver_id=%s tags=9 bytes=%u\n", id, size);
     }
     return 0;
 }

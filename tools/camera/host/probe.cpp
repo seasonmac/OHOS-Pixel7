@@ -77,13 +77,15 @@ int main(int argc, char **argv)
     setbuf(stdout, nullptr);
     alarm(12);
     if (argc == 2 && !strcmp(argv[1], "driver")) return driverProbe();
-    bool synthetic = argc == 2 && !strcmp(argv[1], "synthetic");
+    bool burst = argc == 2 && (!strcmp(argv[1], "burst") || !strcmp(argv[1], "synthetic-burst"));
+    bool synthetic = argc == 2 && (!strcmp(argv[1], "synthetic") || !strcmp(argv[1], "synthetic-burst"));
     if (synthetic) puts("source=synthetic");
-    bool capture = synthetic || (argc == 2 && !strcmp(argv[1], "preview"));
-    bool stream = capture || (argc == 2 && !strcmp(argv[1], "stream"));
+    unsigned frames = burst ? panther::previewLimit :
+        (synthetic || (argc == 2 && !strcmp(argv[1], "preview")) ? 1u : 0u);
+    bool stream = frames || (argc == 2 && !strcmp(argv[1], "stream"));
     bool bridge = stream || (argc == 2 && !strcmp(argv[1], "session"));
     if (bridge) alarm(50);
-    pid_t worker = bridge ? startWorker(synthetic) : 0;
+    pid_t worker = bridge ? startWorker(synthetic, frames) : 0;
     if (worker < 0) return 35;
     int rc = isolate();
     if (rc) { perror("isolate"); return rc; }
@@ -101,7 +103,7 @@ int main(int argc, char **argv)
         if (id.empty() || host->GetCameraAbility(id, ability) || ability.empty() ||
             host->GetCameraAbility(id, second) || ability != second) return 8;
         if (!validate(id, ability)) return 10;
-        if (bridge && (rc = exercise(host, id, stream, capture))) {
+        if (bridge && (rc = exercise(host, id, stream, frames, synthetic))) {
             printf("exercise failed rc=%d\n", rc);
             return rc;
         }

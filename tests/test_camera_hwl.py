@@ -175,3 +175,18 @@ class HwlTest(unittest.TestCase):
         full = frames.replace('max=3', 'max=8').replace(
             'capacity=3 issued=2 returned_mask=3', 'capacity=8 issued=8 returned_mask=255')
         check(full, True, True, True, True, frame=True, **flags)
+
+        burst = frames
+        for i in (0, 1):
+            a = burst.index(f'hwl buffer id={i}')
+            b = burst.index(f'hwl session released id={i}')
+            group = burst[a:b]
+            burst = burst[:a] + ''.join(group.replace(str(987654321+i), str(100+8*i+j))
+                                        for j in range(8)) + burst[b:]
+        check(burst, True, True, True, True, frame=True, burst=True, **flags)
+        for bad in (frames, burst.replace('107 ready', '108 ready'), burst.replace('managed=1', 'managed=0', 1),
+                    burst.replace('returned_mask=3', 'returned_mask=1', 1)):
+            with self.assertRaises(ValueError):
+                check(bad, True, True, True, True, frame=True, burst=True, **flags)
+        with self.assertRaises(ValueError):
+            check(burst, True, True, True, True, frame=True, **flags)

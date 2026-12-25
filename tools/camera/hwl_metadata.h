@@ -145,7 +145,7 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
                 if (!result && (limit > 8 || !panther::sendPacket({panther::magic, 3, id, limit}) ||
                     !panther::receive(req) || req.id != id || req.status)) result = 86;
 #ifdef HWL_PREVIEW
-                if (!result && req.op == 4) {
+                for (unsigned n = 0; !result && req.op == 4 && n < HWL_PREVIEW_COUNT; ++n) {
                     bool sent = panther::producePreview(id, [&](int fd, uint64_t *timestamp) {
                         int status = preview.capture(hal, session, id, preview.usage, preview.managed,
                                                      limit, fd, timestamp);

@@ -5,7 +5,13 @@ serial=${1:?USB serial}
 out=${2:?private probe directory}
 vdi=libpanther_camera_vdi.z.so
 mode=
+frames=1
 if [[ ${HWL_PREVIEW:-0} == 1 ]]; then mode=synthetic; fi
+if [[ ${HWL_BURST:-0} == 1 ]]; then
+    [[ $mode == synthetic ]]
+    mode=synthetic-burst
+    frames=8
+fi
 phone(){ hdc -t "$serial" shell "$1" | tr -d '\r'; }
 hdc list targets -v |awk -v s="$serial" '$1==s && $2=="USB" && $3=="Connected"{ok=1} END{exit !ok}'
 test "$(phone 'param get ohos.boot.hardware' |tr -d '[:space:]')" = panther
@@ -36,11 +42,16 @@ grep -qx 'DRIVER_OK cameras=2 released=1' "$out/host.log"
 grep -qx 'callbacks=replaced released=2 unsolicited=0' "$out/host.log"
 grep -qx 'VDI_OK version=1 cameras=2 closed=1' "$out/host.log"
 grep -qx CLEAN "$out/host.log"
-if [[ $mode == synthetic ]]; then
+if [[ $mode == synthetic* ]]; then
     grep -qx 'source=synthetic' "$out/host.log"
     grep -qx 'bridge worker_reaped=1' "$out/host.log"
+    grep -qx "queue_binding=0 mode=attach frames=$frames" "$out/host.log"
+    grep -qx "queue_binding=1 mode=create frames=$frames" "$out/host.log"
     for id in 0 1; do
-        grep -qx "bridge queued=$id count=1 timestamp_ns=100000000$id returned=1" "$out/host.log"
+        test "$(grep -c "^bridge queued=$id " "$out/host.log")" = "$frames"
+        for ((i=0; i<frames; ++i)); do
+            grep -qx "bridge queued=$id count=1 timestamp_ns=$((1000000000 + id * frames + i)) returned=1" "$out/host.log"
+        done
         grep -qx "bridge configured=$id stream=1 size=640x480 max=4 released=1" "$out/host.log"
     done
 fi

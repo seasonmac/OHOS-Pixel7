@@ -1,4 +1,4 @@
-// CP2A arm64 single request. Only camera_preview maps the result into a sealed-size memfd.
+// CP2A arm64 bounded sequential requests. Only camera_preview maps the result into a sealed-size memfd.
 #include <__config_site>
 #undef _LIBCPP_ABI_NAMESPACE
 #define _LIBCPP_ABI_NAMESPACE __1
@@ -15,6 +15,8 @@
 #include <dlfcn.h>
 #include <sys/mman.h>
 #include "nv12_fd.h"
+#include "nv12_sequence.h"
+#include <mutex>
 
 namespace {
 struct Fence { int version, fds, ints, fd; };
@@ -70,7 +72,11 @@ struct Callbacks {
 static_assert(sizeof(Callbacks) == 7 * 48 && sizeof(Request) == 136 && sizeof(Result) == 96);
 static_assert(sizeof(Buffer) == 48 && sizeof(Notice) == 56 && sizeof(Granted) == 40);
 struct State {
-    std::atomic<bool> error{false}, ready{false}, started{false};
+    void *session = nullptr, *hal = nullptr, *native = nullptr;
+    std::mutex captureMutex, callbackMutex;
+    nv12::Sequence sequence;
+    uint32_t current = 0;
+    std::atomic<bool> error{false}, ready{false};
     std::atomic<unsigned> output{0};
     std::atomic<unsigned> available{0}, issued{0}, returned_mask{0};
     std::atomic<uint64_t> timestamp{0};
@@ -78,7 +84,29 @@ struct State {
     AHardwareBuffer *memory[limit]{};
     Buffer pool[limit]{};
     void (*release)(AHardwareBuffer *) = nullptr;
-    ~State() { for (auto *ptr : memory) if (ptr) release(ptr); }
+    ~State() {
+        for (auto *ptr : memory) if (ptr) release(ptr);
+        if (native) dlclose(native);
+    }
+
+    void arm(uint32_t frame, unsigned count, bool managed) {
+        std::lock_guard<std::mutex> guard(callbackMutex);
+        current = frame;
+        ready = false;
+        output = 0;
+        timestamp = 0;
+        returned_mask = 0;
+        issued = managed ? 0 : 1;
+        available = managed ? count : 0;
+    }
+
+    bool drain() {
+        std::lock_guard<std::mutex> guard(callbackMutex);
+        available = 0;
+        if (returned_mask != (1u << issued) - 1) return false;
+        current = 0;
+        return true;
+    }
 
     bool reclaim(const Buffer &buffer) {
         if (buffer.stream != 0 || !buffer.id || buffer.id > issued || buffer.id > limit) return false;
@@ -91,7 +119,8 @@ struct State {
         return !(returned_mask.fetch_or(bit) & bit);
     }
     void returned(const Result *result) {
-        if (!result || result->frame != 1) { error = true; return; }
+        std::lock_guard<std::mutex> guard(callbackMutex);
+        if (!result || !current || result->frame != current) { error = true; return; }
         for (const auto &out : result->outputs) {
             if (!reclaim(out) || out.status || output.exchange(static_cast<unsigned>(out.id))) {
                 error = true;
@@ -101,7 +130,8 @@ struct State {
         }
     }
     void notified(const Notice &n) {
-        if (n.type == 1 && n.frame == 1 && n.timestamp > 0) timestamp = n.timestamp;
+        std::lock_guard<std::mutex> guard(callbackMutex);
+        if (n.type == 1 && current && n.frame == current && n.timestamp > 0 && !timestamp) timestamp = n.timestamp;
         else error = true;
     }
 };
@@ -117,6 +147,8 @@ extern "C" int camera_callbacks(void *hal, void *session)
         "_ZN7android17google_camera_hal17HalCameraMetadataD0Ev"));
     if (!attach || !destroy) return 65;
     auto s = state = std::make_shared<State>();
+    s->session = session;
+    s->hal = hal;
     Callbacks callbacks{};
     callbacks.result = [s](Reply reply) { s->returned(reply.get()); };
     callbacks.batch = [s](std::vector<Reply> batch) {
@@ -127,24 +159,24 @@ extern "C" int camera_callbacks(void *hal, void *session)
         for (const auto &n : batch) s->notified(n);
     };
     callbacks.request = [s](const std::vector<Need> &needs, std::vector<Granted> *out) -> uint32_t {
+        std::lock_guard<std::mutex> guard(s->callbackMutex);
         if (!out || needs.size() != 1 || needs[0].stream || !needs[0].count) {
             s->error = true;
             return 3;
         }
         const unsigned n = needs[0].count;
-        unsigned first = s->issued.load();
-        do {
-            unsigned limit = s->available.load();
-            if (first > limit || n > limit - first) {
-                out->push_back({0, 2, {}});
-                return 1;
-            }
-        } while (!s->issued.compare_exchange_weak(first, first + n));
+        const unsigned first = s->issued.load(), limit = s->available.load();
+        if (first > limit || n > limit - first) {
+            out->push_back({0, 2, {}});
+            return 1;
+        }
+        s->issued = first + n;
         out->push_back({0, 0, Buffers(s->pool + first, s->pool + first + n)});
         return 0;
     };
     callbacks.returned = [s](const Buffers &unused) {
         // Prefetched buffers returned unused are not capture results.
+        std::lock_guard<std::mutex> guard(s->callbackMutex);
         for (const auto &b : unused) if (!s->reclaim(b)) s->error = true;
     };
     // CP2A SetSessionCallback calls registration unconditionally. The
@@ -171,6 +203,12 @@ extern "C" void camera_finish()
 static int capture(void *hal, void *session, unsigned id, uint64_t usage, bool managed, unsigned maximum,
     uint8_t *destination, uint64_t *timestamp)
 {
+    auto s = state;
+    if (!s || hal != s->hal || session != s->session) return 66;
+    std::unique_lock<std::mutex> guard(s->captureMutex, std::try_to_lock);
+    if (!guard || s->error) return 74;
+    const auto frame = s->sequence.begin(id, usage, managed, maximum, destination != nullptr);
+    if (!frame) return 74;
     using Defaults = int (*)(void *, int, Meta *);
     using Submit = int (*)(void *, const std::vector<Request> &, uint32_t *);
     using Flush = int (*)(void *);
@@ -180,14 +218,13 @@ static int capture(void *hal, void *session, unsigned id, uint64_t usage, bool m
         "_ZN7android17google_camera_hal19CameraDeviceSession21ProcessCaptureRequestERKNSt3__16vectorINS0_14CaptureRequestENS2_9allocatorIS4_EEEEPj"));
     auto flush = reinterpret_cast<Flush>(dlsym(hal,
         "_ZN7android17google_camera_hal19CameraDeviceSession5FlushEv"));
-    void *native = dlopen("libnativewindow.so", RTLD_NOW | RTLD_LOCAL);
-    if (!native || !defaults || !submit || !flush || !state) return 66;
+    if (!s->native) s->native = dlopen("libnativewindow.so", RTLD_NOW | RTLD_LOCAL);
+    void *native = s->native;
+    if (!native || !defaults || !submit || !flush) return 66;
     using Allocate = int (*)(const AHardwareBuffer_Desc *, AHardwareBuffer **);
     using Handle = const void *(*)(const AHardwareBuffer *);
     auto allocate = reinterpret_cast<Allocate>(dlsym(native, "AHardwareBuffer_allocate"));
     auto handle = reinterpret_cast<Handle>(dlsym(native, "AHardwareBuffer_getNativeHandle"));
-    auto s = state;
-    if (s->started.exchange(true)) return 74;
     s->release = reinterpret_cast<decltype(s->release)>(dlsym(native, "AHardwareBuffer_release"));
     if (!allocate || !handle || !s->release || (usage & AHARDWAREBUFFER_USAGE_PROTECTED_CONTENT)) return 67;
     AHardwareBuffer_Desc desc{};
@@ -200,7 +237,8 @@ static int capture(void *hal, void *session, unsigned id, uint64_t usage, bool m
     const unsigned count = managed ? maximum : 1;
     if (!count || count > State::limit) return 68;
     int rc = 0;
-    for (unsigned i = 0; i < count; ++i) {
+    // Preserve the AHardwareBuffer/ID association for the entire HAL session.
+    for (unsigned i = 0; frame == 1 && i < count; ++i) {
         rc = allocate(&desc, &s->memory[i]);
         if (rc || !s->memory[i]) break;
         s->pool[i].handle = handle(s->memory[i]);
@@ -209,10 +247,10 @@ static int capture(void *hal, void *session, unsigned id, uint64_t usage, bool m
     }
     std::fprintf(stderr, "hwl buffer id=%u allocation=%d managed=%d\n", id, rc, managed);
     if (rc || !s->memory[count-1]) return 68;
-    if (managed) s->available = count;
-    else s->issued = 1;
+    s->arm(frame, count, managed);
     std::vector<Request> requests(1);
     auto &request = requests.front();
+    request.frame = frame;
     rc = defaults(session, 1, &request.settings); // TEMPLATE_PREVIEW
     if (rc || !request.settings) return 70;
     request.outputs.push_back(managed ? Buffer{} : s->pool[0]);
@@ -224,7 +262,8 @@ static int capture(void *hal, void *session, unsigned id, uint64_t usage, bool m
     }
     int flushed = flush(session);
     if (destination && !rc && accepted == 1 && !flushed) {
-        for (int i = 0; i < 100 && !s->error && s->returned_mask != (1u << s->issued) - 1; ++i) usleep(10000);
+        for (int i = 0; i < 100 && !s->error && !s->drain(); ++i) usleep(10000);
+        if (!s->drain()) return 75;
     }
     std::fprintf(stderr, "hwl pool id=%u capacity=%u issued=%u returned_mask=%u\n", id, count,
                  s->issued.load(), s->returned_mask.load());
@@ -246,6 +285,7 @@ static int capture(void *hal, void *session, unsigned id, uint64_t usage, bool m
     bool copied = nv12::pack(planes, destination, nv12::size);
     // A null fence requests synchronous unlock.
     if (unlock(buffer, nullptr) || !copied || s->error) return 77;
+    if (!s->sequence.complete(s->timestamp.load())) return 80;
     *timestamp = s->timestamp.load();
     return 0;
 }

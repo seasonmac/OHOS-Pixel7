@@ -12,11 +12,13 @@ enum class Result { Ok, Invalid, Busy, Closed, Failed };
 class Preview {
 public:
     template<class Info>
-    static bool Supports(const Info &info)
+    static bool Supports(const Info &info, bool allowProducer = false)
     {
         return info.streamId_ >= 0 && info.width_ == 640 && info.height_ == 480 &&
             info.format_ == 2 && info.dataspace_ == 0 && info.intent_ == 0 &&
-            !info.tunneledMode_ && !info.bufferQueue_ && info.minFrameDuration_ == 0 &&
+            ((!info.tunneledMode_ && !info.bufferQueue_) ||
+             (allowProducer && info.tunneledMode_ && info.bufferQueue_)) &&
+            info.minFrameDuration_ == 0 &&
             info.encodeType_ == 0;
     }
 

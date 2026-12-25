@@ -1,4 +1,4 @@
-// Single non-repeating preview only. No camera bytes leave the local queue.
+// Bounded sequence of non-repeating preview requests. No camera bytes leave the local queue.
     int32_t AttachBufferQueue(int32_t id, const sptr<BufferProducerSequenceable> &producer) override
     {
         return Status(session.WithPreview(token_, [&](Preview &preview, unsigned) {
@@ -31,14 +31,20 @@
             int32_t stream, count;
             if (preview.Attributes(stream, count) != Result::Ok || id != stream ||
                 !queue_.Attached()) return Result::Invalid;
-            if (captured_) return Result::Busy;
-            captured_ = true;
+            if (captured_ >= panther::previewLimit) return Result::Busy;
+            ++captured_;
             callback = cb;
             bool ready = panther::requestPreview(camera, [&](const uint8_t *data, size_t size, uint64_t ns) {
+                if (ns <= previous_) return false;
                 shutter = ns;
                 return queue_.Push(data, size, ns);
             });
-            return ready ? Result::Ok : Result::Failed;
+            if (!ready) {
+                captured_ = panther::previewLimit;
+                return Result::Failed;
+            }
+            previous_ = shutter;
+            return Result::Ok;
         });
         // No external notification under the session mutex.
         if (!callback) return Status(rc);
@@ -53,5 +59,6 @@
     }
 private:
     panther::PreviewQueue queue_;
-    bool captured_ = false;
+    unsigned captured_ = 0;
+    uint64_t previous_ = 0;
 public:

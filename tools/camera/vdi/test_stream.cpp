@@ -40,6 +40,13 @@ int main()
     info.tunneledMode_ = true;
     assert(!Preview::Supports(info));
 
+    assert(!Preview::Supports(info, true));
+    info.bufferQueue_ = true;
+    assert(!Preview::Supports(info));
+    assert(Preview::Supports(info, true));
+    info.tunneledMode_ = false;
+    assert(!Preview::Supports(info, true));
+
     using Callback = std::shared_ptr<int>;
     panther::Session<Callback> session([](unsigned, unsigned) { return true; });
     auto cb = std::make_shared<int>(1);

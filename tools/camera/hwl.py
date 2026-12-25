@@ -1,10 +1,10 @@
-"""Validate CP2A HWL probe logs through optional single-frame completion."""
+"""Validate CP2A HWL probe logs through optional bounded frame sequences."""
 import re
 import sys
 from pathlib import Path
 
 
-def check_metadata(block, ids, session, configure, frame):
+def check_metadata(block, ids, session, configure, frame, burst=False):
     rows = iter(line for line in block if line.startswith((
         'hwl configure', 'hwl frame ', 'hwl buffer ', 'hwl request ', 'hwl pool ',
         'hwl id ', 'hwl session ', 'hwl wrapped ', 'hwl device ', 'hwl characteristics ', 'hwl tags ', 'hwl metadata ', 'hwl output ')))
@@ -50,20 +50,25 @@ def check_metadata(block, ids, session, configure, frame):
             if frame:
                 if int(result[1]) != 1 - camera:
                     raise ValueError('unexpected panther lens facing')
-                allocated = expect(f'hwl buffer id={camera} allocation=0 managed=([01])')
-                expect(f'hwl request id={camera} rc=0 accepted=1')
-                pool = expect(f'hwl pool id={camera} capacity=([1-8]) issued=([1-8]) returned_mask=([0-9]+)')
-                capacity, issued, mask = map(int, pool.groups())
-                expected = int(stream[1]) if allocated[1] == '1' else 1
-                # The probe issues contiguous buffer IDs starting at 1, including prefetch.
-                if capacity != expected or issued > capacity or mask != (1 << issued) - 1:
-                    raise ValueError(f'inconsistent buffer pool for camera {camera}')
-                completed = expect(f'hwl frame id={camera} count=1 timestamp_ns=([1-9][0-9]*) '
-                                   'ready=1 error=0 flush=0')
-                timestamp = int(completed[1])
-                if not previous_timestamp < timestamp < 2**64:
-                    raise ValueError('non-increasing or invalid shutter timestamp')
-                previous_timestamp = timestamp
+                managed = None
+                for _ in range(8 if burst else 1):
+                    allocated = expect(f'hwl buffer id={camera} allocation=0 managed=([01])')
+                    if managed is not None and managed != allocated[1]:
+                        raise ValueError('buffer management changed within session')
+                    managed = allocated[1]
+                    expect(f'hwl request id={camera} rc=0 accepted=1')
+                    pool = expect(f'hwl pool id={camera} capacity=([1-8]) issued=([1-8]) returned_mask=([0-9]+)')
+                    capacity, issued, mask = map(int, pool.groups())
+                    expected = int(stream[1]) if allocated[1] == '1' else 1
+                    # The probe issues contiguous buffer IDs starting at 1, including prefetch.
+                    if capacity != expected or issued > capacity or mask != (1 << issued) - 1:
+                        raise ValueError(f'inconsistent buffer pool for camera {camera}')
+                    completed = expect(f'hwl frame id={camera} count=1 timestamp_ns=([1-9][0-9]*) '
+                                       'ready=1 error=0 flush=0')
+                    timestamp = int(completed[1])
+                    if not previous_timestamp < timestamp < 2**64:
+                        raise ValueError('non-increasing or invalid shutter timestamp')
+                    previous_timestamp = timestamp
             expect(f'hwl session released id={camera}')
         expect(f'hwl device released id={camera} result=0')
     if facings != {'0', '1'} or next(rows, None) is not None:
@@ -71,7 +76,9 @@ def check_metadata(block, ids, session, configure, frame):
 
 
 def check(log, config=False, lwis=False, binder=False, mali=False, janeiro=False, gxp=False, cl=False,
-          metadata=False, session=False, mapper=False, configure=False, frame=False):
+          metadata=False, session=False, mapper=False, configure=False, frame=False, burst=False):
+    if burst and not frame:
+        raise ValueError("burst requires frame validation")
     if frame and not configure:
         raise ValueError('frame requires configure')
     if configure and not mapper:
@@ -91,8 +98,8 @@ def check(log, config=False, lwis=False, binder=False, mali=False, janeiro=False
         raise ValueError('device preparation stopped before HWL execution')
     if frame:
         for prefix in ('hwl pool ', 'hwl request ', 'hwl buffer ', 'hwl frame '):
-            if sum(line.startswith(prefix) for line in lines) != 2:
-                raise ValueError(f'expected exactly two {prefix.strip()} records')
+            if sum(line.startswith(prefix) for line in lines) != (16 if burst else 2):
+                raise ValueError(f'unexpected number of {prefix.strip()} records')
     isolated = "private" if binder else "absent"
     required = [
         f'hwl isolated uid=65534 binder={isolated} configs={int(config)}',
@@ -158,7 +165,7 @@ def check(log, config=False, lwis=False, binder=False, mali=False, janeiro=False
         if (gxp or metadata) and set(values) != {0, 1}:
             raise ValueError('unexpected panther camera IDs')
         if metadata:
-            check_metadata(block, values, session, configure, frame)
+            check_metadata(block, values, session, configure, frame, burst)
         if mapper:
             first = block.index(f'hwl session begin id={values[0]}')
             end = block.index(f'hwl session id={values[0]} rc=0 valid=1')
@@ -174,4 +181,5 @@ if __name__ == '__main__':
     check(Path(sys.argv[1]).read_text(), bool(mode), mode in ('--lwis', '--binderfs', '--mali', '--janeiro'),
           mode in ('--binderfs', '--mali', '--janeiro'), mode in ('--mali', '--janeiro'), mode == '--janeiro',
           '--gxp' in sys.argv[3:], '--cl' in sys.argv[3:], '--metadata' in sys.argv[3:], '--session' in sys.argv[3:],
-          '--mapper' in sys.argv[3:], '--configure' in sys.argv[3:], '--frame' in sys.argv[3:])
+          '--mapper' in sys.argv[3:], '--configure' in sys.argv[3:], '--frame' in sys.argv[3:],
+          '--burst' in sys.argv[3:])

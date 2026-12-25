@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 namespace panther {
+constexpr unsigned previewLimit = 8;
 constexpr size_t previewBytes = 640u * 480u * 3u / 2u;
 constexpr int previewSeals = F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_WRITE | F_SEAL_SEAL;
 struct ImagePacket {

@@ -74,9 +74,24 @@ class CameraHost(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_sessions(text + '\nbridge transfer=1 rc=0', True, True)
 
+        burst = text
+        for i in (0, 1):
+            a = burst.index(f'hwl request id={i}')
+            b = burst.index(f'bridge configured={i}')
+            group = burst[a:b]
+            burst = burst[:a] + ''.join(group.replace(f'timestamp_ns={100+i}', f'timestamp_ns={200+8*i+j}')
+                                        for j in range(8)) + burst[b:]
+        check_sessions(burst, True, 8)
+        for bad in (text, burst.replace('207 returned', '208 returned'), burst.replace('208', '207'),
+                    'source=synthetic\n' + burst, burst.replace('transfer=1 rc=0', 'transfer=1 rc=74', 1)):
+            with self.assertRaises(ValueError):
+                check_sessions(bad, True, 8)
+        with self.assertRaises(ValueError):
+            check_sessions(burst, True, True)
+
     def test_session_and_channel(self):
         with TemporaryDirectory() as tmp:
-            sources = ['vdi/test_session.cpp', 'vdi/test_stream.cpp', 'nv12_test.cpp', 'queue/test.cpp']
+            sources = ['vdi/test_session.cpp', 'vdi/test_stream.cpp', 'nv12_test.cpp', 'nv12_sequence_test.cpp', 'queue/test.cpp']
             # Darwin lacks AF_UNIX SOCK_SEQPACKET. Run the transport test
             # against OHOS itself using tools/camera/bridge/test-device.sh.
             if sys.platform.startswith('linux'):

@@ -232,3 +232,17 @@ HWL_PREVIEW=1 bash tools/camera/host/run.sh "$serial" "$d"
 - out/trio2/queue/queue.log 记录 8 帧合成图样通过 YUV 打包、密封 memfd、SCM_RIGHTS、Surface 逐行比对及释放，时间戳匹配，子进程已回收。
 - out/trio2/vdi-preview/host01.log 与 host.log 记录两轮 source=synthetic。ID 0 和 1 均完成打开、流配置、挂接、单帧采集、回调时间戳比对、释放和关闭。系统驱动分发正常，camera_service PID 保持不变。首次失败时 RequestBuffer 返回 50002000，私有挂载遮住 libmapper_service_1.3.z.so。只读保留原 passthrough 目录后 UID 3028 无额外组即可通过。
 - 原厂联测需把本次 probe 和 libpanther_camera_vdi.z.so 放入 out/cp2a/bridge，上一节配流命令再加 HWL_PREVIEW=1 和 HWL_COMPILER=1。仅离线 --check 已通过。命令 4 要求原厂返回的缓冲区全部归还且 fence 就绪，按实际输出 ID 读取三平面，转换为 NV12。每路只做一次非重复请求，像素只经内存传递。验收必须同时满足原厂帧记录、队列归还和快门时间戳一致。合成测试不能替代原厂联测或 CameraKit 上屏。
+
+### 同一会话的八次预览请求
+
+在上述构建命令中使用 d=out/trio2/vdi-burst。执行以下两轮，第二轮确认单帧模式仍可工作。
+
+```sh
+HWL_PREVIEW=1 HWL_BURST=1 bash tools/camera/host/run.sh "$serial" "$d"
+cp "$d/host.log" "$d/burst.log"
+HWL_PREVIEW=1 bash tools/camera/host/run.sh "$serial" "$d"
+```
+
+启动 37de4ab3，ID 0 在配流后 AttachBufferQueue，ID 1 在 CreateStreams 传入队列并设置 tunneledMode。两路各 8 帧合成 NV12 通过跨进程传递、Surface 逐行比对、快门时间戳核对和归还，重复挂接被拒绝，错误流 ID 不会释放现有队列，第 9 次请求返回 CAMERA_BUSY。释放流时能解绑创建时传入的队列。随后两路单帧复测通过。日志为上述 burst.log 与 host.log。固件和真实镜头均未参与此次测试。
+
+原厂候选在 HWL_PREVIEW=1 基础上显式增加 HWL_BURST=1 才请求每路 8 帧。单次打开复用原有硬件缓冲池和 ID，每次请求更新帧号，等待 Flush、所有返回位与 fence，拒绝时间戳倒退。构建及 --check 已通过。实际相机回调和复用仍需真机联测。此模式每帧发起一次非重复 Capture，尚无 Capture(repeat=true) 或持续预览帧率数据。

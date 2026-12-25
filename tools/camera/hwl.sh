@@ -33,9 +33,15 @@ if [[ ${HWL_FRAME:-0} == 1 ]]; then
     [[ ${HWL_CONFIGURE:-0} == 1 ]]
     extra+=(-DHWL_FRAME)
 fi
+frames=${HWL_PREVIEW:-0}
+[[ $frames == 0 || $frames == 1 ]]
+if [[ ${HWL_BURST:-0} == 1 ]]; then
+    [[ $frames == 1 ]]
+    frames=8
+fi
 if [[ ${HWL_PREVIEW:-0} == 1 ]]; then
     [[ ${HWL_BRIDGE:-0} == 1 && ${HWL_CONFIGURE:-0} == 1 && ${HWL_NO_RECTIFACE:-0} == 1 && ${HWL_COMPILER:-0} == 1 ]]
-    extra+=(-DHWL_PREVIEW -fno-exceptions)
+    extra+=(-DHWL_PREVIEW "-DHWL_PREVIEW_COUNT=$frames" -fno-exceptions)
 fi
 if [[ ${HWL_COMPILER:-0} == 1 ]]; then
     [[ ${HWL_CONFIGURE:-0} == 1 && ${HWL_JANEIRO:-0} == 1 ]]
@@ -123,9 +129,10 @@ for f in "${files[@]}"; do
     hdc -t "$serial" file send "$d/$f" "$dir/${f##*/}"
     phone "sha256sum $dir/${f##*/}"|grep "^$hash "
 done
-phone "bridge_preview=${HWL_PREVIEW:-0}; bridge_config=${HWL_CONFIGURE:-0}; mode=$mode; reuse=$reuse; cd $dir && mkdir work && cd work && tar xf ../runtime.tar || exit 1; $(cat tools/camera/hwl-device.sh)" |
+phone "bridge_preview=$frames; bridge_config=${HWL_CONFIGURE:-0}; mode=$mode; reuse=$reuse; cd $dir && mkdir work && cd work && tar xf ../runtime.tar || exit 1; $(cat tools/camera/hwl-device.sh)" |
     tr -d '\r' | tee "$d/hwl.log"
 checks=()
+if [[ $frames == 8 ]]; then checks+=(--burst); fi
 if [[ ${HWL_GXP:-0} == 1 ]]; then checks+=(--gxp); fi
 if [[ ${HWL_CL_SEGMENTER:-0} == 1 ]]; then checks+=(--cl); fi
 if [[ ${HWL_METADATA:-0} == 1 ]]; then checks+=(--metadata); fi
@@ -134,4 +141,4 @@ if [[ ${HWL_MAPPER:-0} == 1 ]]; then checks+=(--mapper); fi
 if [[ ${HWL_CONFIGURE:-0} == 1 ]]; then checks+=(--configure); fi
 if [[ ${HWL_FRAME:-0} == 1 || ${HWL_PREVIEW:-0} == 1 ]]; then checks+=(--frame); fi
 python3 tools/camera/hwl.py "$d/hwl.log" "${mode:-${3:-}}" ${checks[@]+"${checks[@]}"}
-if [[ ${HWL_BRIDGE:-0} == 1 ]]; then python3 tools/camera/bridge/check.py "$d/hwl.log" "${HWL_CONFIGURE:-0}" "${HWL_PREVIEW:-0}"; fi
+if [[ ${HWL_BRIDGE:-0} == 1 ]]; then python3 tools/camera/bridge/check.py "$d/hwl.log" "${HWL_CONFIGURE:-0}" "$frames"; fi

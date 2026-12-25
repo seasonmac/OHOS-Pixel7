@@ -12,7 +12,7 @@ struct DeviceEvents final : ICameraDeviceVdiCallback {
 
 #include "synthetic.h"
 
-static pid_t startWorker(bool synthetic)
+static pid_t startWorker(bool synthetic, unsigned frames)
 {
     int pair[2];
     char binary[PATH_MAX];
@@ -26,7 +26,7 @@ static pid_t startWorker(bool synthetic)
             dup2(pair[1], panther::socketFd) < 0) _exit(101);
         close(pair[0]);
         close(pair[1]);
-        if (synthetic) _exit(syntheticWorker());
+        if (synthetic) _exit(syntheticWorker(frames));
         char env[] = "LD_LIBRARY_PATH=/vendor/panther";
         char *vars[] = {env, nullptr};
         execle("/vendor/panther/linker64", "/vendor/panther/linker64", binary, "--janeiro", nullptr, vars);
@@ -38,7 +38,7 @@ static pid_t startWorker(bool synthetic)
     return pid;
 }
 
-static int exercise(ICameraHostVdi *host, const std::string &id, bool stream, bool capture)
+static int exercise(ICameraHostVdi *host, const std::string &id, bool stream, unsigned frames, bool synthetic)
 {
     OHOS::sptr<ICameraDeviceVdi> device, second;
     OHOS::sptr<ICameraDeviceVdiCallback> cb = new DeviceEvents();
@@ -49,7 +49,7 @@ static int exercise(ICameraHostVdi *host, const std::string &id, bool stream, bo
     if (rc || !device) return 41;
     int busy = host->OpenCamera(id, cb, second);
     OHOS::sptr<IStreamOperatorVdi> op;
-    if (stream && (rc = preview(id, device.GetRefPtr(), op, capture))) return rc;
+    if (stream && (rc = preview(id, device.GetRefPtr(), op, frames, synthetic))) return rc;
     int closed = device->Close();
     if (stream) {
         std::vector<VdiStreamAttribute> stale;

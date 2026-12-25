@@ -95,6 +95,14 @@ using panther::Result;
 static_assert(OHOS_CAMERA_FORMAT_YCBCR_420_888 == 2 && PREVIEW == 0 && ENCODE_TYPE_NULL == 0);
 
 class Stream final : public IStreamOperatorVdi {
+    static bool Supports(const VdiStreamInfo &info)
+    {
+#ifdef HWL_PREVIEW
+        return Preview::Supports(info, true) && (!info.bufferQueue_ || info.bufferQueue_->producer_);
+#else
+        return Preview::Supports(info);
+#endif
+    }
 public:
     explicit Stream(uint64_t token) : token_(token) {}
 
@@ -103,7 +111,7 @@ public:
     {
         type = NOT_SUPPORTED;
         return Status(session.WithPreview(token_, [&](Preview &, unsigned) {
-            if (mode == NORMAL && settings.empty() && infos.size() == 1 && Preview::Supports(infos[0])) {
+            if (mode == NORMAL && settings.empty() && infos.size() == 1 && Supports(infos[0])) {
                 type = RE_CONFIGURED_REQUIRED;
             }
             return Result::Ok;
@@ -113,18 +121,28 @@ public:
     int32_t CreateStreams(const std::vector<VdiStreamInfo> &infos) override
     {
         return Status(session.WithPreview(token_, [&](Preview &preview, unsigned) {
-            if (infos.size() != 1 || !Preview::Supports(infos[0])) return Result::Invalid;
-            return preview.Create(infos[0].streamId_);
+            if (infos.size() != 1 || !Supports(infos[0])) return Result::Invalid;
+            const auto &info = infos[0];
+            auto result = preview.Create(info.streamId_);
+#ifdef HWL_PREVIEW
+            if (result == Result::Ok && info.bufferQueue_ && !queue_.Attach(info.bufferQueue_)) {
+                preview.Release(info.streamId_);
+                return Result::Failed;
+            }
+#endif
+            return result;
         }));
     }
 
     int32_t ReleaseStreams(const std::vector<int32_t> &ids) override
     {
         return Status(session.WithPreview(token_, [&](Preview &preview, unsigned) {
+            if (ids.size() != 1) return Result::Invalid;
+            auto result = preview.Release(ids[0]);
 #ifdef HWL_PREVIEW
-            if (queue_.Attached()) return Result::Busy;
+            if (result == Result::Ok) queue_.Detach();
 #endif
-            return ids.size() == 1 ? preview.Release(ids[0]) : Result::Invalid;
+            return result;
         }));
     }
 

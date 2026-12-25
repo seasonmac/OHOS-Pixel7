@@ -49,3 +49,17 @@ bash tools/gnss/build-broker-check.sh out/trio2/gnss-ipc01
 将单个 broker-check 放到设备临时目录，以 root 执行 `timeout -k 1 12 ./broker-check`。程序只依赖 libc，使用独立的进程专用抽象 Unix 地址。一个子进程将 UID/GID 切到 1022，另一个在私有 mount 和 net 命名空间下经 shell 与 timeout 交接 FD 9 到 3。不会访问 GNSS 设备或注册 HDF 服务。
 
 真机记录 out/trio2/gnss-ipc01/ipc.log 中 ipc_worker 和 ipc_client 均为 0，broker_ipc 为 verified，receiver 为 off。该项覆盖真实内核凭据及跨命名空间的控制包往返。主机测试额外检查非法请求、未授权连接、失败恢复、空星表、状态顺序及停止确认。两者均无法代替系统 HDI 完整启停、真实搜星和位置回调验证。
+
+## gnss01 的 vendor.img 增量候选
+
+在仓库根目录执行，输出目录须不存在。此构建只写新的 vendor.img，不重打包 super 或操作设备。基线为已包含 GNSS HDI 注册的 gnss01。仅接受上述 receiver-broker02 的清单摘要，输入目录使用包根目录。
+
+```sh
+export PATH="/usr/local/opt/e2fsprogs/sbin:$PATH"
+python3 -B tools/gnss/hdi/test_broker_image.py
+python3 -B tools/gnss/hdi/broker_image.py out/trio2/gnss01/vendor.img out/trio2/receiver-broker02 out/trio2/gnss-broker-img
+```
+
+脚本在临时副本中通过 debugfs 写入，使用基线最后写入时间固定 ext4 时间戳。写入前后均运行 e2fsck -fn 并对全树做内容、符号链接、权限、属主和安全标签比对。唯一允许的变化是新增 /vendor/bin/panther_gnss 目录及其 5 个文件，替换 /vendor/lib64/vendorGnssAdapter.so。HDF 注册配置与 18 项外部依赖逐个校验。没有新增 init 配置，接收机仍需手动 serve 和有效 HDI start。
+
+本机构建使用 e2fsprogs 1.47.4，两次构建经 cmp 比对一致。vendor.img 的 SHA-256 为 `54ddf4b7c51dd40767b4adaffc397d9201123fab5555e8843b665800d64e3558`。镜像容量保持 268431360 字节，扣除保留块后剩余 89501696 字节，可用 inode 65047 个。详细差异见输出目录中的 broker.json。以上结果仅覆盖离线镜像，不包含刷写、启动和系统回调验收。

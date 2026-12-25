@@ -165,3 +165,17 @@ bash tools/gnss/check-package.sh "$serial" out/trio2/receiver-broker02
 ```
 
 IPC 进程以 location_host 对应 UID 1022 发起连接，校验两端凭据，经过私有挂载和网络命名空间将 FD 9 传给 FD 3，控制消息往返通过。另在私有挂载中校验接入包的适配库，系统加载器返回 96 字节接口，HDI 2.0 本地配置返回 0。已安装适配库摘要及 location_host PID 未变，nstandby 保持 0。见 ipc.log 和 check.log。此轮未启动 lhd 或 gpsd，没有位置请求。实际 HDI 启停和室外定位仍未验证。
+
+## gnss01 接收机代理候选整包
+
+以保留的 gnss01 为输入和回退包。新目录复测命令如下。
+
+```sh
+export PATH="/usr/local/opt/e2fsprogs/sbin:$PATH"
+python3 -B tools/gnss/hdi/broker_super.py out/trio2/gnss01 ../out/jsvm01/rollback/lp.bin out/trio2/receiver-broker02 out/trio2/gnss-broker-super
+(cd out/trio2/gnss-broker-super && LC_ALL=C shasum -a256 -c SHA256SUMS)
+```
+
+super.img SHA256 为 cfd70adee030ffb30cb7c2aa6f86c2c5f66eb6e5777a8b023d6e720f144101a3。四个逻辑分区回读一致，仅 vendor_a 相对 gnss01 变化。vendor.img 与单独生成的 gnss-broker-img/vendor.img 逐字节一致。构建报告见输出目录 super.json 和 broker.json。
+
+未刷写。没有新增自动启动项。待启动环境稳定后，验证手动 serve、系统 HDI Start、回调、停止和待机恢复。室内空星表不能确定室外接收能力，开阔天空离线冷启动仍待测。

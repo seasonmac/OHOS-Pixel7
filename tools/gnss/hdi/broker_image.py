@@ -1,0 +1,145 @@
+"""Create a reproducible, manual-only receiver overlay on gnss01 vendor.img."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import json
+import re
+import shutil
+import subprocess
+import sys
+
+if __package__:
+    from . import image
+else:
+    import image
+
+BASE = '859292c4988c5f76e346be1a37254d590245367897591e3147e6a3d142d12598'
+MANIFEST = 'a1e531f3fc9f85aaaa699d6ade6b1d432233e1402607a556b920e94e44b41ee5'
+DIR = '/vendor/bin/panther_gnss'
+LIB = image.ADAPTER
+FILES = {DIR+'/'+name for name in ('broker', 'receiver', 'session-control.sh', 'gps.tar', 'SHA256SUMS')}
+# The last write time of the pinned baseline, independent of the build machine.
+EPOCH = '0x6b2e37f1'
+require = image.require
+
+
+def expected(package):
+    manifest = package/(DIR[1:]+'/SHA256SUMS')
+    require(not manifest.is_symlink() and image.digest(manifest) == MANIFEST, 'unrecognized receiver package')
+    hashes = {DIR+'/SHA256SUMS': MANIFEST}
+    dependencies = {}
+    for row in manifest.read_text().splitlines():
+        sha, name = row.split()
+        path = name if name.startswith('/') else DIR+'/'+name
+        if path in FILES or path == LIB:
+            hashes[path] = sha
+        else:
+            dependencies[path] = sha
+    require(hashes.keys() == FILES | {LIB} and len(dependencies) == 18, 'incomplete broker manifest')
+    return hashes, dependencies
+
+
+def metadata(path):
+    if path == LIB:
+        return 0o644, 'vendor_lib_file'
+    return (0o700 if path in (DIR, DIR+'/broker', DIR+'/receiver') else 0o600), 'vendor_bin_file'
+
+
+def overlay(hashes):
+    result = {}
+    for path in sorted(hashes.keys() | {DIR}):
+        mode, label = metadata(path)
+        attr = 'security.selinux (30) = "u:object_r:'+label+':s0\\000"'
+        result[path] = ('dir' if path == DIR else 'file', hashes.get(path), mode, 0, 0, (attr,))
+    return result
+
+
+def validate_base(before, dependencies):
+    for path, sha in {**image.PAYLOAD, **dependencies}.items():
+        require(path in before and before[path][:2] == ('file', sha), 'base mismatch '+path)
+    require(not (before.keys() & (FILES | {DIR})), 'receiver path already exists')
+
+
+def compare(before, after, hashes):
+    target = overlay(hashes)
+    require(set(after) == set(before) | FILES | {DIR}, 'unexpected paths')
+    changed = {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
+    require(changed == target.keys(), 'unexpected changes '+str(sorted(changed ^ target.keys())))
+    for path, entry in target.items():
+        require(after[path] == entry, 'content, ownership, mode or SELinux mismatch '+path)
+    require(before[LIB][2:] == after[LIB][2:], 'adapter metadata changed')
+
+
+def space(img, work):
+    stats = image.debug(img, ['stats'], work)
+    def value(key):
+        return int(re.search('^'+key+r':\s+(\d+)', stats, re.M)[1])
+    block = value('Block size')
+    require(value('Block count') * block == img.stat().st_size, 'filesystem geometry')
+    return dict(bytes=img.stat().st_size, free_inodes=value('Free inodes'),
+                free_blocks=value('Free blocks'), block_size=block,
+                available_bytes=(value('Free blocks')-value('Reserved block count')) * block)
+
+
+def apply(img, package, work, hashes):
+    commands = ['set_current_time '+EPOCH]
+    for index, path in enumerate(sorted(hashes.keys() | {DIR})):
+        dst = path[7:]
+        mode, label = metadata(path)
+        if path == DIR:
+            commands.append('mkdir '+dst)
+        else:
+            src = package/path[1:]
+            require(not src.is_symlink() and src.is_file(), 'payload input '+path)
+            staged = work/f'entry{index}'
+            shutil.copyfile(src, staged)
+            require(image.digest(staged) == hashes[path], 'payload mismatch '+path)
+            if path == LIB:
+                commands.append('rm '+dst)
+            commands.append(f'write {staged.name} {dst}')
+        bits = mode | (0o40000 if path == DIR else 0o100000)
+        commands.extend([f'sif {dst} mode 0{bits:o}', f'sif {dst} uid 0', f'sif {dst} gid 0'])
+        (work/label).write_bytes(f'u:object_r:{label}:s0'.encode()+b'\0')
+        commands.append(f'ea_set -f {label} {dst} security.selinux')
+        commands.extend(f'sif {dst} {key} {EPOCH}' for key in ('atime', 'ctime', 'mtime', 'crtime'))
+    image.debug(img, commands, work, True)
+
+
+def build(base, package, dest):
+    require(not dest.exists() and not dest.is_symlink(), 'output exists')
+    require(not base.is_symlink() and image.digest(base) == BASE, 'gnss01 vendor mismatch')
+    hashes, dependencies = expected(package)
+    with TemporaryDirectory(dir=dest.parent) as tmp:
+        work = Path(tmp)
+        out = work/'output'
+        out.mkdir()
+        vendor = out/'vendor.img'
+        shutil.copyfile(base, vendor)
+        require(image.digest(vendor) == BASE, 'unexpected baseline copy')
+        subprocess.run(['e2fsck', '-fn', vendor], capture_output=True, check=True)
+        before = image.snapshot(vendor)
+        validate_base(before, dependencies)
+        initial = space(vendor, work)
+        apply(vendor, package, work, hashes)
+        check = subprocess.run(['e2fsck', '-fn', vendor], text=True, capture_output=True, check=True)
+        after = image.snapshot(vendor)
+        compare(before, after, hashes)
+        final = space(vendor, work)
+        require(final['bytes'] == initial['bytes'] and final['available_bytes'] > 0 and
+                initial['free_inodes']-final['free_inodes'] == len(FILES)+1, 'space mismatch')
+        require(image.digest(base) == BASE, 'source changed')
+        result = image.digest(vendor)
+        report = dict(source='gnss01', input=BASE, output=result, manual_serve=True, device_tested=False,
+                      before_entries=len(before), after_entries=len(after), before_space=initial, after_space=final,
+                      dependencies=dependencies, e2fsck=check.stdout.splitlines(),
+                      retained_hdf={path: after[path][1] for path in image.PAYLOAD if path != LIB},
+                      changes={path: dict(before=before.get(path), after=after[path]) for path in overlay(hashes)})
+        (out/'broker.json').write_text(json.dumps(report, sort_keys=True, indent=2)+'\n')
+        (out/'SHA256SUMS').write_text(result+'  vendor.img\n')
+        out.rename(dest)
+        print('vendor.img', result, 'entries', len(before), len(after), 'available', final['available_bytes'])
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 4:
+        sys.exit('usage: broker_image.py GNSS01_VENDOR_IMG BROKER_PACKAGE_ROOT DEST')
+    build(*map(Path, sys.argv[1:]))

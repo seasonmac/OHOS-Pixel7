@@ -1,0 +1,79 @@
+// Exercise the installed HDF loader without publishing a service.
+#include <__config_site>
+#undef _LIBCPP_ABI_NAMESPACE
+#define _LIBCPP_ABI_NAMESPACE __h
+#include <cstdio>
+#include <fcntl.h>
+#include <grp.h>
+#include <sched.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "v1_0/icamera_host_vdi.h"
+
+#include "metadata_utils.h"
+#include "camera_device_ability_items.h"
+#include "camera_metadata_operator.h"
+
+static bool validate(const std::string &id, const std::vector<uint8_t> &bytes)
+{
+    using namespace OHOS::Camera;
+    std::shared_ptr<CameraMetadata> data;
+    MetadataUtils::ConvertVecToMetadata(bytes, data);
+    if (!data || !data->get() || GetCameraMetadataItemCount(data->get()) != 5 ||
+        (id != "0" && id != "1")) return false;
+    const bool back = id == "0";
+    camera_metadata_item_t item {};
+    auto ints = [&](uint32_t tag, std::initializer_list<int32_t> expected) {
+        return !FindCameraMetadataItem(data->get(), tag, &item) &&
+            item.data_type == 1 && item.count == expected.size() && item.data.i32 &&
+            std::equal(expected.begin(), expected.end(), item.data.i32);
+    };
+    return !FindCameraMetadataItem(data->get(), OHOS_ABILITY_CAMERA_POSITION, &item) &&
+        item.data_type == 0 && item.count == 1 && item.data.u8 && item.data.u8[0] == back &&
+        ints(OHOS_SENSOR_ORIENTATION, {back ? 90 : 270}) &&
+        ints(OHOS_SENSOR_INFO_ACTIVE_ARRAY_SIZE, {0, 0, back ? 4080 : 3440, back ? 3072 : 2448}) &&
+        ints(OHOS_ABILITY_STREAM_AVAILABLE_BASIC_CONFIGURATIONS, {OHOS_CAMERA_FORMAT_YCBCR_420_888, 640, 480}) &&
+        ints(OHOS_STREAM_AVAILABLE_FORMATS, {OHOS_CAMERA_FORMAT_YCBCR_420_888});
+}
+
+using OHOS::VDI::Camera::V1_0::VdiWrapperCameraHost;
+constexpr char name[] = "libpanther_camera_vdi.z.so";
+constexpr char path[] = "/vendor/lib64/libpanther_camera_vdi.z.so";
+
+static int isolate()
+{
+    if (unshare(CLONE_NEWNS) || mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr)) return 1;
+    if (mount("tmpfs", "/vendor/lib64", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755,size=1m")) return 2;
+    int fd = open(path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+    if (fd < 0 || close(fd) || mount(name, path, nullptr, MS_BIND, nullptr) ||
+        mount(nullptr, path, nullptr, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV, nullptr)) return 3;
+    if (chdir("/") || setgroups(0, nullptr) || setgid(3028) || setuid(3028) || geteuid() != 3028) return 4;
+    return 0;
+}
+
+int main()
+{
+    setbuf(stdout, nullptr);
+    alarm(12);
+    int rc = isolate();
+    if (rc) { perror("isolate"); return rc; }
+    auto *obj = HdfLoadVdi(name);
+    if (!obj) { puts("load failed"); return 5; }
+    if (HdfGetVdiVersion(obj) != 1 || !obj->vdiBase) return 6;
+    auto *host = reinterpret_cast<VdiWrapperCameraHost *>(obj->vdiBase)->module;
+    std::vector<std::string> ids;
+    if (!host || host->GetCameraIds(ids) || ids.size() != 2 || ids[0] == ids[1]) return 7;
+    for (auto &id : ids) {
+        std::vector<uint8_t> ability, second;
+        if (id.empty() || host->GetCameraAbility(id, ability) || ability.empty() ||
+            host->GetCameraAbility(id, second) || ability != second) return 8;
+        if (!validate(id, ability)) return 10;
+        printf("id=%s tags=5 ability_bytes=%zu\n", id.c_str(), ability.size());
+    }
+    std::vector<uint8_t> invalid;
+    if (!host->GetCameraAbility("unknown", invalid)) return 9;
+    HdfCloseVdi(obj);
+    puts("VDI_OK version=1 cameras=2 closed=1");
+    return 0;
+}

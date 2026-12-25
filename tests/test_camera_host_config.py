@@ -1,0 +1,38 @@
+"""Verify the additional panther camera host preserves existing HDF registrations."""
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from tools.camera.host.build import generate, HOST
+from tools.gnss.hdi.configure import check_extension
+
+
+class CameraHost(unittest.TestCase):
+    def test_device_config(self):
+        self.assertEqual(HOST['path'], ['/vendor/bin/hdf_devhost', '-i', '11', '-n', 'camera_host'])
+        self.assertEqual(HOST['uid'], 'camera_host')
+        with self.assertRaises(ValueError):
+            check_extension(bytes(64), bytes(64) + b'\x01location\0', 'camera')
+
+    def test_real_vendor(self):
+        hc = Path(os.getenv('HC_GEN', 'out/trio2/gnss-hdi/hc-gen'))
+        image = Path(os.getenv('CAMERA_VENDOR_IMG', 'out/trio2/gnss01/vendor.img'))
+        if not hc.is_file() or not image.is_file():
+            self.skipTest('needs gnss01 vendor.img and hc-gen')
+        with TemporaryDirectory() as tmp:
+            dest = Path(tmp)/'candidate'
+            generate(hc, image, dest)
+            cfg = json.loads((dest/'hdf_devhost.cfg').read_text())
+            self.assertEqual(len(cfg['services']), 12)
+            self.assertEqual(cfg['services'][-1], HOST)
+            self.assertEqual(cfg['services'][-2]['name'], 'location_host')
+            hcb = (dest/'hdf_default.hcb').read_bytes()
+            for name in (b'camera_service', b'gnss_interface_service', b'libcamera_host_service_1.0.z.so'):
+                self.assertEqual(hcb.count(name + b'\0'), 1)
+            camera = (dest/'camera_host_config.hcb').read_bytes()
+            self.assertEqual(camera.count(b'libpanther_camera_vdi.z.so\0'), 1)
+            self.assertEqual(camera.count(b'.so\0'), 1)
+            with self.assertRaises(FileExistsError):
+                generate(hc, image, dest)

@@ -20,12 +20,12 @@ HOST = dict(name='location_host', path=['/vendor/bin/hdf_devhost', '-i', '10', '
             uid='location_host', gid=['location_host'], secon='u:r:location_host:s0')
 
 
-def check_extension(raw, new):
+def check_extension(raw, new, node="location"):
     # As in scripts/haptic_incremental.py, only the top-level sizes can change
     # before the appended host. Reject any reordered nodes, even if names match.
     prefix = bytearray(raw)
-    if not new[len(raw):].startswith(b'\x01location\0'):
-        raise ValueError('missing appended location host')
+    if not new[len(raw):].startswith(b'\x01' + node.encode('ascii') + b'\0'):
+        raise ValueError('missing appended ' + node + ' host')
     for offset in (16, 26, 56):
         if struct.unpack_from('<I', raw, offset)[0] != len(raw)-offset-4:
             raise ValueError('unexpected HCB container length')
@@ -34,7 +34,7 @@ def check_extension(raw, new):
         raise ValueError('changed existing HDF host')
 
 
-def extend(hc, hcb, cfg):
+def extend(hc, hcb, cfg, *, host=HOST, node="location", fragment=HERE/"host.hcs"):
     with TemporaryDirectory() as tmp:
         wd = Path(tmp)
 
@@ -44,21 +44,22 @@ def extend(hc, hcb, cfg):
         (wd/'base.hcb').write_bytes(hcb)
         run('-d', 'base.hcb')
         source = (wd/'base.d.hcs').read_text().rstrip().replace('0xFFFFFFFFFFFFFFF8', '-8')
-        if not source.endswith('    }\n}') or 'location_host' in source:
+        if not source.endswith('    }\n}') or host['name'] in source:
             raise ValueError('unexpected starting host table')
         (wd/'base.d.hcs').write_text(source)
         run('-o', 'test.hcb', 'base.d.hcs')
         if (wd/'test.hcb').read_bytes() != hcb:
             raise ValueError('lossy HCB round trip')
-        (wd/'extended.hcs').write_text(source[:-7] + (HERE/'host.hcs').read_text() + '    }\n}\n')
+        (wd/'extended.hcs').write_text(source[:-7] + fragment.read_text() + '    }\n}\n')
         run('extended.hcs')
         new = (wd/'extended.hcb').read_bytes()
-        check_extension(hcb, new)
+        check_extension(hcb, new, node)
         run('-s', '-o', 'generated.cfg', 'extended.hcs')
         services = json.loads((wd/'generated.cfg').read_text())['services']
-        added, = [s for s in services if s['name'] == 'location_host']
+        added, = [s for s in services if s['name'] == host['name']]
         orig = json.loads(cfg)
-        if (len(services) != 11 or len(orig['services']) != 10 or added != HOST or
+        index = int(host['path'][2])
+        if (len(services) != index + 1 or len(orig['services']) != index or added != host or
                 {s['name']:s['path'] for s in services if s != added} !=
                 {s['name']:s['path'] for s in orig['services']}):
             raise ValueError('unexpected generated host configuration')

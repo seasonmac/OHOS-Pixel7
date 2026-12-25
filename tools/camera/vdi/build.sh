@@ -1,0 +1,42 @@
+#!/bin/bash
+set -euo pipefail
+export LC_ALL=C
+src=$(cd "$(dirname "$0")" && pwd)
+ref=${1:?OHOS camera header tree}
+out=${2:?output directory}
+log=${3:-out/trio2/jan29.log}
+sdk=${OHOS_NATIVE_HOME:-"$HOME/Library/OpenHarmony/Sdk/23/native"}
+img=${SYSTEM_IMG:-out/p2-meta/images/system.img}
+debugfs=${DEBUGFS:-/usr/local/opt/e2fsprogs/sbin/debugfs}
+mkdir -p "$out"
+tmp=$(mktemp -d)
+trap 'rm -f "$tmp"/*; rmdir "$tmp"' EXIT
+python3 -B "$src/manifest.py" "$log" > "$tmp/report.h"
+ninja="$ref/out/panther/obj/drivers/peripheral/camera/hdi_service/v1_0/camera_host_service_1.0.ninja"
+flags=()
+while read -r flag; do
+    dir="$ref/out/panther/${flag#-I}"
+    if [[ -d $dir ]]; then flags+=(-isystem "$dir"); fi
+done < <(sed -n 's/^include_dirs = //p' "$ninja" | tr ' ' '\n')
+libs=()
+for lib in chipset-sdk/libmetadata.z.so chipset-sdk-sp/libc++.so chipset-sdk-sp/libutils.z.so; do
+    path="$tmp/${lib##*/}"
+    "$debugfs" -R "dump /system/lib64/$lib $path" "$img"
+    libs+=("$path")
+done
+(cd "$tmp" && shasum -a256 -c <<'SUM'
+5e0108d4ed5e36c75087a46ccb7088487b88cb1e7ab235c1d6b51e77a61f0dfb  libmetadata.z.so
+f839c97d9d2e0d121e293009e7c50857c6eb7583c5422d7a1929268c16cb5afd  libc++.so
+e453e067a540ee2e5d658b5f478c97dd13b16459e2a37dfdff42cb5c5dab304c  libutils.z.so
+SUM
+)
+name=libpanther_camera_vdi.z.so
+"$sdk/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" \
+    -std=c++17 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -nostdlib++ \
+    -DOHOS_PLATFORM -D__OHOS_USER__ -D__OHOS_STANDARD_SYS__ -D__MUSL__ -DHITRACE_LOG_ENABLED \
+    -shared -fPIC -I"$tmp" "${flags[@]}" "$src/host.cpp" "${libs[@]}" \
+    -Wl,-z,defs,-soname,"$name",-rpath,/system/lib64/chipset-sdk:/system/lib64/chipset-sdk-sp \
+    -o "$tmp/$name"
+"$sdk/llvm/bin/llvm-readelf" --dyn-syms "$tmp/$name" | grep 'GLOBAL .* hdfVdiDesc$'
+mv "$tmp/$name" "$out/$name"
+shasum -a256 "$log" "$out/$name"

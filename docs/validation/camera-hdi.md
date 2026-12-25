@@ -154,3 +154,24 @@ HWL_FRAME=1 HWL_COMPILER=1 HWL_CONFIGURE=1 HWL_NO_RECTIFACE=1 \
 | 前摄 1 | 1 | 64576909919 | 2 / 2 | 0 | 0 |
 
 两个会话均已释放，退出码 0，24 个 LWIS 设备空闲，固件路径恢复。临时加速器随之后的重启清理。未检查图像内容，不能由此判定曝光、色彩、画质或连续预览稳定性。原厂统计日志和部分辅助处理仍有报错，系统 CameraKit 尚未接入。
+
+### OHOS VDI 1.0 隔离加载和能力查询
+
+2026-12-26，gnss01 的 system 和 vendor，6.1.162 临时内核，启动 d5a7390f。系统 NDK 枚举仍为 7400101、0 台，见 out/trio2/reboot-cameras.log。此前 rcp01 的双路出帧日志只用于生成此机的静态能力。当前进程另行核对三个 LWIS 传感器的字符设备和 sysfs 设备号，不能据此推断本次启动已出帧。
+
+以下在仓库根目录执行。配置工具使用 GNSS 测试中生成的 hc-gen，目标目录须不存在。头文件提取使用服务器已完成的 panther 构建和 ninja 依赖表。
+
+```bash
+python3 -B tools/camera/host/build.py out/trio2/gnss-hdi/hc-gen out/trio2/gnss01/vendor.img out/trio2/camera-config01
+bash tools/camera/vdi/fetch.sh out/trio2/camera-ref-recheck
+python3 -B tools/camera/vdi/check_report.py out/trio2/jan29.log
+bash tools/camera/vdi/build.sh out/trio2/camera-ref-recheck out/trio2/host-probe out/trio2/jan29.log
+bash tools/camera/host/build.sh out/trio2/camera-ref-recheck out/trio2/host-probe
+bash tools/camera/host/run.sh "$serial" out/trio2/host-probe
+```
+
+新增 camera_host 序号 11，原有 11 个宿主的配置保持不变。相机 HCB 的 vdiLibList 仅含 libpanther_camera_vdi.z.so。三份配置只完成离线核验，未刷入。加载探针在自己的挂载命名空间建立临时 /vendor/lib64，仅绑定候选库，降至 camera_host 的 UID/GID 3028 后调用系统 HdfLoadVdi。没有调用系统的 CameraHostService 工厂或打开传感器。
+
+out/trio2/host-probe/host.log 中版本 1，ID 0 与 1 各 129 字节。用设备 libmetadata.z.so 反序列化并核对位置、朝向、有效阵列、流配置和格式，重复读取字节一致，未知 ID 被拒绝。只描述已验证的 640×480 YUV。HdfCloseVdi 后进程退出，临时文件已清理，原系统 camera_service PID 不变。最终库 SHA-256 为 55174161aa0c8443169b2851bcf40cdc16455d27530ba5ca52664a12daaa4efa。
+
+尚需接入实际会话、回调、流控制和缓冲区交接，再启用系统注册。当前 OpenCamera、事件回调注册和闪光灯控制均不支持。

@@ -1,0 +1,4 @@
+root {
+    module = "panther";
+    vdiLibList = ["libpanther_camera_vdi.z.so"];
+}

@@ -36,7 +36,25 @@ uint32_t interval = 1000;
 int channel = -1;
 pid_t worker = -1;
 pthread_t reader;
-bool enabled, ready, stopped, done;
+bool enabled, ready, stopping, stopped, done;
+// Lifecycle calls may wait for the reader. Never acquire lifecycle from an
+// HDI callback on that same thread, even when another thread is stopping.
+thread_local bool inReader;
+
+bool reapWorker()
+{
+    // Only the reader owns waitpid after a successful pthread_create.
+    int status = 0;
+    for (int i = 0; i < 25; ++i) {
+        pid_t result = waitpid(worker, &status, WNOHANG);
+        if (result == worker) return WIFEXITED(status) && !WEXITSTATUS(status);
+        if (result < 0 && errno != EINTR) return false;
+        usleep(10000);
+    }
+    kill(worker, SIGKILL);
+    while (waitpid(worker, &status, 0) < 0 && errno == EINTR) {}
+    return false;
+}
 
 bool dispatch(const Packet &pkt, size_t bytes)
 {
@@ -92,6 +110,8 @@ bool dispatch(const Packet &pkt, size_t bytes)
 
 void *receive(void *)
 {
+    inReader = true;
+    bool acknowledged = false;
     for (;;) {
         Packet p {};
         ssize_t n = recv(channel, &p, sizeof(p), MSG_TRUNC);
@@ -100,12 +120,23 @@ void *receive(void *)
         if (n == sizeof(Header) && p.h.value == 0 && (p.h.kind == READY || p.h.kind == STOPPED)) {
             Guard guard(&state);
             if (p.h.kind == READY && !ready) ready = true;
-            else if (p.h.kind == STOPPED && ready) { stopped = true; break; }
+            else if (p.h.kind == STOPPED && ready && stopping) { acknowledged = true; break; }
             else break;
             pthread_cond_broadcast(&changed);
         } else if (!dispatch(p, n)) break;
     }
+    // On EOF, invalid frames or worker errors release the socket and reap the
+    // child even if no HDI caller issues stop. Never leave a worker waiting
+    // for STOP on a connection the reader has abandoned.
+    {
+        Guard guard(&state);
+        shutdown(channel, SHUT_RDWR);
+        close(channel);
+        channel = -1;
+    }
+    bool clean = reapWorker();
     Guard guard(&state);
+    stopped = acknowledged && clean;
     done = true;
     pthread_cond_broadcast(&changed);
     return nullptr;
@@ -148,44 +179,57 @@ bool waitEvent(bool starting)
     while (!done && !(starting && ready)) {
         if (pthread_cond_timedwait_monotonic_np(&changed, &state, &until)) return false;
     }
-    return starting ? ready && !done : stopped && done;
+    return starting ? ready && channel >= 0 && !done : stopped && done;
 }
 
 int finish()
 {
     if (worker <= 0) return 0;
-    Header stop {STOP, 0};
-    bool ok = send(channel, &stop, sizeof(stop), MSG_NOSIGNAL | MSG_DONTWAIT) == sizeof(stop)
-        && waitEvent(false);
-    shutdown(channel, SHUT_RDWR);
-    pthread_join(reader, nullptr);
-    close(channel);
-    channel = -1;
-    int status = 0;
-    pid_t result;
-    for (int i = 0; ; ++i) {
-        result = waitpid(worker, &status, WNOHANG);
-        if (result == worker || (result < 0 && errno != EINTR)) break;
-        if (i == 25) {
-            kill(worker, SIGKILL);
-            while (waitpid(worker, &status, 0) < 0 && errno == EINTR) {}
-            ok = false;
-            break;
+    bool sent = false;
+    {
+        Guard guard(&state);
+        if (channel >= 0) {
+            Header stop {STOP, 0};
+            ssize_t n;
+            do {
+                n = send(channel, &stop, sizeof(stop), MSG_NOSIGNAL | MSG_DONTWAIT);
+            } while (n < 0 && errno == EINTR);
+            sent = stopping = n == sizeof(stop);
         }
-        usleep(10000);
     }
+    bool ok = sent && waitEvent(false);
+    if (!ok) {
+        Guard guard(&state);
+        if (channel >= 0) shutdown(channel, SHUT_RDWR);
+    }
+    pthread_join(reader, nullptr);
     worker = -1;
-    return ok && result > 0 && WIFEXITED(status) && !WEXITSTATUS(status) ? 0 : -EIO;
+    return ok ? 0 : -EIO;
+}
+
+// With lifecycle held, join a completed reader before starting another
+// session. Explicit stop/disable still report a failed worker to the caller.
+void reclaimDisconnected()
+{
+    if (worker <= 0) return;
+    {
+        Guard guard(&state);
+        if (!done && channel >= 0) return;
+    }
+    pthread_join(reader, nullptr);
+    worker = -1;
 }
 
 int enable(GnssCallbackStruct *arg)
 {
+    if (inReader) return -EDEADLK;
     Guard guard(&lifecycle);
     // GetGnssBasicCallbackMethods in the pinned HDI puts the OUTER size in
     // this field. Accept both encodings, still copy only the 64-byte subtable.
     if (!arg || arg->size != sizeof(*arg) ||
         (arg->gnssCallback.size != sizeof(cb) && arg->gnssCallback.size != sizeof(*arg)) ||
         !arg->gnssCallback.gnssWorkingStatusUpdate) return -EINVAL;
+    reclaimDisconnected();
     if (worker > 0) return -EBUSY;
     cb = arg->gnssCallback;
     enabled = true;
@@ -193,6 +237,7 @@ int enable(GnssCallbackStruct *arg)
 }
 int disable()
 {
+    if (inReader) return -EDEADLK;
     Guard guard(&lifecycle);
     int rc = finish();
     cb = {};
@@ -202,10 +247,12 @@ int disable()
 }
 int configure(GnssConfigParameter *arg)
 {
+    if (inReader) return -EDEADLK;
     Guard guard(&lifecycle);
     if (!arg || arg->startCategory != 1 || arg->u.gnssBasicConfig.size != sizeof(GnssBasicConfigPara) ||
         arg->u.gnssBasicConfig.gnssMode != 1 || arg->u.gnssBasicConfig.minInterval > 60000)
         return -EINVAL;
+    reclaimDisconnected();
     if (worker > 0) return -EBUSY;
     interval = arg->u.gnssBasicConfig.minInterval;
     if (!interval) interval = 1000;
@@ -213,12 +260,14 @@ int configure(GnssConfigParameter *arg)
 }
 int start(uint32_t category)
 {
+    if (inReader) return -EDEADLK;
     Guard guard(&lifecycle);
     if (!enabled || category != 1) return -EINVAL;
+    reclaimDisconnected();
     if (worker > 0) return -EBUSY;
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair)) return -errno;
-    ready = stopped = done = false;
+    ready = stopping = stopped = done = false;
     channel = pair[0];
     worker = launch(pair[1]);
     close(pair[1]);
@@ -238,6 +287,7 @@ int start(uint32_t category)
 }
 int stop(uint32_t category)
 {
+    if (inReader) return -EDEADLK;
     Guard guard(&lifecycle);
     return category == 1 ? finish() : -EINVAL;
 }

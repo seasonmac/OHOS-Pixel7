@@ -147,3 +147,14 @@ int main()
 }
 """)
             subprocess.run([exe], check=True, timeout=10)
+
+    def test_disconnect_and_callback_reentry(self):
+        header = Path(os.environ.get('GNSS_VENDOR_HEADER', ROOT/'out/cp2a/location_vendor_lib.h'))
+        if not header.is_file():
+            self.skipTest('requires build tree location_vendor_lib.h')
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp)/'disconnect'
+            subprocess.run(['c++', '-std=c++17', '-pthread', '-Wall', '-Wextra', '-Werror',
+                            '-I'+str(header.parent), SRC/'test_adapter_disconnect.cpp', '-o', exe],
+                           check=True)
+            subprocess.run([exe], timeout=15, check=True)

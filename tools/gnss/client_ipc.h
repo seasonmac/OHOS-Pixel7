@@ -2,15 +2,21 @@
 #include "gnss_ipc.h"
 #include <errno.h>
 #include <poll.h>
+#include <stdatomic.h>
 #include <sys/socket.h>
 
 static bool ipc;
-static bool channelFailed;
+static atomic_bool channelFailed;
 static uint32_t intervalMs = 1000;
 
 static void transmit(const void *data, size_t size)
 {
-    if (ipc && send(WORKER_FD, data, size, MSG_NOSIGNAL | MSG_DONTWAIT) != (ssize_t)size) {
+    if (!ipc || channelFailed) return;
+    ssize_t n;
+    do {
+        n = send(WORKER_FD, data, size, MSG_NOSIGNAL | MSG_DONTWAIT);
+    } while (n < 0 && errno == EINTR);
+    if (n != (ssize_t)size) {
         channelFailed = true;
         shutdown(WORKER_FD, SHUT_RDWR);
     }
@@ -35,6 +41,7 @@ static void publishFix(const void *p, uint16_t flags)
 
 static bool publishSatellites(const void *p, unsigned count, bool legacy)
 {
+    if (!p || count > (legacy ? 32u : 64u)) return false;
     Satellites sats = {.h = {SATELLITES, count}};
     size_t stride = legacy ? 24 : 40;
     for (unsigned i = 0; i < count; ++i) {
@@ -68,6 +75,10 @@ static bool awaitStop(void)
     struct pollfd fd = {WORKER_FD, POLLIN, 0};
     int rc;
     do { rc = poll(&fd, 1, 65000); } while (rc < 0 && errno == EINTR);
-    return rc > 0 && recv(WORKER_FD, &h, sizeof(h), MSG_TRUNC) == sizeof(h) &&
-           h.kind == STOP && h.value == 0;
+    if (rc <= 0 || !(fd.revents & POLLIN)) return false;
+    ssize_t n;
+    do {
+        n = recv(WORKER_FD, &h, sizeof(h), MSG_TRUNC | MSG_DONTWAIT);
+    } while (n < 0 && errno == EINTR);
+    return n == sizeof(h) && h.kind == STOP && h.value == 0;
 }

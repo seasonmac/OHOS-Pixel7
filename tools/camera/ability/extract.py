@@ -17,7 +17,10 @@ def extract(log):
     if not begin < ids < end:
         raise ValueError('bad HWL lifecycle')
     block = lines[ids:end]
-    check_metadata(block, [0, 1], any(r.startswith('hwl session ') for r in block))
+    check_metadata(block, [0, 1],
+                   session=any(r.startswith('hwl session ') for r in block),
+                   configure=any(r.startswith('hwl configure ') for r in block),
+                   frame=any(r.startswith('hwl frame ') for r in block))
     rows = []
     for line in block:
         if line.startswith('hwl metadata '):

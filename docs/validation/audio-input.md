@@ -106,3 +106,35 @@ python3 tools/audio/check_mic.py "$dir/mic.log"
 ```
 
 按 48 kHz 双声道 S16LE 校验。每轮时长 2.9–3.5 秒，按实际时长换算的帧数误差不超过 10%，缓冲区长度为完整帧，有非零峰值且同一声道存在变化。此检查只覆盖应用回调。另需用 tools/audio/routes.sh 在采集期间和结束后检查路由及释放，确认信号与实际声音相关，再单独验证取消、切后台、唤醒和回放。
+
+## bus01 采集路由故障恢复候选
+
+Pixel 7 panther，7.0.0.39，6.1.162，启动 6ad134d8。未授权采集，本轮没有开启麦克风。仓库中的 ALSA 构建脚本和路由实现已更新，现机仍为原镜像。
+
+### 复现与修复
+
+原版在 EP1 控件写入成功、随后读回失败时返回失败，却未撤销已打开的开关。使用模拟控件复现，失败断言为 `!control && !g_pantherOwner && !opened`。关闭时如再次失败，旧代码仍保留即将释放的对象指针，上层包装也无条件报告成功。
+
+- 仅在本次已写入开关且无法确认启用时执行回滚。初次读取失败或发现开关已被其他实例占用时不写入。
+- 关闭开关失败时重试一次。停止仍失败时禁止重新开始，允许再停止或关闭。最终关闭失败仍向调用者返回错误，清除本地对象指针。持续硬件故障时不能保证开关关闭，后续打开仍须检查占用状态。
+- 非所有者不得 drop 现有 PCM。重复打开已有句柄时不关闭正在使用的资源。停止后清除交错读取的初始化标记，让后续读取重新设参并启动。打开、准备和关闭与启动、读取、停止使用同一把包装层互斥锁。
+
+### 验证范围
+
+本轮只读拉取服务器现有 OHOS 源码、头文件、GN 配置和依赖，在本机用 SDK 23 交叉编译。输入目录为 out/p1-mic/ohos，保留原工程相对路径和 out/panther，包含 audio_capture_adapter.ninja、生成的 audio v6_1 头文件、ALSA 和 cJSON 头文件与动态库。SDK 构建与服务器 Ninja 构建共用 build.py 的 prepare 逻辑。输出目录须为新目录。
+
+```bash
+python3 -m unittest discover -s tests -p test_capture_route.py
+python3 ports/phone/audio/capture/sdk_build.py out/p1-mic/ohos out/p1-mic/retest
+sh tools/audio/check_capture.sh "$SERIAL" out/p1-mic/retest/libaudio_capture_adapter.z.so
+sh tools/audio/routes.sh "$SERIAL" | grep -E 'BUILDIN MIC POWER STATE|EP1 TX Mixer INTERNAL_MIC_TX'
+```
+
+| 检查 | 结果 |
+|---|---|
+| 路由故障注入 | 本机及 Pixel 7 arm64 均输出 MIC_ROUTE_OK。覆盖已占用、初读失败、回读失败回滚、非所有者、重复停止、重新打开、关断重试、持续失败及 PCM drop 错误。控件与 PCM 为模拟实现 |
+| 候选动态加载 | 真机临时目录 RTLD_NOW 加载及卸载通过，AudioBindService、AudioCloseService、AudioInterfaceLibModeCapture 均已解析。未调用采集接口 |
+| 设备收尾 | audio_host PID 959 保持，未持有 pcmC0D8c，麦克风电源和 EP1 开关均为 0，Wi-Fi up，保持休眠 |
+| 系统集成 | 未刷写，未替换系统库。服务器 Ninja 构建、真实录音、重启后采集、异常中断及并发关闭仍待验证 |
+
+本机 out/p1-mic/candidate3/mock.log、resolve.log。故障注入程序由 SDK 23 clang 使用 `--target=aarch64-linux-ohos --sysroot="$sdk/sysroot" -std=c11 -Wall -Wextra -Werror -Iports/phone/audio/capture tests/fixtures/capture_route.c` 编译，在真机临时目录校验 SHA-256 后运行并删除。候选库 SHA-256 为 `07bda8a6b78dc2207d7a10c06b6de47355e8c45461457c0fb363cbc4bd12ce01`。现场 /vendor/lib64/libaudio_capture_adapter.z.so 仍为 `ee221202eba80a3a3eb5dc546210d257a46b090ae41adf9d901cf519a8b0c5e4`，与 input01 一致。候选的 SONAME 及 NEEDED 库集合与现场版本一致。

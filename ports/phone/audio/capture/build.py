@@ -15,6 +15,18 @@ def once(text, before, after):
 
 
 def prepare(src, work):
+    wrapper = (src/'alsa_lib_capture.c').read_text()
+    wrapper = once(wrapper, """    captureIns->Close(captureIns);
+
+    AUDIO_FUNC_LOGI("Capture close success.");
+    return HDF_SUCCESS;""", "    return captureIns->Close(captureIns);")
+    # Read, Start and Stop already use this mutex. Protect lookup and free
+    # as well so a concurrent Close cannot invalidate the active capture.
+    for name in ('Open', 'Close', 'Prepare'):
+        call = f'            ret = AudioOutputCapture{name}(handle, cmdId, handleData);'
+        wrapper = once(wrapper, call, '            pthread_mutex_lock(&g_mutex);\n' + call +
+                       '\n            pthread_mutex_unlock(&g_mutex);')
+    (work/'alsa_lib_capture.c').write_text(wrapper)
     card = (src/'alsa_soundcard.c').read_text()
     entry = '            struct AlsaDevInfo *devInfo = &g_alsaCardsDevList.alsaDevIns[g_alsaCardsDevList.num];'
     card = once(card, entry, '''            if (card != 0 || pcmDev != 8 || stream != SND_PCM_STREAM_CAPTURE ||
@@ -35,10 +47,14 @@ def prepare(src, work):
     capture = (src/'alsa_snd_capture.c').read_text()
     anchor = 'static struct AlsaCapture *g_alsaCaptureList'
     capture = once(capture, anchor, (HERE/'route.h').read_text() + '\n' + anchor)
+    capture = once(capture, '    RegisterCaptureImpl(captureIns);',
+                   '    if (SndisBusy(&captureIns->soundCard)) return NULL;\n    RegisterCaptureImpl(captureIns);')
     capture = once(capture, '    CaptureOverrideFunc(captureIns);',
                    '    if (CaptureOverrideFunc(captureIns) != HDF_SUCCESS) return NULL;')
     capture = once(capture, '''snd_pcm_open(&captureIns->soundCard.pcmHandle, captureIns->soundCard.devName,
         SND_PCM_STREAM_CAPTURE, SND_PCM_NONBLOCK)''', 'PantherCaptureOpen(&captureIns->soundCard.pcmHandle)')
+    capture = once(capture, '        SndCloseHandle(&captureIns->soundCard);\n        return HDF_ERR_DEVICE_BUSY;',
+                   '        return HDF_ERR_DEVICE_BUSY;')
     start = capture.index('    ret = SndOpenMixer(')
     end = capture.index('    return HDF_SUCCESS;', start)
     capture = capture[:start] + capture[end:]
@@ -51,14 +67,13 @@ def prepare(src, work):
         'SetMute': 'atomic_store(&g_pantherMuted, muteFlag); return HDF_SUCCESS;',
         'GetMute': 'return atomic_load(&g_pantherMuted);',
         'Stop': '''if (!captureIns || !captureIns->soundCard.pcmHandle) return HDF_FAILURE;
-    int ret = snd_pcm_drop(captureIns->soundCard.pcmHandle);
-    return PantherMicRoute(captureIns, false) == HDF_SUCCESS && ret >= 0 ? HDF_SUCCESS : HDF_FAILURE;''',
+    return PantherMicRoute(captureIns, false);''',
     }.items():
         start = capture.index('{', capture.index('Capture'+name+'Impl('))
         end = capture.index('\n}', start)
         capture = capture[:start] + '{\n    ' + body + capture[end:]
     capture = once(capture, '    SndCloseHandle(&captureIns->soundCard);\n    CaptureFreeMemory();\n    return HDF_SUCCESS;',
-                   '    int rc = PantherMicRoute(captureIns, false);\n    SndCloseHandle(&captureIns->soundCard);\n    CaptureFreeMemory();\n    return rc;')
+                   '    int rc = PantherMicClose(captureIns);\n    SndCloseHandle(&captureIns->soundCard);\n    CaptureFreeMemory();\n    return rc;')
     anchor = '    ret = CaptureDataCopy(handleData, buffer, frames);'
     capture = once(capture, anchor, """    if (atomic_load(&g_pantherMuted)) {
         memset(buffer, 0, ALSA_CAP_BUFFER_SIZE);
@@ -89,7 +104,7 @@ def build(root):
     spec += base.split('build obj/')[0].replace('adm_adapter/include','alsa_adapter/include').replace(
         'include_dirs = ', 'include_dirs = -I../../third_party/alsa-lib/include -I../../third_party/cJSON ')
     files = [Path('../../drivers/peripheral/audio/hdi_service/primary_impl/src/audio_common.c'),
-             src/'alsa_lib_capture.c', work/'alsa_soundcard.c', work/'alsa_snd_capture.c']
+             work/'alsa_lib_capture.c', work/'alsa_soundcard.c', work/'alsa_snd_capture.c']
     objects = []
     for path in files:
         obj = work/(path.stem+'.o')

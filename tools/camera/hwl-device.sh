@@ -31,9 +31,17 @@ if test -f ../hwl-edge.tar; then
     test -f vendor/panther/libgxp.so
     test -f vendor/panther/libedgetpu_util.so
 fi
+if [ -f ../hwl-allocator.so ]; then
+    sha256sum vendor/panther/libui.so | grep '^bb0a86ca415dbd2ea0f14b8967dc80e8233fb10fde4748b833e38bb8d64ddc5b '
+    sha256sum vendor/panther/android.hardware.graphics.allocator-V2-ndk.so | grep '^2094c29d6228b55b7585db989583a9d0f0635c10a14fe892cf1a7ce6842bb2c9 '
+    cp ../hwl-allocator.so ../mapper.pixel.so ../arm.graphics-V1-ndk.so \
+        ../android.hardware.graphics.allocator-aidl-impl.so vendor/panther/
+fi
 chmod 644 vendor/panther/*.so
 if [ "$mode" = --mali ] || [ "$mode" = --janeiro ]; then
-    test "$(cat /sys/class/misc/mali0/dev)" = 10:105
+    mali_dev=$(cat /sys/class/misc/mali0/dev)
+    echo "$mali_dev" |grep -Eq '^10:[0-9]+$'
+    echo "hwl mali sysfs=$mali_dev"
     sha256sum vendor/panther/libGLES_mali.so | grep '^4bb1d10720a01cdd6f3a623a7b8dbe7506cc34e0ace80cd35d56430f268a80d4 '
     ln -s libGLES_mali.so vendor/panther/libOpenCL.so
     mkdir -p vendor/lib64/egl system/lib64

@@ -1,15 +1,64 @@
-"""Validate factory creation only. No camera API or stream claims."""
+"""Validate HWL factory, IDs and optional static characteristics. No camera API or stream claims."""
 import re
 import sys
 from pathlib import Path
 
 
-def check(log, config=False, lwis=False, binder=False, mali=False, janeiro=False, gxp=False, cl=False):
+def check_metadata(block, ids, session):
+    rows = iter(line for line in block if line.startswith((
+        'hwl id ', 'hwl session ', 'hwl wrapped ', 'hwl device ', 'hwl characteristics ', 'hwl tags ', 'hwl metadata ', 'hwl output ')))
+
+    def expect(pattern):
+        row = next(rows, '')
+        match = re.fullmatch(pattern, row)
+        if not match:
+            raise ValueError(f'expected {pattern}, got {row!r}')
+        return match
+
+    for index, camera in enumerate(ids):
+        expect(f'hwl id index={index} value={camera}')
+    expect('hwl wrapped valid=1 moved=1')
+    facings = set()
+    for camera in ids:
+        expect(f'hwl device id={camera} rc=0 valid=1')
+        expect(f'hwl characteristics id={camera} rc=0 valid=1')
+        expect(f'hwl tags id={camera} rc=0/0/0/0')
+        result = expect(f'hwl metadata id={camera} facing=([01]) orientation=(?:0|90|180|270) '
+                        'active=[0-9]+,[0-9]+,[1-9][0-9]*,[1-9][0-9]* '
+                        'entries=([1-9][0-9]*) streams=([1-9][0-9]*)')
+        facings.add(result[1])
+        if int(result[2]) < 4 or int(result[3]) > 4096:
+            raise ValueError('invalid metadata count')
+        outputs = set()
+        for _ in range(int(result[3])):
+            output = expect(f'hwl output id={camera} format=(-?[0-9]+) size=([1-9][0-9]*)x([1-9][0-9]*)')
+            outputs.add(tuple(map(int, output.groups())))
+        if len(outputs) != int(result[3]):
+            raise ValueError('duplicate output configuration')
+        if session:
+            expect(f'hwl session begin id={camera}')
+            expect(f'hwl session id={camera} rc=0 valid=1')
+            expect(f'hwl session released id={camera}')
+        expect(f'hwl device released id={camera} result=0')
+    if facings != {'0', '1'} or next(rows, None) is not None:
+        raise ValueError('expected front and back metadata exactly once')
+
+
+def check(log, config=False, lwis=False, binder=False, mali=False, janeiro=False, gxp=False, cl=False,
+          metadata=False, session=False, mapper=False):
+    if mapper and not session:
+        raise ValueError('mapper validation requires session')
+    if session and not metadata:
+        raise ValueError('session requires metadata')
+    if metadata and not mali:
+        raise ValueError('metadata requires ID enumeration')
     lines = log.splitlines()
-    if len(lines) < 10 or not re.fullmatch('[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', lines[0]):
+    if not lines or not re.fullmatch('[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', lines[0]):
         raise ValueError('missing boot ID')
-    if not all(re.fullmatch('[1-9][0-9]*', pid) for pid in lines[1:3]):
+    if len(lines) < 3 or not all(re.fullmatch('[1-9][0-9]*', pid) for pid in lines[1:3]):
         raise ValueError('missing service PIDs')
+    if len(lines) == 3:
+        raise ValueError('device preparation stopped before HWL execution')
     isolated = "private" if binder else "absent"
     required = [
         f'hwl isolated uid=65534 binder={isolated} configs={int(config)}',
@@ -21,7 +70,11 @@ def check(log, config=False, lwis=False, binder=False, mali=False, janeiro=False
         'RESTORED',
     ]
     if mali:
-        required.insert(0, 'hwl mali private=1 node=10:105 access=rw')
+        nodes = [line for line in lines if line.startswith('hwl mali sysfs=')]
+        node = re.fullmatch(r'hwl mali sysfs=10:([0-9]{1,7})', nodes[0]) if len(nodes) == 1 else None
+        if not node or int(node[1]) >= 2**20:
+            raise ValueError('invalid Mali sysfs device number')
+        required.insert(0, f'hwl mali private=1 node=10:{node[1]} access=rw')
     if binder:
         required.insert(0, 'hwl binderfs private=1 protocol=8 manager=absent')
     if lwis:
@@ -40,6 +93,8 @@ def check(log, config=False, lwis=False, binder=False, mali=False, janeiro=False
         required.insert(1, 'hwl GXP bound')
         if 'hwl path open errno=0 /dev/gxp' not in lines:
             raise ValueError('GXP device not opened')
+    if mali:
+        required.insert(0, nodes[0])
     if cl:
         if not mali or 'hwl property persist.vendor.camera.segmenter.enable_dsp=false' not in lines:
             raise ValueError('missing segmenter configuration')
@@ -56,16 +111,24 @@ def check(log, config=False, lwis=False, binder=False, mali=False, janeiro=False
         if not details or not re.fullmatch(r"hwl ids rc=0 count=[1-9][0-9]?", details[0]):
             raise ValueError("missing ID result")
         count = int(details[0].split("=")[-1])
-        values = set()
+        values = []
         if len(details) != count + 1 or count > 32:
             raise ValueError("invalid camera count")
         for index, row in enumerate(details[1:]):
             item = re.fullmatch(f"hwl id index={index} value=([0-9]+)", row)
             if not item or int(item[1]) >= 2**32 or int(item[1]) in values:
                 raise ValueError("invalid camera ID")
-            values.add(int(item[1]))
-        if gxp and values != {0, 1}:
+            values.append(int(item[1]))
+        if (gxp or metadata) and set(values) != {0, 1}:
             raise ValueError('unexpected panther camera IDs')
+        if metadata:
+            check_metadata(block, values, session)
+        if mapper:
+            first = block.index(f'hwl session begin id={values[0]}')
+            end = block.index(f'hwl session id={values[0]} rc=0 valid=1')
+            markers = [line for line in block[first:end] if line.startswith(('hwl allocator ', 'hwl mapper '))]
+            if markers != ['hwl allocator pixel local=1', 'hwl mapper pixel loaded']:
+                raise ValueError('missing local Pixel allocator or mapper')
     if sum(line.startswith('hwl create returned') for line in lines) != 1:
         raise ValueError('unexpected creation count')
 
@@ -74,4 +137,5 @@ if __name__ == '__main__':
     mode = sys.argv[2] if len(sys.argv) > 2 else ''
     check(Path(sys.argv[1]).read_text(), bool(mode), mode in ('--lwis', '--binderfs', '--mali', '--janeiro'),
           mode in ('--binderfs', '--mali', '--janeiro'), mode in ('--mali', '--janeiro'), mode == '--janeiro',
-          '--gxp' in sys.argv[3:], '--cl' in sys.argv[3:])
+          '--gxp' in sys.argv[3:], '--cl' in sys.argv[3:], '--metadata' in sys.argv[3:], '--session' in sys.argv[3:],
+          '--mapper' in sys.argv[3:])

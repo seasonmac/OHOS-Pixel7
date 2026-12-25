@@ -6,6 +6,9 @@
 #include <dlfcn.h>
 #include <new>
 #include <vector>
+#ifdef HWL_METADATA
+#include "hwl_metadata.h"
+#endif
 
 extern "C" int enumerate_hwl(void *provider, void *expected_base)
 {
@@ -29,5 +32,9 @@ extern "C" int enumerate_hwl(void *provider, void *expected_base)
         for (size_t j = 0; j < i; ++j) if ((*ids)[j] == id) return 20;
         std::fprintf(stderr, "hwl id index=%zu value=%u\n", i, id);
     }
+#ifdef HWL_METADATA
+    return inspect_hwl_devices(provider, *ids);
+#else
     return 0;
+#endif
 }

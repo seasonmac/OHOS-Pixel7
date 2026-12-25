@@ -1,0 +1,129 @@
+// CP2A arm64 HWL. Static characteristics and optional idle session. No streams.
+#pragma once
+#include <camera/NdkCameraMetadataTags.h>
+#include <cstddef>
+
+// libcamera_metadata.so camera_metadata_ro_entry (index is size_t on Android).
+struct HwlEntry {
+    size_t index;
+    uint32_t tag;
+    uint8_t type;
+    size_t count;
+    union {
+        const uint8_t *bytes;
+        const int32_t *ints;
+    } data;
+};
+static_assert(sizeof(HwlEntry) == 32 && offsetof(HwlEntry, data) == 24);
+
+static int characteristics(void *metadata, unsigned id, void *utils)
+{
+    using Get = int (*)(const void *, uint32_t, HwlEntry *);
+    using Count = size_t (*)(const void *);
+    auto get = reinterpret_cast<Get>(dlsym(utils,
+        "_ZNK7android17google_camera_hal17HalCameraMetadata3GetEjP24camera_metadata_ro_entry"));
+    auto count = reinterpret_cast<Count>(dlsym(utils,
+        "_ZNK7android17google_camera_hal17HalCameraMetadata13GetEntryCountEv"));
+    if (!get || !count) return 33;
+    HwlEntry facing{}, angle{}, active{}, streams{};
+    int a = get(metadata, ACAMERA_LENS_FACING, &facing);
+    int b = get(metadata, ACAMERA_SENSOR_ORIENTATION, &angle);
+    int c = get(metadata, ACAMERA_SENSOR_INFO_ACTIVE_ARRAY_SIZE, &active);
+    int d = get(metadata, ACAMERA_SCALER_AVAILABLE_STREAM_CONFIGURATIONS, &streams);
+    std::fprintf(stderr, "hwl tags id=%u rc=%d/%d/%d/%d\n", id, a, b, c, d);
+    if (a || b || c || d || facing.type || facing.count != 1 || !facing.data.bytes ||
+        angle.type != 1 || angle.count != 1 || !angle.data.ints ||
+        active.type != 1 || active.count != 4 || !active.data.ints ||
+        streams.type != 1 || !streams.count || streams.count > 16384 || streams.count % 4 ||
+        !streams.data.ints) return 34;
+    const auto *area = active.data.ints;
+    size_t outputs = 0;
+    for (size_t j = 0; j < streams.count; j += 4) {
+        if (streams.data.ints[j + 3] == ACAMERA_SCALER_AVAILABLE_STREAM_CONFIGURATIONS_OUTPUT)
+            ++outputs;
+    }
+    std::fprintf(stderr, "hwl metadata id=%u facing=%u orientation=%d active=%d,%d,%d,%d entries=%zu streams=%zu\n",
+        id, static_cast<unsigned>(*facing.data.bytes), *angle.data.ints, area[0], area[1],
+        area[2], area[3], count(metadata), outputs);
+    for (size_t j = 0; j < streams.count; j += 4) {
+        const auto *s = streams.data.ints + j;
+        if (s[3] == ACAMERA_SCALER_AVAILABLE_STREAM_CONFIGURATIONS_OUTPUT)
+            std::fprintf(stderr, "hwl output id=%u format=%d size=%dx%d\n", id, s[0], s[1], s[2]);
+    }
+    return outputs ? 0 : 35;
+}
+
+// CP2A CameraProvider::Create (0x301e0) consumes a pointer to the HWL
+// unique_ptr in x0 and returns an owning unique_ptr indirectly through x8.
+// A non-trivial destructor selects this ABI. The process exits with the
+// provider still alive, avoiding teardown races with its worker threads.
+struct ProviderResult {
+    void *ptr;
+    ~ProviderResult() {}
+};
+
+static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
+{
+    using Wrap = ProviderResult (*)(void **);
+    using Create = int (*)(void *, unsigned, void **);
+    using Get = int (*)(void *, void **);
+    using Destroy = void (*)(void *);
+    void *hal = dlopen("libgooglecamerahal.so", RTLD_NOW | RTLD_LOCAL);
+    if (!hal) {
+        std::fprintf(stderr, "hwl google camera HAL unavailable %s\n", dlerror());
+        return 29;
+    }
+    auto wrap = reinterpret_cast<Wrap>(dlsym(hal,
+        "_ZN7android17google_camera_hal14CameraProvider6CreateENSt3__110unique_ptrINS0_17CameraProviderHwlENS2_14default_deleteIS4_EEEE"));
+    auto create = reinterpret_cast<Create>(dlsym(hal,
+        "_ZN7android17google_camera_hal14CameraProvider18CreateCameraDeviceEjPNSt3__110unique_ptrINS0_12CameraDeviceENS2_14default_deleteIS4_EEEE"));
+    auto get = reinterpret_cast<Get>(dlsym(hal,
+        "_ZN7android17google_camera_hal12CameraDevice24GetCameraCharacteristicsEPNSt3__110unique_ptrINS0_17HalCameraMetadataENS2_14default_deleteIS4_EEEE"));
+    auto destroy_device = reinterpret_cast<Destroy>(
+        dlsym(hal, "_ZN7android17google_camera_hal12CameraDeviceD0Ev"));
+    auto destroy_metadata = reinterpret_cast<Destroy>(
+        dlsym(hal, "_ZN7android17google_camera_hal17HalCameraMetadataD0Ev"));
+    if (!wrap || !create || !get || !destroy_device || !destroy_metadata) return 30;
+#ifdef HWL_SESSION
+    // CP2A libgooglecamerahal.so 0x1e780 takes CameraDevice* in x0 and
+    // unique_ptr<CameraDeviceSession>* in x1. Its D0 entry is at 0x23980.
+    auto open_session = reinterpret_cast<Get>(dlsym(hal,
+        "_ZN7android17google_camera_hal12CameraDevice25CreateCameraDeviceSessionEPNSt3__110unique_ptrINS0_19CameraDeviceSessionENS2_14default_deleteIS4_EEEE"));
+    auto destroy_session = reinterpret_cast<Destroy>(
+        dlsym(hal, "_ZN7android17google_camera_hal19CameraDeviceSessionD0Ev"));
+    if (!open_session || !destroy_session) return 37;
+#endif
+    // Initialize registers the real vendor tags and obtains the allocator
+    // before exposing CameraDevice::GetCameraCharacteristics.
+    auto wrapped = wrap(&provider);
+    std::fprintf(stderr, "hwl wrapped valid=%d moved=%d\n", wrapped.ptr != nullptr, !provider);
+    if (!wrapped.ptr || provider) return 32;
+    for (unsigned id : ids) {
+        void *device = nullptr;
+        int rc = create(wrapped.ptr, id, &device);
+        std::fprintf(stderr, "hwl device id=%u rc=%d valid=%d\n", id, rc, device != nullptr);
+        if (rc || !device) return 31;
+        void *metadata = nullptr;
+        rc = get(device, &metadata);
+        std::fprintf(stderr, "hwl characteristics id=%u rc=%d valid=%d\n", id, rc, metadata != nullptr);
+        int result = rc || !metadata ? 36 : characteristics(metadata, id, hal);
+        if (metadata) destroy_metadata(metadata);
+#ifdef HWL_SESSION
+        if (!result) {
+            void *session = nullptr;
+            std::fprintf(stderr, "hwl session begin id=%u\n", id);
+            rc = open_session(device, &session);
+            std::fprintf(stderr, "hwl session id=%u rc=%d valid=%d\n", id, rc, session != nullptr);
+            if (rc || !session) result = 38;
+            if (session) {
+                destroy_session(session);
+                std::fprintf(stderr, "hwl session released id=%u\n", id);
+            }
+        }
+#endif
+        destroy_device(device);
+        std::fprintf(stderr, "hwl device released id=%u result=%d\n", id, result);
+        if (result) return result;
+    }
+    return 0;
+}

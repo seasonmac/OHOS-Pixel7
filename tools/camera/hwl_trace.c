@@ -138,6 +138,9 @@ char *watch_line(char *out, int size, FILE *fp)
 #include <string.h>
 typedef struct AIBinder AIBinder;
 extern int hwl_private_binder;
+#ifdef HWL_MAPPER
+#include "hwl_mapper.h"
+#endif
 
 static int unavailable(const char *operation, const char *instance, void *pc)
 {
@@ -161,6 +164,9 @@ static int unavailable(const char *operation, const char *instance, void *pc)
 
 AIBinder *AServiceManager_waitForService(const char *instance)
 {
+#ifdef HWL_MAPPER
+    if (allocator_name(instance)) return pixel_allocator(true);
+#endif
     if (hwl_private_binder && instance &&
         !strcmp(instance, "android.frameworks.sensorservice.ISensorManager/default") &&
         !access("/vendor/panther/offline-sensor.so", R_OK)) {
@@ -176,18 +182,27 @@ AIBinder *AServiceManager_waitForService(const char *instance)
 
 AIBinder *AServiceManager_getService(const char *instance)
 {
+#ifdef HWL_MAPPER
+    if (allocator_name(instance)) return pixel_allocator(true);
+#endif
     SERVICE(getService, NULL);
     return next(instance);
 }
 
 AIBinder *AServiceManager_checkService(const char *instance)
 {
+#ifdef HWL_MAPPER
+    if (allocator_name(instance)) return pixel_allocator(true);
+#endif
     SERVICE(checkService, NULL);
     return next(instance);
 }
 
 bool AServiceManager_isDeclared(const char *instance)
 {
+#ifdef HWL_MAPPER
+    if (allocator_name(instance)) return pixel_allocator(false) != NULL;
+#endif
     SERVICE(isDeclared, false);
     return next(instance);
 }

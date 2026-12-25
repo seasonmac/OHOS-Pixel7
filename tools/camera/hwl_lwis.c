@@ -111,7 +111,13 @@ int check_binder(void)
 int private_mali(gid_t *group)
 {
     struct stat st, bound;
-    if (lstat("/dev/mali0", &st) || !S_ISCHR(st.st_mode) || st.st_rdev != makedev(10, 105) ||
+    FILE *dev = fopen("/sys/class/misc/mali0/dev", "re");
+    if (!dev) return -1;
+    unsigned number = 0;
+    int count = fscanf(dev, "10:%u", &number);
+    fclose(dev);
+    if (count != 1 || number >= (1U << 20) ||
+        lstat("/dev/mali0", &st) || !S_ISCHR(st.st_mode) || st.st_rdev != makedev(10, number) ||
         (st.st_mode & 07777) != 0660 || st.st_gid == 0) return -1;
     int fd = open("dev/mali0", O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
     if (fd < 0 || close(fd) || mount("/dev/mali0", "dev/mali0", NULL, MS_BIND, NULL) ||

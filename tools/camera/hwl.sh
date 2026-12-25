@@ -13,6 +13,14 @@ if [[ $# -gt 2 && ( $3 == --lwis || $3 == --binderfs || $3 == --mali ) ]]; then
     mode=$3
 fi
 if [[ ${HWL_METADATA:-0} == 1 ]]; then extra+=(-DHWL_METADATA); fi
+if [[ ${HWL_SESSION:-0} == 1 ]]; then
+    [[ ${HWL_METADATA:-0} == 1 && $mode == --mali ]]
+    extra+=(-DHWL_SESSION)
+fi
+if [[ ${HWL_MAPPER:-0} == 1 ]]; then
+    [[ ${HWL_SESSION:-0} == 1 ]]
+    extra+=(-DHWL_MAPPER)
+fi
 if [[ ${HWL_CL_SEGMENTER:-0} == 1 ]]; then extra+=(-DHWL_CL_SEGMENTER); fi
 if [[ ${HWL_SHIP_GRAPH:-0} == 1 ]]; then extra+=(-DHWL_SHIP_GRAPH); fi
 if [[ ${HWL_NO_RECTIFACE:-0} == 1 ]]; then extra+=(-DHWL_NO_RECTIFACE); fi
@@ -37,6 +45,11 @@ with tarfile.open(sys.argv[1]) as archive:
         raise ValueError('incomplete CP2A runtime')
 CHECK
 files=(hwl runtime.tar)
+if [[ ${HWL_MAPPER:-0} == 1 ]]; then
+    bash tools/camera/build-hwl-allocator.sh "$d/mapper"
+    files+=(mapper/hwl-allocator.so mapper/mapper.pixel.so mapper/arm.graphics-V1-ndk.so
+           mapper/android.hardware.graphics.allocator-aidl-impl.so)
+fi
 if [[ $# -gt 2 ]]; then
     [[ $3 == --config || -n $mode ]]
     LC_ALL=C shasum -a256 "$d/hwl-config.tar" | grep '^bd2d8cb07772e39bfbcb34f6ea3b33a30489e8b4935be72177444086f54a589c '
@@ -84,6 +97,10 @@ for f in "${files[@]}"; do
 done
 phone "mode=$mode; reuse=$reuse; cd $dir && mkdir work && cd work && tar xf ../runtime.tar || exit 1; $(cat tools/camera/hwl-device.sh)" |
     tr -d '\r' | tee "$d/hwl.log"
-python3 tools/camera/hwl.py "$d/hwl.log" "${mode:-${3:-}}" \
-    "$([[ ${HWL_GXP:-0} == 1 ]] && echo --gxp || echo '')" \
-    "$([[ ${HWL_CL_SEGMENTER:-0} == 1 ]] && echo --cl || echo '')"
+checks=()
+if [[ ${HWL_GXP:-0} == 1 ]]; then checks+=(--gxp); fi
+if [[ ${HWL_CL_SEGMENTER:-0} == 1 ]]; then checks+=(--cl); fi
+if [[ ${HWL_METADATA:-0} == 1 ]]; then checks+=(--metadata); fi
+if [[ ${HWL_SESSION:-0} == 1 ]]; then checks+=(--session); fi
+if [[ ${HWL_MAPPER:-0} == 1 ]]; then checks+=(--mapper); fi
+python3 tools/camera/hwl.py "$d/hwl.log" "${mode:-${3:-}}" ${checks[@]+"${checks[@]}"}

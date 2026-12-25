@@ -59,7 +59,9 @@ python3 -m unittest discover -s tests -p 'test_camera*.py'
 
 [CP2A 复测](cp2a-runtime.md)对原厂库调用 CreateCameraProviderHwl。确认 bootconfig 的 platform=gs201、hw.soc.rev=2、hardware=panther、revision=MP1.0，在探针内提供这些属性和原厂构建类型 user。载入 52 个经筛选的 APEX 配置文件。仅配置时首先缺 /dev/lwis-dpm。--lwis 在新挂载和网络命名空间内把真机 24 个 LWIS 节点映射进隔离目录，退出时复核节点空闲。驱动通过后原厂库要求 /dev/binder。
 
---binderfs 使用独立 Binder 实例，未连接宿主服务管理器，服务缺失返回不可用。out/cp2a/hwl10.log 中已出现 LWIS 事件线程，35 秒仍未返回非空 provider。当前版本超时为 15 秒。加 HWL_LOCAL_SENSOR=1 后进程内传感器接口返回空列表，不产生样本。out/cp2a/hwl.log 仍有 com.google.pixel.camera.services.binder.IServiceBinder/default 多次查询、RebindLoop 线程等待，最终 exit=142。尚未证明这是唯一阻塞点。两轮结束后均为 idle=24 bound=0，系统服务与启动 ID 未变。此步骤未启流，未拍照。后续需定位主线程等待条件及 Pixel 服务的实现和配置，取得实际 provider 后再接入相机 HDI。
+--binderfs 使用独立 Binder 实例，未连接宿主服务管理器，服务缺失返回不可用。out/cp2a/hwl10.log 中已出现 LWIS 事件线程，35 秒仍未返回非空 provider。当前版本超时为 15 秒。加 HWL_LOCAL_SENSOR=1 后进程内传感器接口返回空列表，不产生样本。out/cp2a/hwl.log 仍有 com.google.pixel.camera.services.binder.IServiceBinder/default 多次查询、RebindLoop 线程等待，最终 exit=142。两轮结束后均为 idle=24 bound=0，系统服务与启动 ID 未变。此步骤未启流，未拍照。
+
+随后对工厂创建线程在第 2、7、12 秒采样，三次均停在 usf_spectral_api.so 的 UsfApiImpl::Connect 与 UsfPrecondition::Wait。IServiceBinder 的查询与此并行。CP2A 的 system_ext 中可找到 PersistentBackgroundCameraServices APK 及对应的 VINTF 声明。探针只在本进程设置 vendor.camera.debug.enable_spectral=false，保留宿主 USF 的设备所有权。继续进入 HdrnetV2Node 时，Mali 库读取自身命令行失败。探针为当前进程和线程的精确 cmdline 路径提供真实命令行的只读内存流，不挂载宿主 procfs。
 
 ## CP2A 原厂 HWL 真机枚举
 
@@ -75,3 +77,47 @@ HWL_CL_SEGMENTER=1 HWL_GXP=1 HWL_JANEIRO=1 HWL_EDGE_RUNTIME=1 HWL_LOCAL_SENSOR=1
 ```
 
 本命令要求设备空闲并会临时加载模块。已加载同一组模块时，使用已核验的启动 ID 设置 HWL_REUSE_BOOT，脚本还会核验内核模块身份。Janeiro 注册的温控回调没有配对注销路径，结束后通过普通重启清理两个模块，不做热卸载。检查启动 ID 变化、两个模块消失、固件路径恢复，确认 HDC、桌面与相机服务重新运行。
+
+### CP2A 静态相机能力探针
+
+在上面的枚举命令前增加 `HWL_METADATA=1`，保留同样的设备隔离和模块清理条件。只做本地编译时把序列号替换为 `--check`。该模式仅适用于已核验的 arm64 CP2A 库。Mali 的次设备号会随启动顺序变化，校验时按本次 sysfs 记录逐一匹配绑定的节点。通过 libgooglecamerahal.so 的 CameraProvider::Create 接管 HWL 对象，在原厂初始化流程中注册厂商标签并获取分配器。随后按枚举 ID 逐一调用 CreateCameraDevice 和 GetCameraCharacteristics。每次读取后用原厂库释放元数据和设备，再处理下一个 ID。没有调用 CreateCameraDeviceSession、配置流或请求拍摄。
+
+离线复核单次完整日志和校验器负例可执行以下命令。
+
+```bash
+python3 tools/camera/hwl.py out/cp2a/hwl.log --janeiro --gxp --cl --metadata
+python3 -m unittest discover -s tests -p 'test_camera*.py'
+```
+
+校验要求枚举到 0、1，前后各一个，四个标准标签查询成功，方向合法，有效区域宽高为正。输出格式和尺寸逐条核对计数，并检查设备逐个释放。原厂声明的输出组合只适合作为后续 HDI 能力映射和选流的依据，实际出帧及普通应用访问还需单独验证。
+
+在 fth-pps01 的 `jan12.log` 中，直接创建 HWL 设备成功，随后查询静态特征返回 -38。改用原厂 CameraProvider::Create 完成初始化后，`jan13.log` 的两次创建、四项标签查询和设备释放全部通过。退出码为 0，24 个 LWIS 节点恢复空闲，固件路径恢复。
+
+| ID | 位置 | 方向 | 有效区域 | 元数据条目 | 输出组合 | 最大 YUV 420 888 |
+| --- | --- | --- | --- | ---: | ---: | --- |
+| 0 | 后置 | 90° | 4080×3072 | 121 | 134 | 4032×3024 |
+| 1 | 前置 | 270° | 3440×2448 | 110 | 110 | 3264×2448 |
+
+两个 ID 的格式 35 均含 640×480、1280×720、1920×1080。静态输出组合为格式和尺寸的有序对，不代表可同时启用的流数量。
+
+### 独立空会话检查
+
+仅在明确需要打开设备时，在静态探针参数之外再设置 `HWL_SESSION=1`。该模式可能给传感器上电。它在每台设备元数据读取成功后调用原厂 CameraDevice::CreateCameraDeviceSession，并在释放设备前调用 CameraDeviceSession 的删除析构函数。不开流，不发采集请求。离线复核需额外传入 `--session`，每个 ID 分别要求创建成功、对象非空和释放标记。
+
+首次建立后摄会话时，libui 查找 IAllocator/default 失败，进程报 `gralloc-mapper is missing`。打开 `HWL_MAPPER=1` 后，进程内使用 CP2A 的原厂 GrallocAllocator 对象及其本地 Binder 接口。libui 查到原厂返回的 pixel 后缀，加载 mapper.pixel.so。该模式不向系统注册任何服务，不改变宿主图形栈，也不替换实际分配方法。
+
+从已经校验的 CP2A 原厂压缩包中取出 vendor.img，设为 `$cp2a_vendor`。使用 debugfs 在本地私有目录提取三份库。构建脚本分别校验这三份库的摘要，设备端另核对既有 libui.so 和 allocator-V2-ndk.so。HWL_REUSE_BOOT 的要求和模块重启清理规则与前文相同。
+
+```bash
+umask 077
+mkdir -p out/cp2a/mapper
+for file in hw/android.hardware.graphics.allocator-aidl-impl.so hw/mapper.pixel.so arm.graphics-V1-ndk.so; do
+    debugfs -R "dump /lib64/$file out/cp2a/mapper/${file##*/}" "$cp2a_vendor"
+done
+HWL_MAPPER=1 HWL_SESSION=1 HWL_METADATA=1 HWL_CL_SEGMENTER=1 HWL_GXP=1 \
+  HWL_JANEIRO=1 HWL_EDGE_RUNTIME=1 HWL_LOCAL_SENSOR=1 \
+  bash tools/camera/hwl.sh "$serial" out/cp2a --mali
+python3 tools/camera/hwl.py out/cp2a/hwl.log --janeiro --gxp --cl --metadata --session --mapper
+```
+
+本轮真机在 ID 0 的会话创建期间记录了 allocator pixel local=1 和 mapper pixel loaded。ID 0、1 均返回 rc=0 和非空会话，按顺序释放会话和设备。探针退出码 0，LWIS 空闲 24 个，固件路径恢复。未配置流，尚未验证图形缓冲区分配、图像输出、预览、照片或录像。

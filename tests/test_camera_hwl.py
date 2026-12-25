@@ -61,8 +61,9 @@ class HwlTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(log.replace(old, 'wrong'), True, True, True)
 
-    def test_mali_ids(self):
+    def mali_log(self):
         log = LOG.replace('hwl isolated uid=65534 binder=absent configs=0',
+                          'hwl mali sysfs=10:105\n'
                           'hwl lwis idle=24 bound=24\n'
                           'hwl binderfs private=1 protocol=8 manager=absent\n'
                           'hwl mali private=1 node=10:105 access=rw\n'
@@ -70,7 +71,16 @@ class HwlTest(unittest.TestCase):
                               'RESTORED', 'hwl lwis idle=24 bound=0\nRESTORED').replace(
                               'hwl exit=0', 'hwl ids rc=0 count=2\nhwl id index=0 value=0\n'
                               'hwl id index=1 value=1\nhwl exit=0')
+        return log
+
+    def test_mali_ids(self):
+        log = self.mali_log()
         check(log, True, True, True, True)
+        check(log.replace('10:105', '10:106'), True, True, True, True)
+        for old, new in [('sysfs=10:105', 'sysfs=10:106'), ('10:105', '11:105'), ('10:105', '10:1048576'),
+                         ('hwl mali sysfs=10:105', 'hwl mali sysfs=10:105\nhwl mali sysfs=10:105')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                check(log.replace(old, new), True, True, True, True)
         for old, new in [('rc=0', 'rc=1'), ('count=2', 'count=0'), ('count=2', 'count=1'),
                          ('value=1', 'value=0'), ('index=0', 'index=1'), ('node=10:105', 'missing'),
                          ('value=1', 'value=4294967296'), ('value=0', 'value=-1')]:
@@ -89,3 +99,43 @@ class HwlTest(unittest.TestCase):
                         'CL segmenter.', 'firmware path restored', 'REBOOT_REQUIRED', 'value=1'):
             with self.subTest(missing=missing), self.assertRaises(ValueError):
                 check(full.replace(missing, 'absent'), True, True, True, True, True, True, True)
+
+    def test_metadata(self):
+        rows = 'hwl wrapped valid=1 moved=1\n' + ''.join(
+            f'hwl device id={i} rc=0 valid=1\n'
+            f'hwl characteristics id={i} rc=0 valid=1\n'
+            f'hwl tags id={i} rc=0/0/0/0\n'
+            f'hwl metadata id={i} facing={1-i} orientation=90 active=0,0,4000,3000 entries=300 streams=2\n'
+            f'hwl output id={i} format=34 size=640x480\n'
+            f'hwl output id={i} format=35 size=640x480\n'
+            f'hwl device released id={i} result=0\n'
+            for i in (0, 1))
+        log = self.mali_log().replace('hwl exit=0', rows + 'hwl exit=0')
+        check(log, True, True, True, True, metadata=True)
+        for old, new in [(rows, ''), (rows, rows * 2), ('moved=1', 'moved=0'),
+                         ('valid=1', 'valid=0'), ('0/0/0/0', '0/0/0/1'),
+                         ('facing=1', 'facing=0'), ('orientation=90', 'orientation=91'),
+                         ('4000,3000', '4000,0'), ('entries=300', 'entries=3'), ('streams=2', 'streams=3'),
+                         ('format=35', 'format=34'), ('640x480', '0x480'), ('output id=1', 'output id=0'),
+                         ('released id=0 result=0', 'released id=0 result=1')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                check(log.replace(old, new), True, True, True, True, metadata=True)
+        sessions = log
+        for i in (0, 1):
+            end = f'hwl device released id={i}'
+            sessions = sessions.replace(end, f'hwl session begin id={i}\nhwl session id={i} rc=0 valid=1\n'
+                                        f'hwl session released id={i}\n{end}')
+        check(sessions, True, True, True, True, metadata=True, session=True)
+        for invalid in (log, sessions.replace('session id=0 rc=0', 'session id=0 rc=-38'),
+                        sessions.replace('session released id=1', 'session released id=0')):
+            with self.assertRaises(ValueError):
+                check(invalid, True, True, True, True, metadata=True, session=True)
+        with self.assertRaises(ValueError):
+            check(sessions, True, True, True, True, metadata=True)
+        mapped = sessions.replace('hwl session id=0', 'hwl allocator pixel local=1\n'
+                                  'hwl mapper pixel loaded\nhwl session id=0')
+        check(mapped, True, True, True, True, metadata=True, session=True, mapper=True)
+        for marker in ('local=1', 'pixel loaded'):
+            with self.assertRaises(ValueError):
+                check(mapped.replace(marker, ''), True, True, True, True, metadata=True,
+                      session=True, mapper=True)

@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/system_properties.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 typedef struct CameraProviderHwl *(*Create)(void);
@@ -188,7 +190,10 @@ int main(int argc, char **argv)
     }
     if (groups[0]) {
         if (access("/dev/mali0", R_OK | W_OK) || access("/vendor/panther/libOpenCL.so", R_OK)) _exit(22);
-        fprintf(stderr, "hwl mali private=1 node=10:105 access=rw\n");
+        struct stat gpu;
+        if (lstat("/dev/mali0", &gpu) || !S_ISCHR(gpu.st_mode)) _exit(22);
+        fprintf(stderr, "hwl mali private=1 node=%u:%u access=rw\n",
+            (unsigned)major(gpu.st_rdev), (unsigned)minor(gpu.st_rdev));
     }
     __android_log_set_logger(report);
     __android_log_set_aborter(abort_message);

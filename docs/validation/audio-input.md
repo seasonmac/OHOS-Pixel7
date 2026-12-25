@@ -188,6 +188,36 @@ python3 tools/audio/speaker_hap.py out/speaker-hap
 
 所有运行和暂停检查点欠载均为 0。计时包含 ArkTS 调度和日志开销。两组排空语义不同，不能将提前暂停作为无损修复。无法从计数推断可闻卡顿。原系统停止阶段问题仍未通过。
 
-源码中 RendererInClientInner::StopAudioStream 对普通流持有写锁后调用 DrainAudioStreamInner(true)，后者只接受 RUNNING。暂停时返回失败，调用者继续停止。服务器 renderer_in_client_public.cpp 的 SHA-256 为 `342a0f4006d08190ccf3816cd187591fb5bd89cead743da5d5bd7ab8f896431c`。[候选补丁](../../ports/phone/audio/paused-stop.patch) 仅在 RUNNING 时调用排空，保留原锁和运行态行为，未改欠载统计。已用 patch -F0 -p1 在本机源码副本验证，模拟测试覆盖三种状态与静态、卸载播放标志组合。尚未编译系统库或上机，未加入默认构建。后续需复测暂停停止不再报错，并独立定位直接停止时欠载增长。
+源码中 RendererInClientInner::StopAudioStream 对普通流持有写锁后调用 DrainAudioStreamInner(true)，后者只接受 RUNNING。暂停时返回失败，调用者继续停止。服务器 renderer_in_client_public.cpp 的 SHA-256 为 `342a0f4006d08190ccf3816cd187591fb5bd89cead743da5d5bd7ab8f896431c`。[0080 补丁](../../patches/0080-audio-paused-stop.patch) 仅在 RUNNING 时调用排空，保留原锁和运行态行为，未改欠载统计。已用 patch -F0 -p1 在本机源码副本验证，模拟测试覆盖三种状态与静态、卸载播放标志组合。本节 HAP 使用原库，后续的补丁验证见下节。
 
 本机 out/p1-speaker/hap2/run2 含八份编号日志、before.log、after.log、remove.log 和 end.log。audio_server 539、audio_host 900、hdcd 1071 保持，未见新 DevProbe 崩溃，包已卸载，双侧数字音量及功放均为 0，麦克风关闭，Wi-Fi 在线，手机休眠。run1 为四轮预试，未计入表中。
+
+## hdr01 暂停后停止的原生对照
+
+2026-12-25，Pixel 7 panther，7.0.0.39、6.1.162，启动 e9782723。0080 已登记到 patches/series，作用于 foundation/multimedia/audio_framework。**独立原生进程验证通过**，当前手机系统仍使用原库。没有刷写、挂载、修改系统链接配置或重启服务。普通 HAP 使用补丁、整机重启及实际声音仍待验收。
+
+### 构建与复测
+
+以未应用 0080 的同版 OHOS 树为输入，包含 out/panther 的已编译产物。Mac 本轮按原目录结构只读取回 renderer_in_client_public.o 的 Ninja deps、audio_stream_client.ninja 的 solink 输入与版本脚本、目标 musl 头和库、平台 libc++ 头及目标运行库。使用 SDK 23 的 clang++ 和 ld.lld，平台 libc++ 命名空间为 __h，不能混用 SDK 应用头的 __n1。原规则的 CFI、LTO 和未定义符号检查均保留。
+
+```sh
+d=out/p1-speaker/client
+python3 ports/phone/audio/compile_stop.py "$d/tree" "$d/rebuild"
+bash tools/audio/stop.sh "$SERIAL" "$d/rebuild/libaudio_stream_client.z.so" "$d/retest"
+python3 tools/audio/stop.py "$d/retest"
+```
+
+脚本要求新的输出目录。构建脚本校验原源码、GN 和系统库摘要，再对照原对象重链接、未改源码重编译、补丁编译三组。前两组 .text 与原库一致，候选不同。四组 SONAME、NEEDED 与 1140 个动态符号名称和类型一致。link5 和 link6 的去符号候选 SHA-256 均为 `938df36741e8852ba61bf5b28d20c0c36f20f9bf37a3e76ae01214a8920e4fbb`。不同路径或工具链可能改变摘要，部署前需核验构建结果。原库 SHA-256 为 `302a9f69ce5361ed3fdae1801ee78857746c3fe35d0ec8bdd9da9f69395737bd`。
+
+### 真机结果
+
+本机 out/p1-speaker/client/run2 的 1–8 号日志。每次新建一个使用全零 PCM 的 OHAudio 进程，仅对该进程设置 LD_LIBRARY_PATH，启动播放前与停止后读取自身映射。每秒采样一次，共六次，播放位置速率 47852.9–48082.7 帧/秒，运行中全部零欠载。按进程、会话号和日志顺序检查停止行为。run1 为预试，不计入。
+
+| 客户端与路径 | 轮次 | 停止结果 | 停止后欠载计数 |
+|---|---|---|---|
+| 原库，暂停后停止 | 2、7 | 两次排空均报状态 5 错误，最终停止成功 | 0、0 |
+| 0080，暂停后停止 | 1、8 | 两次均跳过无效排空，停止成功 | 0、0 |
+| 原库，直接停止 | 3、6 | 两次排空和停止均成功 | 2、2 |
+| 0080，直接停止 | 4、5 | 两次排空和停止均成功 | 2、2 |
+
+直接停止计数增长仍可复现，0080 未改该路径或错误计数。end.log、after.log 显示系统原库摘要不变，audio_host 900、audio_server 539、hdcd 1071 保持，临时目录无残留，两侧数字音量及功放归零，麦克风关闭，手机休眠，Wi-Fi 在线。

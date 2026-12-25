@@ -1,0 +1,47 @@
+import unittest
+
+from tools.audio.stop import check
+
+
+def sample(guarded, pause):
+    mapping = ('/data/local/tmp/stop.12345678' if guarded else '/system/lib64/platformsdk')
+    mapping = 'mapped '+mapping+'/libaudio_stream_client.z.so\n'
+    log = '11111111-1111-1111-1111-111111111111\n539 900\npid=123\n'+mapping
+    for i in range(1,7):
+        log += (f'callbacks={i*10} frames={i*48000} written={i*48000} position={i*48000} '
+                f'timestamp={i*1000000000} underruns=0\n')
+    log += ('paused\n' if pause else '') + mapping
+    log += 'stopped '+('pause drops=0' if pause else 'direct drops=2')+'\nRELEASED\n539 900\n'
+    events = ['[PauseAudioStream]Pause SUCCESS, sessionId 57'] if pause else []
+    events.append('[StopAudioStream]Stop begin for sessionId 57 uid: 0')
+    if not pause:
+        events.extend(['[DrainAudioStreamInner]stopFlag:1',
+                       '[DrainAudioStreamInner]Drain stream SUCCESS, sessionId: 57'])
+    elif not guarded:
+        events.append('[DrainAudioStreamInner]Drain failed. Illegal state:5')
+    events.append('[StopAudioStream]Stop SUCCESS, sessionId: 57, uid: 0')
+    return log+''.join('12-25 12:59:00.000 123 123 I Client: '+s+'\n' for s in events)
+
+
+class StopTest(unittest.TestCase):
+    def test_dispatch(self):
+        for guarded in (True,False):
+            for pause in (True,False):
+                raw = sample(guarded,pause)
+                self.assertEqual(check(raw,guarded,pause)[-1],0 if pause else 2)
+                for bad in [sample(not guarded,pause),raw.replace('underruns=0','underruns=1',1),
+                            raw.replace('123 123','123 124'),raw.replace('RELEASED','failed'),
+                            raw.replace('539 900','539 901',1),raw.replace('Stop SUCCESS','Stop failed')]:
+                    with self.assertRaises(ValueError):
+                        check(bad,guarded,pause)
+
+    def test_drain(self):
+        for guarded in (True,False):
+            raw = sample(guarded,False)
+            with self.assertRaises(ValueError):
+                check(raw.replace('Drain stream SUCCESS','Drain failed'),guarded,False)
+            log = sample(not guarded,True)
+            other = log[log.index('12-25'):]
+            raw = sample(guarded,True)
+            with self.assertRaises(ValueError):
+                check(raw[:raw.index('12-25')]+other,guarded,True)

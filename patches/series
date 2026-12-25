@@ -78,3 +78,4 @@ foundation/communication/wifi 0075-wifi-link-redaction.patch
 foundation/graphic/graphic_2d 0076-snapshot-raster.patch
 foundation/graphic/graphic_2d 0078-vulkan-hlg-alias.patch
 foundation/graphic/graphic_surface 0079-panther-hdr-metadata.patch
+foundation/multimedia/audio_framework 0080-audio-paused-stop.patch

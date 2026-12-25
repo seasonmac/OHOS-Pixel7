@@ -22,7 +22,9 @@ class StreamTest(unittest.TestCase):
                 check(raw.replace(old,new,1), True)
 
     def test_stop_guard(self):
-        patch = Path('ports/phone/audio/paused-stop.patch').read_text().split('@@ bool RendererInClientInner::StopAudioStream()\n')[1]
+        self.assertIn('foundation/multimedia/audio_framework 0080-audio-paused-stop.patch',
+                      Path('patches/series').read_text().splitlines())
+        patch = Path('patches/0080-audio-paused-stop.patch').read_text().split('@@ bool RendererInClientInner::StopAudioStream()\n')[1]
         block = '\n'.join(line[1:] for line in patch.splitlines() if not line.startswith('-'))
         code = '''
 #include <cassert>

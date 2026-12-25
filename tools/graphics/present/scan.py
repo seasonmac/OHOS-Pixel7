@@ -2,7 +2,7 @@
 from pathlib import Path
 import re
 from statistics import median
-import sys
+import argparse
 
 if __package__:
     from .check import need, times, stats
@@ -10,12 +10,12 @@ else:
     from check import need, times, stats
 
 
-def parse(text, images):
+def parse(text, images, fmt=37):
     need('\nfocused\n' in text and '\nDONE\n' in text, 'incomplete scan')
     pid, = re.findall(r'^pid=(\d+)$', text, re.M)
     epoch, = re.findall(r'^\S+\s+\S+\s+' + pid + r'\s+.*DevPresent: epoch_us=(\d+)$', text, re.M)
     clean = '\n'.join(s for s in text.splitlines() if 'epoch_us=' not in s)
-    period, first, _ = times(clean, images=images)
+    period, first, _ = times(clean, fmt=fmt, images=images)
     returns = [int(epoch)+int(v) for line in clean.splitlines()
                if 'DevPresent: us[' in line and line.split()[2] == pid
                for v in line.split('=')[1].split()]
@@ -49,8 +49,8 @@ def segments(rows, returns):
     return groups
 
 
-def report(paths, images):
-    runs = [parse((Path(p)/'run.log').read_text(), images) for p in paths]
+def report(paths, images, fmt=37):
+    runs = [parse((Path(p)/'run.log').read_text(), images, fmt) for p in paths]
     print('rss_kib', median(r[1] for r in runs), 'first_us', median(r[2] for r in runs),
           'vsync_ns', [r[3] for r in runs])
     for label, indices in [('direct',(0,3)), ('vsync',(1,2))]:
@@ -63,4 +63,9 @@ def report(paths, images):
 
 
 if __name__ == '__main__':
-    report(sys.argv[2:], int(sys.argv[1]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--format', type=int, choices=(4, 37, 43, 64), default=37)
+    parser.add_argument('images', type=int, choices=(3, 4))
+    parser.add_argument('paths', nargs='+')
+    args = parser.parse_args()
+    report(args.paths, args.images, args.format)

@@ -341,6 +341,17 @@ static void *render(void *unused) {
       vkCmdClearAttachments(cmd, 1, &a, 1, &r);
     }
 #endif
+#if GRAY_RAMP
+    // Use non-endpoint linear values to distinguish sRGB attachment encoding.
+    static const float gray[] = {0.02f, 0.10f, 0.25f, 0.50f, 0.75f};
+    for (int k = 0; k < 5; ++k) {
+      float v = gray[k];
+      VkClearAttachment a = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                             .clearValue.color.float32 = {v, v, v, 1.0f}};
+      VkClearRect r = {.rect = {{40 + 200 * k, 710}, {200, 240}}, .layerCount = 1};
+      vkCmdClearAttachments(cmd, 1, &a, 1, &r);
+    }
+#endif
     vkCmdEndRenderPass(cmd);
     CHECK(vkEndCommandBuffer(cmd));
     VkPipelineStageFlags wait = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;

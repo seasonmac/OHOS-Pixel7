@@ -8,7 +8,7 @@ cat /proc/sys/kernel/random/boot_id
 power-shell wakeup
 sleep 1
 cat /sys/class/drm/card0-DSI-1/panel/refresh_rate
-aa start -b org.panther.devprobe -a EntryAbility --ps probe present --ps pixelFormat 37
+aa start -b org.panther.devprobe -a EntryAbility --ps probe present --ps pixelFormat "$format"
 sleep 0.3
 p=$(pidof org.panther.devprobe)
 echo pid=$p

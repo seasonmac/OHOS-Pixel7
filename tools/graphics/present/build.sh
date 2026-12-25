@@ -11,6 +11,7 @@ if [[ ${VK_SOAK:-0} == 1 ]]; then
     if (this.page === "pages/Present") { stage.getMainWindowSync().setWindowKeepScreenOn(true) }
 ' "$out/src/main/ets/EntryAbility.ets"
 fi
+[[ ${GRAY_RAMP:-0} =~ ^[01]$ ]] || exit 2
 audio=()
 if [[ ${AV_CLOCK:-0} == 1 ]]; then
   [[ ${SCAN_IDS:-0} == 1 && ${VK_SOAK:-0} == 0 && ${AUDIO_DELAY_FRAMES:-0} =~ ^[0-6]$ ]] || exit 2
@@ -29,5 +30,5 @@ for shader in vert frag; do
   fi
 done
 "$sdk/llvm/bin/clang" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" \
-  -DVK_SOAK="${VK_SOAK:-0}" -DMIN_IMAGES="${MIN_IMAGES:-0}" -DSCAN_IDS="${SCAN_IDS:-0}" -std=c11 -D_GNU_SOURCE -shared -fPIC -O2 -I"$tmp" -Wall -Wextra -Werror -Wl,-z,defs \
+  -DGRAY_RAMP="${GRAY_RAMP:-0}" -DVK_SOAK="${VK_SOAK:-0}" -DMIN_IMAGES="${MIN_IMAGES:-0}" -DSCAN_IDS="${SCAN_IDS:-0}" -std=c11 -D_GNU_SOURCE -shared -fPIC -O2 -I"$tmp" -Wall -Wextra -Werror -Wl,-z,defs \
   present.c ${audio[@]+"${audio[@]}"} -lvulkan -lnative_vsync -lace_ndk.z -lace_napi.z -lhilog_ndk.z -o "$out/libs/arm64-v8a/libpresent.so"

@@ -257,10 +257,91 @@ python3 scripts/linear_incremental.py out/p1-peripherals/bus01 out/p1-rs/stock/l
 (cd out/p2-alloc/linear01 && LC_ALL=C shasum -a 256 -c SHA256SUMS)
 ```
 
-使用新输出目录。六份镜像独立校验通过。debugfs 再次提取两库与候选逐一匹配，libfcodec.z.so 仍是 bbd61bf5 开头的原库。init_boot 和两个 dlkm 镜像与 bus01 相同。记录在 out/p2-alloc/linear01/linear.json、SHA256SUMS，device_tested=false。本节只验证离线产物。启动、HDC、格式 4 和 64 的窗口合成、唤醒与重启仍未测。
+使用新输出目录。六份镜像独立校验通过。debugfs 再次提取两库与候选逐一匹配，libfcodec.z.so 仍是 bbd61bf5 开头的原库。init_boot 和两个 dlkm 镜像与 bus01 相同。记录在 out/p2-alloc/linear01/linear.json、SHA256SUMS，device_tested=false。离线构建与[后续真机结果](#linear01-真机交换链与灰阶)分开记录。
 
 | 文件 | SHA-256 |
 |---|---|
 | system.img | ffbeaf24f62cd5e2d64a984ce10f04d229a2a8716fbf4449f6d717392b67f78b |
 | vendor.img | 617b946c799f26ef3637559888b2c98875ee073d3be07b52ac39c53b8d8b243d |
 | super.img | f7c097317784f2a6dc7d2aec0d1f989463c26df69b53c9b88c4711b8419634ee |
+
+## linear01 真机交换链与灰阶
+
+2026-12-25，panther，OpenHarmony 7.0.0.39，6.1.162，Mali-G710。上节离线镜像已于本轮刷写，构建时生成的 linear.json 保持原样。刷前核对 bus01 六份镜像、现机 system_a、vendor_a、init_boot_a、两个 dlkm、LP 布局和已知 boot_a、vbmeta_a。核实 A 槽成功、已解锁、非 userspace、super 大小 0x1fc800000。仅写 super，七段成功，耗时 44.084 秒。未切槽、未擦除 userdata。回退镜像为 out/p1-peripherals/bus01/super.img。
+
+- 首启 5a3f650e。HDC 先于启动完成标志上线。待标志为 true 后桌面运行，wlan0 up，RenderService 1007 映射两库。system_a 和 vendor_a 整分区回读 SHA-256 与上表相同。
+- 普通重启 0203e741。启动完成、HDC、桌面、Wi-Fi 和两库哈希均复核通过。两次启动均由 OH_NativeBuffer_Alloc 分配 1080×2292、usage 0x308 的 RGBA8、RGB565、RGBA_1010102，行跨度分别为 4352、2176、4352 字节，释放返回值均为 0。
+- 原始证据在本机 out/p2-alloc 下的 preflash.log、fastboot.log、flash.log、firstboot.log、ready.log、readback.log、secondboot.log、restarted.log、native.log、native2.log。dlkm 未创建 by-name 别名，刷前按上节已核对的 LP 扇区范围直接读取 super 校验。
+
+### 普通 HAP
+
+刷前刷后使用同一个四图像测试包，SHA-256 为 dd9d690a031009a07ecc808fb521dca5bc5376875e5bd1667ee459dc208bd3c9。在原五区测试上叠加五个灰块，写入 0.02、0.10、0.25、0.50、0.75。每块从系统 JPEG 截图中央取 16×16 个像素，每个通道均需在预期编码值 ±8 内。每种格式检查新进程、Home 后拉回、息屏唤醒后拉回。中断在第 121 帧以后，检查同一 PID 释放和重建 Surface、回到前台、480 帧提交及截图。唤醒组额外核对 AWAKE → SLEEP → AWAKE。四种格式在 linear01 上共 12 组通过。截图只能证明 SDR 合成结果，无法验证面板原生位深或 HDR。
+
+| 版本与格式 | 五档灰阶中位数 | 首次提交返回 ms | Home / 唤醒后 show 至首次返回 ms | VSync 提交间隔 P95 ms | 超过 25 ms | RSS 范围 KiB |
+|---|---|---:|---:|---:|---:|---:|
+| bus01 37 UNORM | 5、26、64、128、191 | 71.152 | 83 / 66 | 19.384 | 2/714 | 230364–233728 |
+| linear01 37 UNORM | 同上 | 48.803 | 108 / 57 | 19.915 | 3/714 | 232412–233532 |
+| bus01 43 sRGB | 39、89、137、188、225 | 79.151 | 82 / 58 | 18.884 | 3/714 | 231240–233652 |
+| linear01 43 sRGB | 同上 | 78.338 | 90 / 66 | 19.834 | 1/714 | 230308–232808 |
+| linear01 4 RGB565 | 7、24、65、131、190 | 51.542 | 61 / 46 | 19.640 | 11/714 | 230808–233488 |
+| linear01 64 A2B10G10R10 | 5、25、64、128、191 | 55.322 | 148 / 89 | 32.632 | 99/714 | 231136–233660 |
+
+首次提交从渲染线程开始计时。每种格式三轮各取两个 120 帧 VSync 段的 238 个间隔，合并计算，不能推算触摸延迟或真实丢帧。单次启动差异不构成提速结论。bus01 格式 4、64 在交换链创建时失败，无可比帧时间。bus01 的 power37 显式拉回命令报 10106101，随后同进程实际恢复并完成绘制，不能据此认定该命令成功。未核对电源状态的 wake43 和采集中改动脚本造成缺图的 wake37 均排除。原始记录为 out/p2-gray 下的 f、resume、power 组，以及 out/p2-alloc/live 下的 steady、resume、wake 组。
+
+```bash
+export WITH_VULKAN=1 GRAY_RAMP=1 SHADER_DIR="$PWD/out/p2-present"
+bash tools/devprobe/build.sh
+# 按上文验签安装，使用未占用的输出目录。
+for mode in steady resume wake; do
+    for fmt in 37 4 64 43; do
+        x="$dir/$mode$fmt"
+        bash tools/graphics/present/capture.sh "$serial" "$x" "$mode" "$fmt" || exit 1
+        args=()
+        if [[ $mode != steady ]]; then args=(--"$mode"); fi
+        python3 tools/graphics/present/check.py --gray "${args[@]}" --format "$fmt" "$x" || exit 1
+    done
+done
+```
+
+### 重启后的扫描输出
+
+使用与 bus01 扫描实验相同的四图像 SCAN_IDS=1 包，SHA-256 为 c260d4d47de7e9ba7ad9e4c39c2dc7e3e95ec26faaf41744d490566de4eb9fcb。linear01 第二次启动中按 37、4、64、64、37、4、4、64、37 顺序运行。每轮测试应用从息屏开始，前台确认后采集，退出时停止测试应用并恢复息屏。每段只统计后 80 次提交范围，编号 480 必须实际出现在 DRM 扫描缓冲区。延迟是提交返回至读到编号的时间，受队列、合成和采样影响。下表仅统计 VSync 段，完整直接提交与 VSync 两组输出保存在 out/p2-alloc/scan/{37,4,64}.txt。原始基线在 out/p2-scan/{d,e,f}。
+
+| 系统与格式 | 编号数 | 更新间隔 P95 ms | 超过 25 ms | 延迟中位数 / P95 ms | 首次提交中位 ms | RSS 中位 KiB |
+|---|---:|---:|---:|---:|---:|---:|
+| bus01 37 | 472/480 | 19.882 | 8/466，1.72% | 53.518 / 85.654 | 62.967 | 237076 |
+| linear01 37 | 475/480 | 19.195 | 4/469，0.85% | 84.416 / 95.418 | 82.602 | 236876 |
+| linear01 4 | 471/480 | 22.491 | 9/465，1.94% | 74.546 / 102.495 | 55.642 | 237060 |
+| linear01 64 | 471/480 | 23.030 | 22/465，4.73% | 69.232 / 95.070 | 55.484 | 236664 |
+
+10 位格式最长更新间隔 50.821 ms，长间隔比例高于同版本 RGBA8。格式 37 的间隔 P95 略降，但首次提交和提交到观察编号的延迟上升。两批采集不在同一次启动，只有三轮，尚未证明变化由候选库引起。保留 RGBA8 默认格式，后续对照图像数及合成队列。扫描缓冲区仍是 8 位 RGBX，不能推断 10 位面板输出或 HDR。
+
+```bash
+# 卸载灰阶测试包后，按本文前面的四图像 SCAN_IDS=1 流程签装。
+# 每轮 i 为该格式独立的轮次序号，依上文顺序采集。
+bash tools/graphics/present/scan.sh "$serial" "$dir/$fmt-$i" short "$fmt"
+python3 tools/graphics/present/scan.py --format "$fmt" 4 "$dir/$fmt"-{1,2,3}
+```
+
+### 三图像对照
+
+同一启动 0203e741，继续使用 bus01 的 MIN_IMAGES=1 编号包，SHA-256 为 dfbb9711e6169d80355dc6f744c286ce7fc3c8aaf33e5d03372a49723b8d938d。采集顺序 37、64、64、37、37、64，追加一次 37。第 2 次格式 37 在最后一个直接提交段只有 73 个观察间隔，硬件计数增加 79，差 6 超过原阈值 5。保留原始失败记录，整轮不计入下表。三图像与四图像分批采样，未控制温度与时钟。
+
+| 格式 | VSync 编号数 | 更新间隔 P95 ms | 超过 25 ms | 延迟中位数 / P95 ms | 首次提交中位 ms | RSS 中位 KiB |
+|---|---:|---:|---:|---:|---:|---:|
+| 37 | 474/480 | 19.381 | 6/468，1.28% | 83.526 / 85.548 | 84.928 | 236844 |
+| 64 | 474/480 | 27.156 | 25/468，5.34% | 69.086 / 101.139 | 67.021 | 236460 |
+
+格式 64 在三图像时直接提交可读编号增至 475/480，但更新间隔 P95 增至 30.236 ms，VSync 也未见改善。保留四图像默认值。当前无法仅靠减少交换链图像数解决长帧问题。复测使用上一节的采集命令，分析时将图像数改为 3。
+
+```bash
+d=out/p2-alloc/min
+python3 tools/graphics/present/scan.py --format 37 3 "$d/37"-{1,3,4}
+python3 tools/graphics/present/scan.py --format 64 3 "$d/64"-{1,2,3}
+```
+
+### 视频回归
+
+第二次启动的四图像和三图像实验之间，按 [视频复测步骤](video-mfc.md#复测步骤) 安装同一 AVC 测试包，内嵌无声 1080p 片源 SHA-256 为 9a50768b536ed6ab720d9a1602687c2f81ee90d4e70d7f4524d639aad4f84453。服务 937 持有 /dev/video6，MFC 报 H264，七张截图色块序号 0、1、2、3、4、5、1，包含 Home 后拉回前台。应用 3805 的 RSS 为 194048–195208 KiB。前六次采样期间 MFC-0 中断增加 633，耗时 21.09 秒。停止后三秒硬件实例归零，服务释放设备。未验证音画同步、HEVC 或 HDR。
+
+日志位于 out/p2-alloc/avc、avc.stats、avc-release.log、end-live.log 与 gpu-end.log。两次启动观测中未见 GPU reset。首启宽泛关键词筛选曾命中 default 和 frequency cannot change，逐行检查没有报告 GPU 故障。收尾时 RenderService 981 未重启，HDC 正常、wlan0 up，测试包及临时采集目录均无残留，设备恢复息屏。

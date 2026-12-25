@@ -26,10 +26,15 @@ test -n "$id" && echo "$w"|grep -qx "Focus window: $id" || exit 1
 echo original=$p'
     if [[ "$mode" = wake ]]; then
         interrupt+='
+hidumper -s PowerManagerService -a "-s" |grep "Current State: AWAKE" || exit 1
 power-shell suspend
 sleep 2
+hidumper -s PowerManagerService -a "-s" |grep "Current State: SLEEP"
+slept=$?
 power-shell wakeup
 sleep 1
+test "$slept" = 0 || exit 1
+hidumper -s PowerManagerService -a "-s" |grep "Current State: AWAKE" || exit 1
 aa start -b org.panther.devprobe -a EntryAbility --ps probe present'
     else
         interrupt+='
@@ -42,6 +47,10 @@ phone 'aa force-stop org.panther.devprobe; power-shell wakeup; sleep 1; cat /pro
 '"$interrupt"'
 sleep 9; p=$(pidof org.panther.devprobe); echo pid=$p; test -n "$p" || exit 1; grep VmRSS /proc/$p/status; hilog -x -P "$p" -T DevPresent,DevProbe,DevLife,DevFormat' > "$out/render.log"
 tail -4 "$out/render.log"
+if [[ "$mode" == wake ]]; then
+    test "$(grep -c 'Current State: AWAKE' "$out/render.log")" = 2
+    test "$(grep -c 'Current State: SLEEP' "$out/render.log")" = 1
+fi
 grep -q "swap=1080x2292 format=$format images=$images" "$out/render.log"
 grep -q 'presented=480' "$out/render.log"
 focused() {

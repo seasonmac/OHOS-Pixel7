@@ -12,6 +12,11 @@ def need(condition, label):
         raise ValueError(label)
 
 
+def wake_states(text):
+    states = re.findall(r'^Current State: (\w+)\b', text, re.M)
+    need(states == ['AWAKE', 'SLEEP', 'AWAKE'], 'incomplete wake sequence')
+
+
 def resume(text, fmt=37, images=4):
     original, = re.findall(r'^original=(\d+)$', text, re.M)
     pid, = re.findall(r'^pid=(\d+)$', text, re.M)
@@ -79,6 +84,23 @@ def frame(data):
                      f'bad color at {col},{row}')
 
 
+def gray_ramp(data, fmt):
+    need(len(data) == 1080*2400*3, 'wrong capture resolution')
+    need(fmt in (4, 37, 43, 44, 50, 64), 'unsupported ramp format')
+    measured = []
+    for i, level in enumerate((.02, .10, .25, .50, .75)):
+        # All test levels are above the linear toe of the sRGB transfer curve.
+        encoded = 1.055 * level**(1/2.4) - .055 if fmt in (43, 50) else level
+        expected = round(encoded*255)
+        x = 140+200*i
+        values = [data[3*(row*1080+col)+c] for row in range(872, 888)
+                  for col in range(x-8, x+8) for c in range(3)]
+        measured.append(int(median(values)))
+        need(max(abs(v-expected) for v in values) <= 8,
+             f'gray {level}: expected {expected}, observed {min(values)}..{max(values)}')
+    return measured
+
+
 def stats(values):
     p95 = sorted(values)[math.ceil(0.95*len(values))-1]
     return dict(n=len(values), median_us=median(values), p95_us=p95, max_us=max(values),
@@ -86,18 +108,23 @@ def stats(values):
                 long_50ms=sum(v > 50000 for v in values))
 
 
-def main(paths, interrupted=False, fmt=37, images=4):
+def main(paths, interrupted=False, fmt=37, images=4, gray=False, wake=False):
     combined = [[], []]
     for path in paths:
         log = (path/'render.log').read_text()
         timeline = log
-        if interrupted:
+        if wake:
+            wake_states(log)
+        if interrupted or wake:
             timeline, ms = resume(log, fmt, images)
             print(path.name, 'show_to_first_return_ms', ms)
         period, first, groups = times(timeline, fmt, images)
         rss, = re.findall(r'^VmRSS:\s+(\d+) kB$', log, re.M)
-        frame(subprocess.check_output(['ffmpeg', '-v', 'error', '-i', path/'frame.jpeg',
-                                       '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-']))
+        data = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', path/'frame.jpeg',
+                                       '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'])
+        frame(data)
+        if gray:
+            print(path.name, 'gray', gray_ramp(data, fmt))
         print(path.name, 'period_ns', period, 'first_return_us', first, 'rss_kib', rss)
         for pool, block in zip(combined, groups):
             pool.extend(block)
@@ -110,7 +137,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--format', type=int, default=37)
     parser.add_argument("--images", type=int, choices=[3, 4], default=4)
+    parser.add_argument('--gray', action='store_true')
     parser.add_argument('--resume', action='store_true')
+    parser.add_argument('--wake', action='store_true', help='verify power states and resume')
     parser.add_argument('paths', type=Path, nargs='+')
     args = parser.parse_args()
-    main(args.paths, args.resume, args.format, args.images)
+    main(args.paths, args.resume, args.format, args.images, args.gray, args.wake)

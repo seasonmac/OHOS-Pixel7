@@ -24,6 +24,13 @@ class PresentTest(unittest.TestCase):
             times(triple)
         ten_bit = text.replace('format=37', 'format=64')
         self.assertEqual(times(ten_bit, 64), (period, first, groups))
+        from tools.graphics.present.scan import parse
+        scan = ten_bit + line('epoch_us=1000') + 'focused\nVmRSS: 100 kB\n'
+        scan += ''.join(f'scan {int(t)+1500} {n} 100 30 {n}\n' for n, t in enumerate(stamps, 1))
+        scan += 'DONE\n'
+        self.assertEqual(parse(scan, 4, 64)[1:], (100, first, period))
+        with self.assertRaises(ValueError):
+            parse(scan, 4, 37)
         with self.assertRaises(ValueError):
             times(ten_bit)
         with self.assertRaises(ValueError):
@@ -80,3 +87,28 @@ class ScanTest(unittest.TestCase):
                 segments(bad,returns)
         with self.assertRaises(ValueError):
             segments(rows,[v+51000 for v in returns])
+
+
+class GrayRampTest(unittest.TestCase):
+    def test_wake_requires_actual_power_states(self):
+        from tools.graphics.present.check import wake_states
+        log = 'Current State: AWAKE  Reason: 34\nCurrent State: SLEEP\nCurrent State: AWAKE\n'
+        wake_states(log)
+        for bad in [log.replace('SLEEP', 'AWAKE'), log + log, 'SuspendDevice is called']:
+            with self.assertRaises(ValueError):
+                wake_states(bad)
+
+    def test_distinguish_srgb_from_unorm(self):
+        from tools.graphics.present.check import gray_ramp
+        data = bytearray(1080*2400*3)
+        for fmt, wrong, codes in [(37, 43, [5, 26, 64, 128, 191]), (43, 37, [39, 89, 137, 188, 225])]:
+            for i, value in enumerate(codes):
+                for y in range(872, 888):
+                    start = (1080*y + 132 + 200*i)*3
+                    data[start:start+48] = bytes([value])*48
+            self.assertEqual(gray_ramp(data, fmt), codes)
+            with self.assertRaisesRegex(ValueError, 'gray'):
+                gray_ramp(data, wrong)
+            data[(1080*881+141)*3+2] = 255
+            with self.assertRaisesRegex(ValueError, 'gray'):
+                gray_ramp(data, fmt)

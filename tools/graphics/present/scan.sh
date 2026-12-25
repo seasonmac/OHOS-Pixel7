@@ -9,6 +9,8 @@ case "$mode" in
     pilot|soak) sample=1 ;;
     *) exit 2 ;;
 esac
+format=${4:-37}
+case "$format:$mode" in 37:*|4:short|43:short|64:short) ;; *) exit 2 ;; esac
 events=${IJK_PANEL_EVENTS:-0}
 case "$events:$mode" in 0:*|1:ijk) ;; *) exit 2 ;; esac
 panel=${IJK_PANEL_MODE:-0}
@@ -38,6 +40,7 @@ if [[ $panel != 0 ]]; then
 fi
 phone "cd $dir && chmod 700 scan || exit 1
 panel=$panel
+format=$format
 mode=$mode
 $(cat "$(dirname "$0")/soak-device.sh")
 $(cat "$(dirname "$0")/$script")" >"$out/run.log"

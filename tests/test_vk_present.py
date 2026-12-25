@@ -98,6 +98,18 @@ class GrayRampTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 wake_states(bad)
 
+    def test_swipe_preserves_window_without_launch(self):
+        from tools.graphics.present.check import wake_states
+        log = ('start ability successfully.\noriginal=17\nCurrent State: AWAKE\n'
+               'Current State: SLEEP\nCurrent State: AWAKE\n'
+               'swipe_from=2 original_window=182\nNo Error\nswipe_to=182\n')
+        wake_states(log, swipe=True)
+        for invalid in [log.replace('swipe_to=182', 'swipe_to=183'), log.replace('from=2', 'from=182'),
+                        log.replace('No Error', 'failed'), log + 'start ability successfully.\n',
+                        log + 'Error Code:10106101\n', log.replace('SLEEP', 'AWAKE')]:
+            with self.assertRaises(ValueError):
+                wake_states(invalid, swipe=True)
+
     def test_distinguish_srgb_from_unorm(self):
         from tools.graphics.present.check import gray_ramp
         data = bytearray(1080*2400*3)

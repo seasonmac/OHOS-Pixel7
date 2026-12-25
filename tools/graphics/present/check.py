@@ -12,9 +12,17 @@ def need(condition, label):
         raise ValueError(label)
 
 
-def wake_states(text):
+def wake_states(text, swipe=False):
     states = re.findall(r'^Current State: (\w+)\b', text, re.M)
     need(states == ['AWAKE', 'SLEEP', 'AWAKE'], 'incomplete wake sequence')
+
+    if swipe:
+        (lock, original, restored), = re.findall(r'^swipe_from=(\d+) original_window=(\d+)\nNo Error\nswipe_to=(\d+)$', text, re.M)
+        need(lock != original == restored, 'swipe did not return to original window')
+        need(text.rindex('Current State: AWAKE') < text.index('swipe_from=') and
+             text.count('start ability successfully.') == 1 and
+             'start ability' not in text.split('original=', 1)[-1] and 'Error Code:' not in text,
+             'unexpected launch during swipe')
 
 
 def resume(text, fmt=37, images=4):
@@ -108,14 +116,14 @@ def stats(values):
                 long_50ms=sum(v > 50000 for v in values))
 
 
-def main(paths, interrupted=False, fmt=37, images=4, gray=False, wake=False):
+def main(paths, interrupted=False, fmt=37, images=4, gray=False, wake=False, swipe=False):
     combined = [[], []]
     for path in paths:
         log = (path/'render.log').read_text()
         timeline = log
-        if wake:
-            wake_states(log)
-        if interrupted or wake:
+        if wake or swipe:
+            wake_states(log, swipe)
+        if interrupted or wake or swipe:
             timeline, ms = resume(log, fmt, images)
             print(path.name, 'show_to_first_return_ms', ms)
         period, first, groups = times(timeline, fmt, images)
@@ -140,6 +148,7 @@ if __name__ == '__main__':
     parser.add_argument('--gray', action='store_true')
     parser.add_argument('--resume', action='store_true')
     parser.add_argument('--wake', action='store_true', help='verify power states and resume')
+    parser.add_argument('--swipe', action='store_true', help='require lock screen swipe without relaunch')
     parser.add_argument('paths', type=Path, nargs='+')
     args = parser.parse_args()
-    main(args.paths, args.resume, args.format, args.images, args.gray, args.wake)
+    main(args.paths, args.resume, args.format, args.images, args.gray, args.wake, args.swipe)

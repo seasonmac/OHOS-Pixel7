@@ -345,3 +345,26 @@ python3 tools/graphics/present/scan.py --format 64 3 "$d/64"-{1,2,3}
 第二次启动的四图像和三图像实验之间，按 [视频复测步骤](video-mfc.md#复测步骤) 安装同一 AVC 测试包，内嵌无声 1080p 片源 SHA-256 为 9a50768b536ed6ab720d9a1602687c2f81ee90d4e70d7f4524d639aad4f84453。服务 937 持有 /dev/video6，MFC 报 H264，七张截图色块序号 0、1、2、3、4、5、1，包含 Home 后拉回前台。应用 3805 的 RSS 为 194048–195208 KiB。前六次采样期间 MFC-0 中断增加 633，耗时 21.09 秒。停止后三秒硬件实例归零，服务释放设备。未验证音画同步、HEVC 或 HDR。
 
 日志位于 out/p2-alloc/avc、avc.stats、avc-release.log、end-live.log 与 gpu-end.log。两次启动观测中未见 GPU reset。首启宽泛关键词筛选曾命中 default 和 frequency cannot change，逐行检查没有报告 GPU 故障。收尾时 RenderService 981 未重启，HDC 正常、wlan0 up，测试包及临时采集目录均无残留，设备恢复息屏。
+
+## hdr01 锁屏上滑恢复
+
+2026-12-25，Pixel 7 panther，OHOS 7.0.0.39，6.1.162，启动 e9782723。沿用 linear01 四图像灰阶包（SHA-256 前缀 dd9d690a），同一 hdr01 系统，未修改调度。首次按 37、4、64、43 顺序，卸载重装后按 64、37、37、64 顺序。日志和末帧截图位于 out/p2-vkswipe/f<格式>，重复轮后缀 b、c。按上节安装测试包，确认设备息屏，使用新目录。
+
+```bash
+for fmt in 37 4 64 43; do
+    d=out/p2-vkswipe/f$fmt
+    bash tools/graphics/present/capture.sh "$serial" "$d" swipe "$fmt" || exit 1
+    python3 tools/graphics/present/check.py --swipe --gray --format "$fmt" "$d" || exit 1
+done
+```
+
+8/8 轮在首次绘制超过 120 帧后息屏，唤醒确认锁屏获焦，通过 uitest 上滑回到原窗口。每轮同一进程内观察到 hide、released、show、重新创建交换链，从第 1 帧重新计数，提交 480 帧。末帧五色区及五档灰阶全部通过。没有再次启动 Ability。结果仅覆盖手势返回及末帧截图，不能排除过渡期间短暂黑屏。
+
+| 格式 | show 至首次提交返回 ms | FIFO+VSync 间隔 P95 ms | 超过 25 ms | RSS KiB |
+|---|---|---:|---:|---:|
+| 37 RGBA8 | 56 / 70 / 59 | 20.080 | 0/714 | 233264–233872 |
+| 4 RGB565 | 51 | 21.511 | 6/238 | 233908 |
+| 64 A2B10G10R10 SDR | 80 / 82 / 64 | 34.236 | 155/714 | 233824–234028 |
+| 43 sRGB | 77 | 19.061 | 0/238 | 233680 |
+
+10 位 SDR 每轮超过 25 ms 的提交间隔依次为 42、40、73 个，合计 21.71%，最长 75.041 ms。RGBA8 三轮均无超过 25 ms 的间隔。提交返回时间无法证明物理呈现帧率或 HDR 输出。下一步重点比对两条格式路径中等待图像与合成耗时。卸载后息屏，hdcd 1071、render_service 1038、composer_host 913 未变，未见新增测试应用崩溃或 GPU reset。

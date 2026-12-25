@@ -13,7 +13,7 @@ case "$format:$space" in
 esac
 [[ "$images" = 3 || "$images" = 4 || ( "$images" = 5 && "$space" = hlg5 ) ]] || exit 2
 [[ "$format" =~ ^(4|37|43|44|50|58|64|97)$ ]] || exit 2
-[[ "$mode" = steady || "$mode" = resume || "$mode" = wake ]] || exit 2
+[[ "$mode" = steady || "$mode" = resume || "$mode" = wake || "$mode" = swipe ]] || exit 2
 mkdir "$out"
 phone() { hdc -t "$target" shell "$1"; }
 test "$(phone 'param get ohos.boot.hardware'|tr -d '[:space:]')" = panther
@@ -103,7 +103,7 @@ w=$(hidumper -s WindowManagerService -a "-a")
 id=$(echo "$w" |grep -E "^devprobe0 +0 +$p " |sed -E "s/^devprobe0 +0 +[0-9]+ +([0-9]+) .*/\\1/")
 test -n "$id" && echo "$w"|grep -qx "Focus window: $id" || exit 1
 echo original=$p'
-    if [[ "$mode" = wake ]]; then
+    if [[ "$mode" = wake || "$mode" = swipe ]]; then
         interrupt+='
 hidumper -s PowerManagerService -a "-s" |grep "Current State: AWAKE" || exit 1
 power-shell suspend
@@ -114,7 +114,20 @@ power-shell wakeup
 sleep 1
 test "$slept" = 0 || exit 1
 hidumper -s PowerManagerService -a "-s" |grep "Current State: AWAKE" || exit 1
-aa start -b org.panther.devprobe -a EntryAbility --ps probe present'
+'
+        if [[ "$mode" = swipe ]]; then
+            interrupt+='w=$(hidumper -s WindowManagerService -a "-a")
+lock=$(echo "$w" |sed -nE "s/^ScreenLockWindow +0 +[0-9]+ +([0-9]+) .*/\\1/p")
+test -n "$lock" && echo "$w" |grep -qx "Focus window: $lock" || exit 1
+echo swipe_from=$lock original_window=$id
+uitest uiInput swipe 540 1900 540 550 1500 |grep -x "No Error" || exit 1
+sleep 1
+w=$(hidumper -s WindowManagerService -a "-a")
+echo "$w" |grep -Eq "^devprobe0 +0 +$p +$id " && echo "$w" |grep -qx "Focus window: $id" || exit 1
+echo swipe_to=$id'
+        else
+            interrupt+='aa start -b org.panther.devprobe -a EntryAbility --ps probe present'
+        fi
     else
         interrupt+='
 uitest uiInput keyEvent Home
@@ -138,7 +151,7 @@ if [[ ${PACE_SAMPLE:-0} == 1 ]]; then
     grep -qx "FLOOR $floor" "$out/render.log"
     if [[ "$floor" == 400000 ]]; then grep -qx 'RESTORED 202000' "$out/render.log"; fi
 fi
-if [[ "$mode" == wake ]]; then
+if [[ "$mode" == wake || "$mode" == swipe ]]; then
     test "$(grep -c 'Current State: AWAKE' "$out/render.log")" = 2
     test "$(grep -c 'Current State: SLEEP' "$out/render.log")" = 1
 fi

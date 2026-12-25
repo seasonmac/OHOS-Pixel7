@@ -10,6 +10,22 @@ export PATH="$studio/tools/node/bin:$JAVA_HOME/bin:$studio/tools/ohpm/bin:$PATH"
 work=$(mktemp -d /private/tmp/devprobe.XXXXXXXX)
 echo "$work"
 cp -R app "$work/"
+if [[ ${WITH_SPEAKER:-0} == 1 ]]; then
+  [[ ${WITH_NETWORK:-0} == 0 && ${WITH_MIC:-0} == 0 && ${PERIPHERAL_STATUS:-0} == 0 && ${HAPTIC_PRESETS:-0} == 0 && ${CAMERA_LIST:-0} == 0 && ${WITH_BLE:-0} == 0 && ${WITH_VULKAN:-0} == 0 && -z ${VIDEO_CLIP:-} ]] || exit 2
+  main="$work/app/entry/src/main"
+  cp "$src/../audio/Speaker.ets" "$main/ets/pages/Index.ets"
+  python3 - "$main/module.json5" <<'PYTHON'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+manifest = json.loads(p.read_text())
+del manifest['module']['requestPermissions']
+p.write_text(json.dumps(manifest))
+profile = p.parents[3]/'build-profile.json5'
+project = json.loads(profile.read_text())
+project['app']['products'][0]['compatibleSdkVersion'] = 20
+profile.write_text(json.dumps(project))
+PYTHON
+fi
 if [[ ${WITH_NETWORK:-0} == 1 ]]; then
   [[ ${WITH_MIC:-0} == 0 && ${PERIPHERAL_STATUS:-0} == 0 && ${HAPTIC_PRESETS:-0} == 0 && ${CAMERA_LIST:-0} == 0 && ${WITH_BLE:-0} == 0 && ${WITH_VULKAN:-0} == 0 && -z ${VIDEO_CLIP:-} ]] || exit 2
   sed -i '' -e 's/permission.GYROSCOPE/permission.INTERNET/' \

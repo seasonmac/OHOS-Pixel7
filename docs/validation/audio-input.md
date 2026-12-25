@@ -164,3 +164,30 @@ sh tools/audio/routes.sh "$SERIAL" | grep -E 'AMP Enable =|BUILDIN MIC POWER STA
 - EP6 Playback 与 TDM_0_RX 空闲时也为 On。四轮均看到两侧 AMP Enable、DAPM Main AMP 和 SPK 同步经历关、开、开、关。Digital PCM Volume 读数为 0、625、625、0，AMP PCM Gain 保持 17。这些数值仅为当前适配器的回归基线。
 - 两侧 DSP1 Firmware 为 Protection，CSPL_ENABLE 与 CAL_SET_STATUS 为 1。CSPL_ERRORNO、过温、过冲与异常静音读数均为 0。内置麦克风电源、EP1 输入开关与 INTERNAL_MIC_TX 均关闭。
 - idle.log 再次确认双侧关闭。end.log 中 audio_host 900、audio_server 539、hdcd 1071 保持，Wi-Fi 在线、手机休眠，未见临时目录残留。tests.log 记录回归结果。
+
+## hdr01 普通 HAP 流音量与暂停
+
+2026-12-25，panther，OpenHarmony 7.0.0.39、6.1.162，启动 e9782723。SDK 23，兼容 API 20，DevProbe 无申请权限。签名 HAP SHA-256 为 `32ff838c3ef413b8dfa60d88ac4aa48f9bcec4e3252b3bd7b545120534eee3b7`。在没有其他音频流、测试包未安装且手机息屏时运行。
+
+```sh
+export WITH_SPEAKER=1
+bash tools/devprobe/build.sh
+# UNSIGNED 为上一条输出末行
+bash tools/devprobe/sdk-sign.sh "$UNSIGNED"
+# SIGNED 为签名输出末行，使用新结果目录
+bash tools/audio/speaker-hap.sh "$SERIAL" "$SIGNED" out/speaker-hap
+python3 tools/audio/speaker_hap.py out/speaker-hap
+```
+
+每轮重启应用，写入 48 kHz 双声道全零 S16LE，检查输出设备、流音量、系统媒体音量、状态、回调帧数、欠载和两侧 DAPM。**八轮应用侧控制和释放通过**。均只有一个输出设备 SPEAKER，流音量从 0.25 调到 0，暂停、恢复后仍为 0，再调到 0.5。系统媒体音量在所有检查点均为 10。暂停稳定后两次读数间隔至少一秒，帧数不变，恢复后继续增长。功放最终关闭。未验证声压、静音实际效果和音质。
+
+| 停止方式 | 轮次 | 最后一次运行读数至停止读数 ms | 停止后欠载计数 | 框架日志 |
+|---|---|---|---|---|
+| 直接停止 | 1、4、6、7 | 280、259、249、214 | 均为 2 | 四次排空成功 |
+| 先暂停再停止 | 2、3、5、8 | 96、100、102、79 | 均为 0 | 四次排空均报 Illegal state:5 |
+
+所有运行和暂停检查点欠载均为 0。计时包含 ArkTS 调度和日志开销。两组排空语义不同，不能将提前暂停作为无损修复。无法从计数推断可闻卡顿。原系统停止阶段问题仍未通过。
+
+源码中 RendererInClientInner::StopAudioStream 对普通流持有写锁后调用 DrainAudioStreamInner(true)，后者只接受 RUNNING。暂停时返回失败，调用者继续停止。服务器 renderer_in_client_public.cpp 的 SHA-256 为 `342a0f4006d08190ccf3816cd187591fb5bd89cead743da5d5bd7ab8f896431c`。[候选补丁](../../ports/phone/audio/paused-stop.patch) 仅在 RUNNING 时调用排空，保留原锁和运行态行为，未改欠载统计。已用 patch -F0 -p1 在本机源码副本验证，模拟测试覆盖三种状态与静态、卸载播放标志组合。尚未编译系统库或上机，未加入默认构建。后续需复测暂停停止不再报错，并独立定位直接停止时欠载增长。
+
+本机 out/p1-speaker/hap2/run2 含八份编号日志、before.log、after.log、remove.log 和 end.log。audio_server 539、audio_host 900、hdcd 1071 保持，未见新 DevProbe 崩溃，包已卸载，双侧数字音量及功放均为 0，麦克风关闭，Wi-Fi 在线，手机休眠。run1 为四轮预试，未计入表中。

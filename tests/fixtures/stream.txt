@@ -1,0 +1,66 @@
+force stop process successfully.
+WakeupDevice is called
+11111111-2222-3333-4444-555555555555
+539 900
+start ability successfully.
+PID 19963
+5953.67
+SPK: On  in 14 out 1
+R SPK: On  in 14 out 1
+5954.76
+SPK: On  in 14 out 1
+R SPK: On  in 14 out 1
+5955.86
+SPK: On  in 14 out 1
+R SPK: On  in 14 out 1
+5956.95
+SPK: On  in 14 out 1
+R SPK: On  in 14 out 1
+5958.01
+SPK: On  in 14 out 1
+R SPK: On  in 14 out 1
+5959.08
+SPK: On  in 14 out 1
+R SPK: On  in 14 out 1
+5960.14
+SPK: On  in 14 out 1
+R SPK: On  in 14 out 1
+5961.21
+SPK: On  in 14 out 1
+R SPK: On  in 14 out 1
+5962.27
+SPK: On  in 14 out 1
+R SPK: On  in 14 out 1
+5963.32
+SPK: On  in 14 out 1
+R SPK: On  in 14 out 1
+5964.37
+SPK: Off  in 0 out 1
+R SPK: Off  in 0 out 1
+5965.44
+SPK: Off  in 0 out 1
+R SPK: Off  in 0 out 1
+5966.51
+SPK: Off  in 0 out 1
+R SPK: Off  in 0 out 1
+5967.58
+SPK: Off  in 0 out 1
+R SPK: Off  in 0 out 1
+12-25 12:48:32.026 19963 19963 I A01200/DevSpeaker: before=10
+12-25 12:48:33.682 19963 19963 I A01200/DevSpeaker: outputs=1 type=2
+12-25 12:48:33.684 19963 19963 I A01200/DevSpeaker: low state=2 frames=84702 volume=0.25 media=10 drops=0
+12-25 12:48:34.933 19963 19963 I A01200/DevSpeaker: mute state=2 frames=142656 volume=0 media=10 drops=0
+12-25 12:48:34.971 19963 20112 I C02b83/RendererInClientInnerPublic: [PauseAudioStream]Pause SUCCESS, sessionId 100012, uid 20010000, mode RENDER_MODE_CALLBACK
+12-25 12:48:35.384 19963 19963 I A01200/DevSpeaker: pause state=5 frames=147114 volume=0 media=10 drops=0
+12-25 12:48:36.495 19963 19963 I A01200/DevSpeaker: held state=5 frames=147114 volume=0 media=10 drops=0
+12-25 12:48:37.738 19963 19963 I A01200/DevSpeaker: resume state=2 frames=205068 volume=0 media=10 drops=0
+12-25 12:48:39.384 19963 19963 I A01200/DevSpeaker: half state=2 frames=280854 volume=0.5 media=10 drops=0
+12-25 12:48:39.424 19963 20111 I C02b83/RendererInClientInnerPublic: [PauseAudioStream]Pause SUCCESS, sessionId 100012, uid 20010000, mode RENDER_MODE_CALLBACK
+12-25 12:48:39.438 19963 19963 I A01200/DevSpeaker: quiesce state=5 frames=285312 volume=0.5 media=10 drops=0
+12-25 12:48:39.440 19963 20112 I C02b83/RendererInClientInnerPublic: [StopAudioStream]Stop begin for sessionId 100012 uid: 20010000
+12-25 12:48:39.440 19963 20112 E C02b83/RendererInClientInner: [DrainAudioStreamInner]Drain failed. Illegal state:5
+12-25 12:48:39.455 19963 20112 I C02b83/RendererInClientInnerPublic: [StopAudioStream]Stop SUCCESS, sessionId: 100012, uid: 20010000, volume data counts: -85
+12-25 12:48:39.480 19963 19963 I A01200/DevSpeaker: stop state=3 frames=285312 volume=0.5 media=10 drops=0
+12-25 12:48:39.504 19963 19963 I A01200/DevSpeaker: released media=10
+539 900
+19963

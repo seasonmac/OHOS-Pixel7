@@ -7,7 +7,9 @@ export default class EntryAbility extends UIAbility {
   private page: string = 'pages/Index'
 
   onCreate(want: Want): void {
-    if (want.parameters?.probe === 'cpu') {
+    if (want.parameters?.probe === 'speakerPause') {
+      AppStorage.setOrCreate<boolean>('pauseBeforeStop', true)
+    } else if (want.parameters?.probe === 'cpu') {
       AppStorage.setOrCreate<boolean>('cpuProbe', true)
     } else if (want.parameters?.probe === 'pausedCpu') {
       AppStorage.setOrCreate<boolean>('pausedCpu', true)

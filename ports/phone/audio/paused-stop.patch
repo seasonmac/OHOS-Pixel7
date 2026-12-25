@@ -1,0 +1,13 @@
+--- a/foundation/multimedia/audio_framework/services/audio_service/client/src/renderer_in_client_public.cpp
++++ b/foundation/multimedia/audio_framework/services/audio_service/client/src/renderer_in_client_public.cpp
+@@ -1426,6 +1426,9 @@ bool RendererInClientInner::StopAudioStream()
+     std::unique_lock<std::mutex> statusLock(statusMutex_);
+     std::unique_lock<std::mutex> lock(writeMutex_, std::defer_lock);
+     if (!offloadEnable_ && !rendererInfo_.isStatic) {
+         lock.lock();
+-        DrainAudioStreamInner(true);
++        // A paused stream can stop, but only a running stream can drain.
++        if (state_ == RUNNING) {
++            DrainAudioStreamInner(true);
++        }
+     }

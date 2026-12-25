@@ -44,11 +44,15 @@ static bool running;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t finished = PTHREAD_COND_INITIALIZER;
 static sem_t tick;
+#if PACE_PROBE
+#include "pacing.h"
+#else
 static void signalFrame(long long stamp, void *data) {
   (void)stamp;
   (void)data;
   sem_post(&tick);
 }
+#endif
 static struct {
   void *window;
   uint32_t width, height;
@@ -335,6 +339,11 @@ static void *render(void *unused) {
   uint64_t times[480];
   for (uint32_t j = 0; j < 480; j++) {
 #endif
+    uint32_t i;
+#if PACE_PROBE
+    timings[j].begin = now();
+    bool acquiredFirst = false;
+#endif
     // Ordinary scans alternate policies. Continuous and A/V runs pace every frame.
 #if !VK_SOAK && !AV_CLOCK
     if (j >= 120 && j < 360)
@@ -343,7 +352,16 @@ static void *render(void *unused) {
       struct timespec deadline;
       CHECK(clock_gettime(CLOCK_REALTIME, &deadline));
       deadline.tv_sec++;
-#if !AV_CLOCK || AUDIO_OVERLAP
+#if PACE_PROBE
+      if (pacing != NEXT_TICK || j == 120)
+        CHECK(requestTick(vs));
+      if (pacing == ACQUIRE_FIRST) {
+        uint64_t t = now();
+        CHECK(vkAcquireNextImageKHR(d, chain, 2000000000ULL, ready, 0, &i));
+        timings[j].acquireUs = now() - t;
+        acquiredFirst = true;
+      }
+#elif !AV_CLOCK || AUDIO_OVERLAP
       CHECK(OH_NativeVSync_RequestFrame(vs, signalFrame, NULL));
 #endif
 #if AV_CLOCK
@@ -360,8 +378,20 @@ static void *render(void *unused) {
     }
     if (atomic_load(&stop))
       goto done;
-    uint32_t i;
-    CHECK(vkAcquireNextImageKHR(d, chain, 2000000000ULL, ready, 0, &i));
+#if PACE_PROBE
+    if (pacing == NEXT_TICK && j >= 120 && j < 359)
+      CHECK(requestTick(vs));
+    timings[j].ticked = now();
+    if (!acquiredFirst)
+#endif
+    {
+      CHECK(vkAcquireNextImageKHR(d, chain, 2000000000ULL, ready, 0, &i));
+    }
+#if PACE_PROBE
+    timings[j].acquired = now();
+    if (!acquiredFirst)
+      timings[j].acquireUs = timings[j].acquired - timings[j].ticked;
+#endif
     CHECK(vkResetCommandBuffer(cmd, 0));
     VkCommandBufferBeginInfo begin = {S(COMMAND_BUFFER_BEGIN_INFO)};
     CHECK(vkBeginCommandBuffer(cmd, &begin));
@@ -415,6 +445,9 @@ static void *render(void *unused) {
                            .signalSemaphoreCount = 1,
                            .pSignalSemaphores = &rendered[i]};
     CHECK(vkQueueSubmit(queue, 1, &submit, fence));
+#if PACE_PROBE
+    timings[j].submitted = now();
+#endif
     VkPresentInfoKHR present = {S(PRESENT_INFO_KHR),
                                 .waitSemaphoreCount = 1,
                                 .pWaitSemaphores = &rendered[i],
@@ -446,6 +479,9 @@ static void *render(void *unused) {
     }
 #else
     times[j] = now() - start;
+#if PACE_PROBE
+    timings[j].returned = times[j] + start;
+#endif
 #if AV_CLOCK
     if ((j+1) % 12 == 0 && j >= AUDIO_DELAY_FRAMES+5)
       CHECK(readClock(&audio, j+1));
@@ -498,6 +534,9 @@ static void *render(void *unused) {
     }
     LOG("us[%{public}d]=%{public}s", i, buf);
   }
+#if PACE_PROBE
+  reportTiming();
+#endif
   LOG("presented=480 period=%{public}lld", period);
 #endif
   pthread_mutex_lock(&lock);
@@ -507,6 +546,9 @@ static void *render(void *unused) {
 done:
 #if AV_CLOCK
   if (releaseClock(&audio)) LOG("audio_release_error");
+#endif
+#if PACE_PROBE
+  retireTick();
 #endif
   if (vs)
     OH_NativeVSync_Destroy(vs);
@@ -578,6 +620,12 @@ static void createSurface(OH_NativeXComponent *c, void *w) {
   uint64_t length = sizeof(id);
   if (OH_NativeXComponent_GetXComponentId(c, id, &length) != 0)
     return;
+#if PACE_PROBE
+  pacing = !strcmp(id, "vkSurface64hlgNext") ? NEXT_TICK :
+           !strcmp(id, "vkSurface64hlgAcquire") ? ACQUIRE_FIRST : NORMAL;
+  if (pacing != NORMAL)
+    id[sizeof("vkSurface64hlg") - 1] = 0;
+#endif
   const VkFormat allowed[] = {
       VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB,
       VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_B8G8R8A8_SRGB,

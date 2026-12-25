@@ -8,7 +8,7 @@ format=${4:-37}
 images=${5:-4}
 space=${6:-}
 case "$format:$space" in
-    *:|64:sdr|64:pq|64:hlg) ;;
+    *:|64:sdr|64:pq|64:hlg|64:hlgNext|64:hlgAcquire) ;;
     *) exit 2 ;;
 esac
 [[ "$images" = 3 || "$images" = 4 ]] || exit 2
@@ -17,6 +17,17 @@ esac
 mkdir "$out"
 phone() { hdc -t "$target" shell "$1"; }
 test "$(phone 'param get ohos.boot.hardware'|tr -d '[:space:]')" = panther
+observe='sleep 9'
+if [[ ${PACE_SAMPLE:-0} == 1 ]]; then
+    floor=${PACE_FLOOR:-202000}
+    [[ "$floor" == 202000 || "$floor" == 400000 ]] || exit 2
+    panel=${PACE_PANEL:-0}
+    [[ "$panel" == 0 || "$panel" == 1 ]] || exit 2
+    observe="panel=$panel
+floor=$floor
+$(cat "$(dirname "$0")/gpu-sample.sh")
+test \$? = 0 || exit 1"
+fi
 interrupt=''
 delay=2
 if [[ "$images" == 3 ]]; then delay=3; fi
@@ -56,15 +67,20 @@ aa start -b org.panther.devprobe -a EntryAbility --ps probe present'
 fi
 phone 'aa force-stop org.panther.devprobe; power-shell wakeup; sleep 1; cat /proc/sys/kernel/random/boot_id; aa start -b org.panther.devprobe -a EntryAbility --ps probe present --ps pixelFormat '"$format$space"'
 '"$interrupt"'
-sleep 9; p=$(pidof org.panther.devprobe); echo pid=$p; test -n "$p" || exit 1
+'"$observe"'
+p=$(pidof org.panther.devprobe); echo pid=$p; test -n "$p" || exit 1
 tries=0
 until hilog -x -P "$p" -T DevPresent |grep -q "presented=480"; do
     tries=$((tries+1))
     test "$tries" -le 12 && test "$(pidof org.panther.devprobe)" = "$p" || exit 1
     sleep 0.25
 done
-grep VmRSS /proc/$p/status; hilog -x -P "$p" -T DevPresent,DevProbe,DevLife,DevFormat,DevHDR' > "$out/render.log"
+grep VmRSS /proc/$p/status; hilog -x -P "$p" -T DevPresent,DevProbe,DevLife,DevFormat,DevHDR,DevPace' > "$out/render.log"
 tail -4 "$out/render.log"
+if [[ ${PACE_SAMPLE:-0} == 1 ]]; then
+    grep -qx "FLOOR $floor" "$out/render.log"
+    if [[ "$floor" == 400000 ]]; then grep -qx 'RESTORED 202000' "$out/render.log"; fi
+fi
 if [[ "$mode" == wake ]]; then
     test "$(grep -c 'Current State: AWAKE' "$out/render.log")" = 2
     test "$(grep -c 'Current State: SLEEP' "$out/render.log")" = 1

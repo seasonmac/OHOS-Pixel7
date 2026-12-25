@@ -23,11 +23,15 @@ mkdir -p "$out/libs/arm64-v8a"
 tmp=$(mktemp -d)
 trap 'rm -f "$tmp"/{vert,frag}.inc "$tmp/hdr.o"; rmdir "$tmp"' EXIT
 hdr=()
+if [[ ${PACE_PROBE:-0} == 1 ]]; then
+  [[ ${HDR_PROBE:-0} == 1 && ${AV_CLOCK:-0} == 0 && ${MIN_IMAGES:-0} == 0 ]] || exit 2
+  hdr=(-DPACE_PROBE=1)
+fi
 if [[ ${HDR_PROBE:-0} == 1 ]]; then
   [[ ${SCAN_IDS:-0} == 0 && ${GRAY_RAMP:-0} == 0 && ${VK_SOAK:-0} == 0 ]] || exit 2
   "$sdk/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" \
     -O2 -fPIC -std=c++17 -Wall -Wextra -Werror -c hdr_buffer.cpp -o "$tmp/hdr.o"
-  hdr=(-DHDR_PROBE=1 "$tmp/hdr.o" -lnative_window -lnative_buffer -lc++_static -lc++abi)
+  hdr+=(-DHDR_PROBE=1 "$tmp/hdr.o" -lnative_window -lnative_buffer -lc++_static -lc++abi)
 fi
 for shader in vert frag; do
   if [[ -n ${SHADER_DIR:-} ]]; then

@@ -1,4 +1,5 @@
 // Run against a fresh DevProbe started with aa start -D and two HDC forwards.
+import {dispatch} from './dispatch.mjs'
 import {createRequire, SourceMap} from 'node:module'
 import {readFileSync,writeFileSync} from 'node:fs'
 import {execFileSync} from 'node:child_process'
@@ -23,6 +24,8 @@ assert(ets.split('\n')[source.originalLine].includes('this.taps++'))
 console.log('Index.ets',source.originalLine+1,'Index.ts',line+1)
 const profilePath=process.env.CPU_PROFILE
 const pausedProfile=profilePath && process.env.ARK_PAUSED_PROFILE==='1'
+const interrupt=process.env.ARK_INTERRUPT_PROFILE==='1'
+if(interrupt) assert(pausedProfile)
 const checksum=pausedProfile ? 'cpu done 81796' : 'cpu done 71743'
 const sockets=[]
 function connect(port) {
@@ -50,6 +53,17 @@ async function run() {
    debug.send(JSON.stringify({id,method,params}))
   })
  }
+ async function checkDispatch(method,requireOwner) {
+  const ack=call(method)
+  const id=next
+  const result=await ack
+  const log=shell('hilog -x -P '+pid+' |grep -E "WsServer OnMessage:|ProtocolHandler::SendResponse:"')
+  const {socket,responder}=dispatch(log,pid,id,method)
+  console.log(method,'id',id,'socket',socket,'response',responder)
+  if(requireOwner) assert.equal(responder,pid,'VM thread did not take ownership')
+  return result
+ }
+ let armed=false
  let indexId, bound=false, clicked=false, failed=false
  let done,fail
  let capture=false
@@ -67,6 +81,7 @@ async function run() {
     return
    }
    if(method==='Debugger.scriptParsed' && params.url.endsWith('/pages/Index.ts')) {
+    if(interrupt) { bound=true; return }
     indexId=params.scriptId
     const result=await call('Debugger.setBreakpointByUrl',{url:params.url,lineNumber:line,columnNumber:0})
     console.log('bound',JSON.stringify(result))
@@ -76,18 +91,23 @@ async function run() {
    if(method==='Debugger.paused') {
     const loc=params.callFrames[0].location
     console.log('paused',params.reason,JSON.stringify(loc),JSON.stringify(params.hitBreakpoints))
-    if(clicked && loc.scriptId===indexId && loc.lineNumber===line) {
-     assert(params.hitBreakpoints?.length)
+    if(interrupt ? armed : clicked && loc.scriptId===indexId && loc.lineNumber===line) {
+     armed=false
+     if(interrupt) assert.equal(params.hitBreakpoints?.length,0,'unexpected source breakpoint')
+     else assert(params.hitBreakpoints?.length)
      if(pausedProfile) {
       // Give WaitForDebugger time to enter its VM-thread command loop.
       await sleep(150)
       if(!capture) {
-       await call('Profiler.enable')
+       if(interrupt) await checkDispatch('Profiler.enable',true)
+       else await call('Profiler.enable')
        await call('Profiler.setSamplingInterval',{interval:500})
-       await call('Profiler.start')
+       if(interrupt) await checkDispatch('Profiler.start',true)
+       else await call('Profiler.start')
        capture=true
       } else {
-       const {profile}=await call('Profiler.stop')
+       if(interrupt) await checkDispatch('Profiler.enable',true)
+       const {profile}=interrupt ? await checkDispatch('Profiler.stop',true) : await call('Profiler.stop')
        assert(profile?.nodes?.length && profile?.samples?.length,'no protocol samples')
        for(const {callFrame:f} of profile.nodes) {
         if(!f.url?.endsWith('/pages/Index.ts') || f.lineNumber<1) continue
@@ -116,10 +136,14 @@ async function run() {
  const assertFocus=()=>waitForFocus(pid,()=>shell('hidumper -s WindowManagerService -a "-a"'))
  async function click() {
   for(let i=0; i<50 && !bound; ++i) await sleep(100)
-  assert(bound,'no breakpoint')
+  assert(bound,interrupt ? 'Index script missing' : 'no breakpoint')
   await sleep(1000)
   await assertFocus()
   if(failed) return
+  if(process.env.ARK_CHECK_DISPATCH==='1') {
+   await checkDispatch('Profiler.enable',false)
+  }
+  if(interrupt) { armed=true; await call('Debugger.pause') }
   clicked=true
   shell('uitest uiInput click 540 1667')
   await hit
@@ -139,6 +163,7 @@ async function run() {
    }
    if(pausedProfile) {
     await assertFocus()
+    if(interrupt) { armed=true; await call('Debugger.pause') }
     shell('uitest uiInput click 540 1667')
     await completed
     await sleep(400)

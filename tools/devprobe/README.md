@@ -122,3 +122,15 @@ ARK_PAUSED_PROFILE=1 CPU_PROFILE="$profile_dir/paused.cpuprofile" bash tools/dev
 ```
 
 此模式以 `--ps probe pausedCpu` 启动，脚本在第一次点击断点暂停时开始采样，恢复并运行 8 组各 20000 次计算，在第二次点击断点暂停时停止采样。协议返回的 Index.ts 位置由本次构建的 sourceMaps.json 映射回 Index.ets。脚本检查校验值 81796、主线程和调用栈。此模式和 hidebug 负载不同，耗时不能直接比较。详见[真机验证](../../docs/validation/ark-cpu.md)。
+
+### 无源码断点采样
+
+当前 hdr01 原库可对已安装的调试版 DevProbe 主动暂停、采样并恢复，无需在源码行设置断点。仍需同次构建的 DEBUG_DIR 将采样栈映射回 ArkTS。按上节准备 profile_dir 和空闲 HDC 端口，确保竖屏且无 IDE 同时连接。不要同时设置 ARK_PAUSED_PROFILE 或 ARK_CHECK_DISPATCH。
+
+```bash
+ARK_INTERRUPT_PROFILE=1 CPU_PROFILE="$profile_dir/interrupt.cpuprofile" bash tools/devprobe/debug.sh "$SERIAL" "$DEBUG_DIR"
+```
+
+测试脚本发送两次 Debugger.pause，通过两次点击让应用进入下一段 JS。每次收到暂停事件后，先用 Profiler.enable 的 HiLog 请求和响应验证 VM 主线程正在处理命令，再启停采样。响应线程不对或日志不完整时退出，失败时停止本次测试进程。样本包含暂停和调试通信开销，不能把采样文件的总时长用作计算耗时。
+
+单独设置 ARK_CHECK_DISPATCH=1 且不设置 CPU_PROFILE 可在普通断点测试前观察运行中的 Profiler.enable 响应线程。此模式不会发送 Profiler.start。原库上直接运行中启停曾崩溃，详见[真机记录](../../docs/validation/ark-cpu.md#hdr01-无源码断点采样)。

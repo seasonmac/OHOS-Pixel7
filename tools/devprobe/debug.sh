@@ -5,6 +5,11 @@ target=${1:?HDC target}
 dir=${2:?CompileArkTS esmodule/debug directory}
 dir=$(cd "$dir" && pwd)
 test -f "$dir/sourceMaps.json"
+if [[ ${ARK_CHECK_DISPATCH:-0} == 1 && -n ${CPU_PROFILE:-} ]]; then exit 2; fi
+if [[ ${ARK_INTERRUPT_PROFILE:-0} == 1 ]]; then
+    [[ -n ${CPU_PROFILE:-} && ${ARK_PAUSED_PROFILE:-0} == 0 ]] || exit 2
+    export ARK_PAUSED_PROFILE=1
+fi
 args=
 cpu_tmp=
 if [[ -n ${CPU_PROFILE:-} ]]; then
@@ -28,6 +33,11 @@ echo "DevProbe PID $pid"
 control="ark:$pid@org.panther.devprobe"
 debug="ark:$pid@Debugger"
 cleanup() {
+    local rc=$?
+    if [[ $rc != 0 && ${ARK_INTERRUPT_PROFILE:-0} == 1 ]]; then
+        # A failed ownership check may leave this test instance suspended.
+        device shell "if test \"\$(pidof org.panther.devprobe)\" = $pid; then aa force-stop org.panther.devprobe; fi" || true
+    fi
     if [[ -n ${cpu_tmp:-} ]]; then
         unlink "$cpu_tmp/devprobe.json" 2>/dev/null || true
         rmdir "$cpu_tmp" || true

@@ -97,3 +97,19 @@ python3 ports/phone/ark/check_vm.py "$d/retest"
 | series2/3 | 22109 | 22114 | 805527 | 1182 | 1180 |
 
 本机 out/p2-arklocal 下 series1、series2 有 control 和编号日志、.events 与 .json。早期探针 build1/vm2–4 未通过退出检查。vm4 的 cppcrash-probe-0-20261225130948016.log 在 main+1440，地址映射到待处理回调析构。探针已在卸载前清空回调、停止接收新任务，并保留对端至调试器关闭。两组正式测试未见新增探针崩溃。end.log 和各组 start/end 确认原库与启动 ID 未变、临时目录已清理、HDC 与 Wi-Fi 在线、手机休眠。
+
+## hdr01 无源码断点采样
+
+2026-12-25，Pixel 7 panther，OpenHarmony 7.0.0.39、6.1.162，启动 e9782723。原版 libark_tooling.so 摘要 dfb159fc，DevProbe 签名包 01de0185，同次源码映射。**三轮主动暂停采样通过，含卸载重装**。未替换系统库。此流程可以在当前镜像上使用，直接在运行中启动采样的原库问题仍在。
+
+先在 aa start -D 后、建立 HDC 转发前检查进程。out/p2-arkpre/map.log 中 PID 20772 已映射原库 inode 4390。普通断点测试前单独发送 Profiler.enable，out/p2-arkread 的主线程 22311 与 out/p2-arkintr2/normal 的主线程 23122 分别由接收线程 22508、23264 直接响应，未直接启动采样。
+
+按 [DevProbe 步骤](../../tools/devprobe/README.md#无源码断点采样) 执行。脚本等待 Index.ts 加载，跳过设置断点，在点击前发 Debugger.pause。两次点击均收到无命中断点的暂停事件。启停前分别核验 Profiler.enable 由主线程响应，并核验 start 和 stop 的请求、回复线程。独立核对 HiLog 的 DFXJSNApi 启停线程与 profile.tid。两次恢复后验证点击、计算结果 81796、进程存活和 profileSlices 调用 profileBatch 的采样栈，均映射到 Index.ets 第 10 行。
+
+| 本机 out 下日志前缀 | 主线程 | 调试接收线程 | 采样区间 μs | 样本 | profileBatch 样本 |
+|---|---|---|---|---|---|
+| p2-arkintr2/a | 22751 | 23010 | 2178806 | 3117 | 1654 |
+| p2-arkintr2/b | 22992 | 23138 | 2233606 | 3118 | 1611 |
+| p2-arkintr3/c，重装后 | 23328 | 23613 | 2199081 | 2987 | 1500 |
+
+每组有同名 .log、.events 和 .cpuprofile。采样区间包括暂停等待及 HDC 检查，不能用于比较执行速度。p2-arkintr1 为增加启停响应检查前的预试。p2-arkintr2/normal 普通断点恢复后 tap=1，paused 原有断点协议采样也通过。p2-arkintr3/end.log 显示测试包已卸载、转发为空、无新增 DevProbe 崩溃，HDC、RenderService、桌面和 Wi-Fi 正常，已恢复休眠。

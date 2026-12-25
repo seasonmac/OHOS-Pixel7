@@ -59,6 +59,9 @@ static struct {
   VkFormat format;
   VkColorSpaceKHR space;
   int ramp;
+#if PACE_PROBE
+  uint32_t requestedImages;
+#endif
 } target;
 static uint64_t now(void) {
   struct timespec t;
@@ -177,6 +180,13 @@ static void *render(void *unused) {
   NEED(size.width && size.height &&
        (caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT));
   uint32_t count = caps.minImageCount + (MIN_IMAGES ? 0 : 1);
+#if PACE_PROBE
+  if (target.requestedImages) {
+    NEED(target.requestedImages >= caps.minImageCount &&
+         (!caps.maxImageCount || target.requestedImages <= caps.maxImageCount));
+    count = target.requestedImages;
+  }
+#endif
   if (caps.maxImageCount && count > caps.maxImageCount)
     count = caps.maxImageCount;
   VkSwapchainCreateInfoKHR ci = {
@@ -623,7 +633,9 @@ static void createSurface(OH_NativeXComponent *c, void *w) {
 #if PACE_PROBE
   pacing = !strcmp(id, "vkSurface64hlgNext") ? NEXT_TICK :
            !strcmp(id, "vkSurface64hlgAcquire") ? ACQUIRE_FIRST : NORMAL;
-  if (pacing != NORMAL)
+  target.requestedImages = !strcmp(id, "vkSurface64hlg3") ? 3 :
+                           !strcmp(id, "vkSurface64hlg5") ? 5 : 0;
+  if (pacing != NORMAL || target.requestedImages)
     id[sizeof("vkSurface64hlg") - 1] = 0;
 #endif
   const VkFormat allowed[] = {

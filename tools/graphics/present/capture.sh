@@ -8,10 +8,10 @@ format=${4:-37}
 images=${5:-4}
 space=${6:-}
 case "$format:$space" in
-    *:|64:sdr|64:pq|64:hlg|64:hlgNext|64:hlgAcquire) ;;
+    *:|64:sdr|64:pq|64:hlg|64:hlgNext|64:hlgAcquire|64:hlg3|64:hlg5) ;;
     *) exit 2 ;;
 esac
-[[ "$images" = 3 || "$images" = 4 ]] || exit 2
+[[ "$images" = 3 || "$images" = 4 || ( "$images" = 5 && "$space" = hlg5 ) ]] || exit 2
 [[ "$format" =~ ^(4|37|43|44|50|58|64|97)$ ]] || exit 2
 [[ "$mode" = steady || "$mode" = resume || "$mode" = wake ]] || exit 2
 mkdir "$out"
@@ -27,6 +27,20 @@ if [[ ${PACE_SAMPLE:-0} == 1 ]]; then
 floor=$floor
 $(cat "$(dirname "$0")/gpu-sample.sh")
 test \$? = 0 || exit 1"
+fi
+if [[ -n ${QUEUE_TRACE_DIR:-} ]]; then
+    [[ "$QUEUE_TRACE_DIR" =~ ^/data/local/tmp/queuetrace\.[a-zA-Z0-9]{8}$ ]] || exit 2
+    observe="qdir=$QUEUE_TRACE_DIR
+$(cat "$(dirname "$0")/queue-device.sh") >\$qdir/filtered &
+capture_pid=\$!
+(
+$observe
+)
+sample_rc=\$?
+wait \$capture_pid
+trace_rc=\$?
+cat \$qdir/filtered
+test \$sample_rc = 0 && test \$trace_rc = 0 || exit 1"
 fi
 interrupt=''
 delay=2

@@ -35,15 +35,15 @@ def metadata(lines, mode, wake):
     return color_ok, type_rc == static_rc == 0 and typ == kind and size == 48 and result[7] == "1"
 
 
-def inspect(path, mode, wake):
+def inspect(path, mode, wake, images=4):
     raw = (path/'render.log').read_text()
     pid, = re.findall(r'^pid=(\d+)$', raw, re.M)
     if wake:
         wake_states(raw)
-        timeline, restored = resume(raw, 64)
+        timeline, restored = resume(raw, 64, images)
     else:
         timeline, restored = raw, None
-    _, first, groups = times(timeline, 64)
+    _, first, groups = times(timeline, 64, images)
     rss, = re.findall(r'^VmRSS:\s+(\d+) kB$', raw, re.M)
     vsync = stats(groups[1])
     print(path.name, 'render_first_us', first, 'resume_show_to_first_ms', restored,

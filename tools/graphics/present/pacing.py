@@ -65,14 +65,14 @@ def panel_intervals(raw, pid):
     return [b-a for a,b in zip(done,done[1:])], round(1e6*(len(te)-1)/(te[-1][0]-te[0][0]), 2)
 
 
-def check_run(path, wake, early, boot, sampled):
-    _, valid = inspect(path, 'hlg', wake)
+def check_run(path, wake, early, boot, sampled, images=4):
+    _, valid = inspect(path, 'hlg', wake, images)
     need(valid, 'metadata lost')
     raw = (path/'render.log').read_text()
     need(raw.splitlines().count(boot) == 1, 'boot changed')
     pid, = re.findall(r'^pid=(\d+)$', raw, re.M)
-    timeline, restored = resume(raw, 64) if wake else (raw, None)
-    period, first, groups = times(timeline, 64)
+    timeline, restored = resume(raw, 64, images) if wake else (raw, None)
+    period, first, groups = times(timeline, 64, images)
     logs = re.findall(r'^\S+\s+\S+\s+' + pid + r'\s+\d+ I A01200/DevPace: (early=.+)$', raw, re.M)
     rows = stages(logs, early, groups[1])
     rss, = re.findall(r'^VmRSS:\s+(\d+) kB$', raw, re.M)
@@ -98,7 +98,7 @@ def verify_floor(raw, report, trial):
     need(report['gpu_khz'][1] == expected, 'GPU median differs from floor')
 
 
-def compare(root, sampled, gpu=False, acquire=False, panel=False):
+def compare(root, sampled, gpu=False, acquire=False, panel=False, depth=False):
     before = (root/'before.log').read_text().splitlines()[:3]
     after = (root/'after.log').read_text().splitlines()[:3]
     need(before == after and len(before) == 3 and all(i.isdigit() for i in before[1:]),
@@ -109,9 +109,12 @@ def compare(root, sampled, gpu=False, acquire=False, panel=False):
             label = label.replace('Next', '400')
         if acquire:
             label = label.replace('Next', 'Acquire')
+        if depth:
+            label = label.replace('Next', '3')
         path = root/f'{i}-{label}'
         report, rows = check_run(path, label.startswith('wake'),
-                                 2 if label.endswith('Acquire') else int(label.endswith('Next')), before[0], sampled)
+                                 2 if label.endswith('Acquire') else int(label.endswith('Next')), before[0], sampled,
+                                 3 if label.endswith('hlg3') else 4)
         if gpu:
             verify_floor((path/'render.log').read_text(), report, label.endswith('400'))
         if panel:
@@ -132,13 +135,14 @@ if __name__ == '__main__':
     parser.add_argument('root', type=Path)
     parser.add_argument('--no-samples', action='store_true')
     trial = parser.add_mutually_exclusive_group()
+    trial.add_argument('--depth', action='store_true')
     trial.add_argument('--gpu', action='store_true')
     trial.add_argument('--acquire', action='store_true')
     parser.add_argument('--panel', action='store_true')
     args = parser.parse_args()
     if (args.gpu or args.panel) and args.no_samples:
         parser.error('GPU and panel comparisons require telemetry')
-    summary = compare(args.root, not args.no_samples, args.gpu, args.acquire, args.panel)
+    summary = compare(args.root, not args.no_samples, args.gpu, args.acquire, args.panel, args.depth)
     (args.root/'summary.json').write_text(json.dumps(summary, indent=2)+'\n')
     for name, result in summary['groups'].items():
         print(name, 'p95_us', result['p95_us'], 'over_25ms_pct', result['slow_pct'],

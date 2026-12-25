@@ -10,6 +10,7 @@ phone 'hidumper -s PowerManagerService -a "-s"' |grep 'Current State: SLEEP'
 bundles=$(phone 'bm dump -a')
 [[ "$bundles" == *com.ohos.launcher* && "$bundles" != *org.panther.devprobe* ]]
 case ${PACE_COMPARE:-vsync} in
+    depth) trial=hlg3 ;;
     vsync) trial=hlgNext ;;
     acquire) trial=hlgAcquire ;;
     gpu) trial=hlg400; [[ ${PACE_SAMPLE:-1} == 1 ]] || exit 2 ;;
@@ -37,8 +38,10 @@ for run in 1-steady-hlg 2-wake-"$trial" 3-steady-"$trial" 4-wake-hlg \
         export PACE_FLOOR=400000
         space=hlg
     fi
+    images=4
+    if [[ "$space" == hlg3 ]]; then images=3; fi
     echo "$run"
-    bash tools/graphics/present/capture.sh "$serial" "$d/$run" "$mode" 64 4 "$space" >"$d/$run.log" 2>&1
+    bash tools/graphics/present/capture.sh "$serial" "$d/$run" "$mode" 64 "$images" "$space" >"$d/$run.log" 2>&1
     test "$(grep -c 'DevPace: early=' "$d/$run/render.log")" = 24
     grep 'DevHDR: last' "$d/$run/render.log"
 done

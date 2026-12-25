@@ -63,3 +63,37 @@ bus01，同次启动 6ad134d8，未替换系统库。新签名 HAP SHA-256 为 `
 旧脚本在 p2-arkhdr01/a.log 中已绑定断点，点击前未确认焦点，退出清理。未记录当时窗口，无法归因。现在每次点击前最多读取 6 次，间隔 250 ms，要求显示 0、目标 PID、焦点窗口、原点及 1080×2400 尺寸匹配。前两次暂停采样用内联检查，重装后复测独立 focus.mjs。重试分支用模拟窗口序列验证。
 
 服务器只读核查显示 JsRuntime::DebuggerConnectionHandler 把 JsEnvironment::GetDebuggerPostTask 返回的回调交给 StoreDebuggerInfo，回调依赖弱引用有效并调用 PostTask。Inspector::OnMessage 在两次状态检查均为 UNKNOWN 时尝试投递，socketpair 分支还校验任务或线程 ID。ProtocolHandler::GetDispatchStatus 仅在队列非空、未派发且未等待时返回 UNKNOWN。尚未证明所有运行中 attach 路径均成功投递。未运行曾触发崩溃的直接采样，也未替换系统库。
+
+## hdr01 独立 VM 运行中采样
+
+2026-12-25，Pixel 7 panther，7.0.0.39、6.1.162，启动 e9782723。**系统 Inspector 与候选调试库在独立 VM 的非暂停采样通过 6/6**。这组使用本地 socketpair 和探针自己的任务队列，未运行 HAP 或连接 DevEco。不能据此判断应用的事件循环、线程池或没有提供投递回调的 attach 路径全部正常。暂未加入系统默认构建。
+
+### 构建
+
+只读取得服务器原版 OHOS 树的 debugger_service.o 依赖、libark_ecma_debugger_set.ninja 与 libark_ecma_debugger.ninja、链接输入及平台 libc++ 和 musl。保持原相对路径，使用 SDK 23 在 Mac 隔离编译。未向服务器上传补丁。原对象重链接和原源码重编译的 .text 均匹配系统原库。候选导出不变，严格限定新增依赖为 libffrt.so，新增未定义符号为 ffrt_this_task_get_id 和 getproctid。两次构建的候选 SHA-256 均为 `be3af40c6610773a94ca23946a295fd60e796e1d36c961af551fcc7034e7dfac`。共用链接脚本后重编译音频 0080，输出仍为 938df367。
+
+从仓库根目录执行，tree 是本机可信构建树，构建和日志分别使用新目录。仅在探针进程环境设置候选搜索路径，测试不监听网络端口。脚本校验当前设备三份系统库、候选摘要、USB 及探针上传结果。
+
+```sh
+d=out/p2-arklocal
+python3 ports/phone/ark/sdk_build.py "$d/tree" "$d/rebuild"
+python3 ports/phone/ark/probe_build.py "$d/tree" "$d/rebuild"
+"$HOME/Library/OpenHarmony/Sdk/23/ets/build-tools/ets-loader/bin/ark/build-mac/bin/es2abc" --debug-info --output "$d/rebuild/workload.abc" ports/phone/ark/workload.js
+bash ports/phone/ark/inspect.sh "$SERIAL" "$d/rebuild" "$d/retest"
+python3 ports/phone/ark/check_vm.py "$d/retest"
+```
+
+### 线程和采样
+
+每组先让原库仅执行 Profiler.enable，避免再次触发已知崩溃。两个原版进程都由接收线程直接响应，未向主线程投递任务。随后三次新建 VM，使用系统 JSNApi::NotifyDebugMode 和 StartDebuggerForSocketPair 连接 Inspector。候选的四条命令均由接收线程入队，主线程执行 Inspector 提供的回调，协议启停之间执行约 800 ms 的 JavaScript 字节码，无断点。检查 HiLog 启停线程、响应线程、采样 TID、时间轴和 profileSlices → profileBatch 真实样本。各轮正常断开并销毁 VM。
+
+| 组与轮次 | VM 主线程 | 接收线程 | 时长 μs | 总样本 | profileBatch 样本 |
+|---|---:|---:|---:|---:|---:|
+| series1/1 | 21958 | 21963 | 808581 | 1204 | 1197 |
+| series1/2 | 21977 | 21982 | 805966 | 1169 | 1165 |
+| series1/3 | 21997 | 22002 | 807672 | 1196 | 1192 |
+| series2/1 | 22071 | 22076 | 806632 | 1240 | 1235 |
+| series2/2 | 22090 | 22095 | 804844 | 1167 | 1159 |
+| series2/3 | 22109 | 22114 | 805527 | 1182 | 1180 |
+
+本机 out/p2-arklocal 下 series1、series2 有 control 和编号日志、.events 与 .json。早期探针 build1/vm2–4 未通过退出检查。vm4 的 cppcrash-probe-0-20261225130948016.log 在 main+1440，地址映射到待处理回调析构。探针已在卸载前清空回调、停止接收新任务，并保留对端至调试器关闭。两组正式测试未见新增探针崩溃。end.log 和各组 start/end 确认原库与启动 ID 未变、临时目录已清理、HDC 与 Wi-Fi 在线、手机休眠。

@@ -63,7 +63,9 @@ def prepare(work, tree):
         dst = work/dest
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_text(original)
-        subprocess.run(['patch','-s','-F0','-f',dst, HERE/(dest+'.patch')],check=True)
+        # Include unmodified translation units that allocate patched classes (fcodec_api.cpp).
+        if old != new:
+            subprocess.run(['patch','-s','-F0','-f',dst, HERE/(dest+'.patch')],check=True)
         check(dst.read_text(), new, dest)
     return mapping
 

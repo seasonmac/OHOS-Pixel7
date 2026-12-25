@@ -79,6 +79,11 @@
     "54cbc061392db1e2a7373470a1f7bb677287330f28861fca7369073012f37e33",
     "2d205036052b06a21bf10da78eb7bb0fcc7ac9ed759a6e252c1f9ab2ad78f100"
   ],
+  "fcodec/fcodec_api.cpp": [
+    "foundation/multimedia/av_codec/services/engine/codec/video/fcodec/fcodec_api.cpp",
+    "949baa64677f289de68b13e9ea5a1ba88b6940f04d3bb8e16ea9a0492933b5e3",
+    "949baa64677f289de68b13e9ea5a1ba88b6940f04d3bb8e16ea9a0492933b5e3"
+  ],
   "fcodec/fcodec_capability_register.cpp": [
     "foundation/multimedia/av_codec/services/engine/codec/video/fcodec/fcodec_capability_register.cpp",
     "b9f3b49dfa96121b518cb023247cf62be2c0d54070f89c57004c5747164cda92",

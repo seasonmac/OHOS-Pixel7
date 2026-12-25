@@ -146,3 +146,36 @@ for mode in avc seek surface buffer; do
     python3 tools/video/check_fcodec.py "$mode" "$codec.mp4" "$d/$mode.log"
 done
 ```
+
+### FCodec 系统选码模块对照
+
+2026-12-25，bus01，启动 6ad134d8，OpenHarmony 7.0.0.39，内核 6.1.162。上节 64c411fd 候选只能作为直接调用的历史结果，不能部署。当前本地候选 out/p2-fcodec/cfi4/libfcodec.z.so 的 SHA-256 为 51e30e076379508a4ab2a6b377cacb3de0bbcd4aab9c0661c2cec2006f6b6cb1。
+
+在手机临时目录运行两个独立进程，分别按库名加载系统和候选 FCodec，以 dladdr 确认路径。客户端链接服务器产品构建的 codec_factory.o、libav_codec_engine_codeclist.a 和 libav_codec_video_loader.a。原库枚举 HEVC 得到 0 项，硬件能力查询返回 63569942，AVC 首选 Exynos。候选库枚举 HEVC 得到 1 项，按 MIME 首选、1080p30 格式查找、硬件能力查询均为 OMX.Exynos.HEVC.Decoder。工厂按 AVCODEC_VIDEO_CODEC 类型创建成功。60 fps 和宽度 3840 的 HEVC 格式查询均未匹配。测试只验证了格式查询过滤，直接按名称创建的调用者仍需自行遵守能力范围。
+
+| out/p2-fcodec 下日志 | 选码后实际输出 | 画面采样和 PTS | MFC 中断增量 |
+|---|---|---:|---:|
+| run13、run17 | HEVC Surface，送入 394 包后刷新，12 秒恢复 | 各 737/737 | 各 769 |
+| run14 | AVC Surface | 720/720 | 732 |
+| run15 | HEVC Surface | 720/720 | 732 |
+| run16 | HEVC 内存输出 | 720/720 | 732 |
+
+run10 的候选库缺少入口 CFI 类型信息，读取能力表时中止。run11 的帧率查询使用了不合适的整数参数，改用双精度并回读。run12 进入 InitBuffers 后因客户端回调缺少 CFI 信息中止。构建脚本按产品配置对库和测试客户端同时启用 LTO 和跨库 CFI 后通过。run13 至 run16 使用 cfi3，run17 使用 cfi4 复测，库哈希相同。故障只发生在临时进程，系统库哈希仍为 bbd61bf5 开头，av_codec_service PID 969，media_service PID 968，MFC 实例归零。
+
+ARM64 编译时用 sizeof(FCodec) 作为数组长度，llvm-nm 读取符号大小，原头文件 1360 字节，适配后 1424 字节。原构建规则复用旧 fcodec_api.o 存在分配不足风险。现将未改内容的 fcodec_api.cpp 也纳入哈希校验和重编。用真实 toolchain.ninja 和 fcodec.ninja 生成构建图，ninja -t commands 确认三份源码均用工作目录头文件，链接使用新的 fcodec_api.o。构建图记录在 out/p2-fcodec/ohos/out/panther/commands.log。
+
+沿用上节测试片和已生成的 stream、sizes。源码树还需保留 build/config/sanitizers 下的系统 CFI 规则、服务选码头文件和上述产品目标文件。selection 模式用于仍未注册 HEVC 的系统基线。
+
+```bash
+set -e
+python3 tools/video/fcodec_build.py "$tree" "$d/selected" --selection
+for mode in seek avc surface buffer; do
+    codec=hevc
+    if [ "$mode" = avc ]; then codec=avc; fi
+    log="$d/selected/$mode.log"
+    bash tools/video/fcodec-device.sh "$serial" "$d/selected" "$d/$codec" "$log" "$mode" selection
+    python3 tools/video/check_fcodec.py --selection "$mode" "$codec.mp4" "$log"
+done
+```
+
+此验证没有经过正在运行的服务 IPC、播放器和屏幕合成。服务包与现机 libav_codec_service.z.so 的哈希不同，不能据此认定现机服务、ArkUI 上屏或重启回归已通过。服务器正式重编和部署仍待进行。

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 
 HERE = Path(__file__).resolve().parent
@@ -12,7 +13,7 @@ PORT = HERE.parents[1] / 'ports/phone'
 F = Path('foundation/multimedia/av_codec/services/engine/codec/video/fcodec')
 
 
-def build(root, out, sdk):
+def build(root, out, sdk, selection=False):
     product = root / 'out/panther'
     spec = (product / 'obj' / F / 'fcodec.ninja').read_text()
 
@@ -29,7 +30,10 @@ def build(root, out, sdk):
         dst = out / Path(name).name
         if hashlib.sha256((root / src).read_bytes()).hexdigest() != before:
             raise ValueError(src)
-        subprocess.run(['patch', '-s', '-f', '-F0', '-o', dst, root / src, PORT / (name+'.patch')], check=True)
+        if before == after:
+            shutil.copyfile(root / src, dst)
+        else:
+            subprocess.run(['patch', '-s', '-f', '-F0', '-o', dst, root / src, PORT / (name+'.patch')], check=True)
         if hashlib.sha256(dst.read_bytes()).hexdigest() != after:
             raise ValueError(name)
 
@@ -45,18 +49,35 @@ def build(root, out, sdk):
     system = product / 'packages/phone/system/lib64'
     libs.extend(['systemabilitymgr/samgr/libsamgr_proxy.z.so', system/'chipset-sdk-sp/libc++.so',
                  system/'libc.so', system/'chipset-sdk-sp/libclang_rt.ubsan_minimal.so'])
-    sources = [out/'fcodec.cpp', out/'fcodec_capability_register.cpp', root/F/'fcodec_api.cpp']
-    subprocess.run([*compiler, '-shared', '-Wl,--as-needed,-z,defs,-z,now,-z,relro,-soname,libfcodec.z.so',
+    # The system codec loader checks cross-DSO CFI type metadata on both exported entry points.
+    cfi = ['-flto', '-fsanitize=cfi', '-fsanitize-cfi-cross-dso', '-fvisibility=default',
+           '-fvisibility-inlines-hidden', '-fcfi-trap-function=__cfi_fail_report',
+           '-fsanitize-blacklist=../../build/config/sanitizers/cfi_blocklist.txt',
+           '-fsanitize-blacklist=../../build/config/sanitizers/cfi_blocklist_std.txt',
+           '-Wl,--version-script=../../build/config/sanitizers/cfi.versionscript']
+    sources = [out/'fcodec.cpp', out/'fcodec_capability_register.cpp', out/'fcodec_api.cpp']
+    subprocess.run([*compiler, *cfi, '-shared', '-Wl,--as-needed,-z,defs,-z,now,-z,relro,-soname,libfcodec.z.so',
                     '-o', out/'libfcodec.z.so', *sources, *libs], cwd=product, check=True)
-    subprocess.run([*compiler, HERE/'fcodec_probe.cpp', '-o', out/'probe', '-Wl,--as-needed', *libs],
+    subprocess.run([*compiler, *cfi, HERE/'fcodec_probe.cpp', '-o', out/'probe', '-Wl,--as-needed', *libs],
                    cwd=product, check=True)
+    if selection:
+        services = F.parents[3]
+        video = Path('services/codec/server/video')
+        obj = product / 'obj' / services
+        parts = [obj/video/'av_codec_service/codec_factory.o',
+                 obj/'engine/codeclist/libav_codec_engine_codeclist.a',
+                 obj/'engine/codec/video/libav_codec_video_loader.a']
+        subprocess.run([*compiler, *cfi, '-DCHECK_CODEC_SELECTION', '-I'+str(root/services/video),
+                        '-I'+str(root/services/'engine/codeclist'), HERE/'fcodec_probe.cpp',
+                        '-o', out/'selection', '-Wl,--as-needed', *parts, *libs], cwd=product, check=True)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
     parser.add_argument('out', type=Path)
+    parser.add_argument('--selection', action='store_true', help='Also link the product codec registry and factory')
     parser.add_argument('--sdk', type=Path, default=Path(os.environ.get('OHOS_NATIVE_HOME',
                         Path.home()/'Library/OpenHarmony/Sdk/23/native')))
     args = parser.parse_args()
-    build(args.root.resolve(), args.out.resolve(), args.sdk.resolve())
+    build(args.root.resolve(), args.out.resolve(), args.sdk.resolve(), args.selection)

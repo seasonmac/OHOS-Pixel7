@@ -9,11 +9,27 @@ else:
     from check_hevc import decode, evidence
 
 
-def verify(log, ref, mode):
+def verify_selection(lines, codec):
+    markers = [line for line in lines if line.startswith(('selection ', 'baseline verified'))]
+
+    def selected(kind):
+        name = f'OMX.Exynos.{kind.upper()}.Decoder'
+        return (rf'selection mime=video/{kind} names=[1-9][0-9]* first={re.escape(name)} '
+                rf'found={re.escape(name)} hardware={re.escape(name)} rc=0')
+
+    expected = [r'selection mime=video/hevc names=0 first=- found= hardware= rc=-?[1-9][0-9]*',
+                selected('avc'), 'baseline verified', selected('avc' if codec == 'h264' else 'hevc')]
+    if len(markers) != len(expected) or any(not re.fullmatch(p, line) for p, line in zip(expected, markers)):
+        raise ValueError('missing system baseline or candidate codec selection')
+
+
+def verify(log, ref, mode, selection=False):
     seek = mode == 'seek'
     codec = 'h264' if mode == 'avc' else 'hevc'
     count = evidence(log, 737 if seek else 720, codec)
     lines = log.splitlines()
+    if selection:
+        verify_selection(lines, codec)
     required = ['capability', 'started', 'done']
     if codec == 'hevc':
         required.append('main10 rejected')
@@ -41,11 +57,12 @@ def verify(log, ref, mode):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--selection', action='store_true')
     parser.add_argument('mode', choices=['surface', 'buffer', 'seek', 'avc'])
     parser.add_argument('clip')
     parser.add_argument('logs', type=Path, nargs='+')
     args = parser.parse_args()
     reference = decode(args.clip, 'h264' if args.mode == 'avc' else 'hevc')
     for path in args.logs:
-        irq, frames = verify(path.read_text(), reference, args.mode)
+        irq, frames = verify(path.read_text(), reference, args.mode, args.selection)
         print(path, irq, 'IRQs,', frames, 'pictures and timestamps match')

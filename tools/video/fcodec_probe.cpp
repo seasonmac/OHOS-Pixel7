@@ -9,6 +9,9 @@ using namespace OHOS::MediaAVCodec;
 using namespace OHOS::MediaAVCodec::Codec;
 using Tag = OHOS::Media::Tag;
 #define CHECK(expr) do { if (!(expr)) { printf("fail %d %s\n", __LINE__, #expr); _exit(1); } } while (0)
+#ifdef CHECK_CODEC_SELECTION
+#include "fcodec_selection.h"
+#endif
 struct Consumer : IBufferConsumerListener { void OnBufferAvailable() override {} };
 struct Event {
     bool output;
@@ -45,6 +48,15 @@ int main(int argc, char **argv)
     bool surface = mode != "buffer";
     bool avc = mode == "avc";
     bool seek = mode == "seek";
+#ifdef CHECK_CODEC_SELECTION
+    const bool baseline = mode == "baseline";
+    auto decoder = selectDecoder(argv[1], avc, baseline);
+    if (baseline) {
+        CHECK(selectDecoder(argv[1], true, true));
+        puts("baseline verified");
+        return 0;
+    }
+#else
     auto lib = dlopen(argv[1], RTLD_NOW);
     if (!lib) { puts(dlerror()); return 1; }
     auto caps = reinterpret_cast<int32_t (*)(std::vector<CapabilityData>&)>(dlsym(lib, "GetFCodecCapabilityList"));
@@ -63,6 +75,7 @@ int main(int argc, char **argv)
     puts("capability");
     std::shared_ptr<CodecBase> decoder;
     create(name, decoder);
+#endif
     Media::Meta caller;
     CHECK(decoder && !decoder->Init(caller));
     auto cb = std::make_shared<Listener>();

@@ -279,3 +279,9 @@ repeat1.log 至 repeat3.log 三轮均通过。ID 0 在第三次快门回调中�
 沿用上一节命令，改用 d=out/trio2/result01。两次真机回环见 first.log 和 second.log。ID 0 订阅 PER_FRAME，ID 1 订阅 ON_CHANGED。每个 ID 收到 8 次 OnResult，逐帧核对回调时间、单项 OHOS_SENSOR_INFO_TIMESTAMP 的 INT64 值和 Surface 消费时间，取消订阅后结果列表为空。第一次开发测试错误地将 INT64 写为类型号 3，在首帧失败，改用系统头文件的 META_TYPE_INT64 后通过。
 
 仅在预览版提供时间戳。单项 MUTE_OFF 设置可用，SOLID_COLOR_BLACK 返回不支持并阻断后续请求，直至解除静音。此处使用合成帧，尚未验证物理传感器时间戳、其他结果标签和系统应用预览。
+
+## 37de4ab3 缓冲归还和超时
+
+原厂回调内逐个等待释放围栏会阻塞其他缓冲归还。改为回调复制描述符，在 Flush 后锁外统一等待，归还窗口为 1850 ms，帧预算 7500 ms。SIGURG 中断轮询时保留截止时间。仅双路八帧真实预览增加总超时。厂商同步调用自身阻塞时，仍需外层超时保护。
+
+out/trio2/drain-agent 下 NDK 和 OHOS 交叉编译通过。nv12_pool_test、nv12_sequence_test、nv12_test 通过 ASan 和 UBSan。按重复请求命令使用 d=out/trio2/drain01，result.log 中两个 ID 各 8 帧合成数据及时间戳通过，线程及驱动均释放。未在本次临时内核上加载 Janeiro/GXP，真实硬件围栏归还仍待复测。

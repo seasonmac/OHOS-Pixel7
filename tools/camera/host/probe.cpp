@@ -98,7 +98,7 @@ int main(int argc, char **argv)
         (synthetic || (argc == 2 && !strcmp(argv[1], "preview")) ? 1u : 0u);
     bool stream = frames || (argc == 2 && !strcmp(argv[1], "stream"));
     bool bridge = stream || (argc == 2 && !strcmp(argv[1], "session"));
-    if (bridge) alarm(50);
+    if (bridge) alarm(burst && !synthetic ? 125 : 50);
     pid_t worker = bridge ? startWorker(synthetic, frames) : 0;
     if (worker < 0) return 35;
     int rc = isolate();

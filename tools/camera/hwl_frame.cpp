@@ -16,6 +16,10 @@
 #include <sys/mman.h>
 #include "nv12_fd.h"
 #include "nv12_sequence.h"
+#include "nv12_pool.h"
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <mutex>
 
 namespace {
@@ -78,9 +82,11 @@ struct State {
     uint32_t current = 0;
     std::atomic<bool> error{false}, ready{false};
     std::atomic<unsigned> output{0};
-    std::atomic<unsigned> available{0}, issued{0}, returned_mask{0};
+    std::atomic<unsigned> available{0}, issued{0};
+    nv12::Returns returns;
+    std::condition_variable changed;
     std::atomic<uint64_t> timestamp{0};
-    static constexpr unsigned limit = 8;
+    static constexpr unsigned limit = nv12::Returns::limit;
     AHardwareBuffer *memory[limit]{};
     Buffer pool[limit]{};
     void (*release)(AHardwareBuffer *) = nullptr;
@@ -95,32 +101,44 @@ struct State {
         ready = false;
         output = 0;
         timestamp = 0;
-        returned_mask = 0;
+        returns.Clear();
         issued = managed ? 0 : 1;
         available = managed ? count : 0;
     }
 
-    bool drain() {
-        std::lock_guard<std::mutex> guard(callbackMutex);
-        available = 0;
-        if (returned_mask != (1u << issued) - 1) return false;
-        current = 0;
-        return true;
+    void awaitOutput(const panther::Deadline &frameBudget) {
+        std::unique_lock<std::mutex> guard(callbackMutex);
+        changed.wait_for(guard, std::chrono::milliseconds(std::min(2500, frameBudget.Remaining())),
+            [&] { return error || (timestamp && ready); });
+    }
+
+    bool drain(const panther::Deadline &frameBudget, unsigned &mask) {
+        panther::Deadline deadline(std::min(1850, frameBudget.Remaining()));
+        {
+            std::unique_lock<std::mutex> guard(callbackMutex);
+            available = 0;
+            changed.wait_for(guard, std::chrono::milliseconds(deadline.Remaining()),
+                [&] { return error || returns.Complete(issued); });
+            current = 0; // Freeze the return set before waiting outside the lock.
+            mask = returns.Mask();
+        }
+        const bool all = returns.Complete(issued);
+        return returns.Wait(deadline) && all && !error && frameBudget.Remaining() > 0;
     }
 
     bool reclaim(const Buffer &buffer) {
-        if (buffer.stream != 0 || !buffer.id || buffer.id > issued || buffer.id > limit) return false;
-        unsigned bit = 1u << (buffer.id - 1);
-        if (buffer.release) {
-            if (buffer.release->fds != 1 || buffer.release->ints != 0) return false;
-            pollfd fd{buffer.release->fd, POLLIN, 0};
-            if (fd.fd < 0 || poll(&fd, 1, 850) != 1 || fd.revents != POLLIN) return false;
-        }
-        return !(returned_mask.fetch_or(bit) & bit);
+        if (!current || buffer.stream != 0) return false;
+        if (buffer.release && (buffer.release->fds != 1 || buffer.release->ints != 0 ||
+            buffer.release->fd < 0)) return false;
+        return returns.Add(buffer.id, issued, buffer.release ? buffer.release->fd : -1);
     }
     void returned(const Result *result) {
         std::lock_guard<std::mutex> guard(callbackMutex);
-        if (!result || !current || result->frame != current) { error = true; return; }
+        if (!result || !current || result->frame != current) {
+            error = true;
+            changed.notify_all();
+            return;
+        }
         for (const auto &out : result->outputs) {
             if (!reclaim(out) || out.status || output.exchange(static_cast<unsigned>(out.id))) {
                 error = true;
@@ -128,11 +146,13 @@ struct State {
                 ready = true;
             }
         }
+        changed.notify_all();
     }
     void notified(const Notice &n) {
         std::lock_guard<std::mutex> guard(callbackMutex);
         if (n.type == 1 && current && n.frame == current && n.timestamp > 0 && !timestamp) timestamp = n.timestamp;
         else error = true;
+        changed.notify_all();
     }
 };
 std::shared_ptr<State> state;
@@ -162,6 +182,7 @@ extern "C" int camera_callbacks(void *hal, void *session)
         std::lock_guard<std::mutex> guard(s->callbackMutex);
         if (!out || needs.size() != 1 || needs[0].stream || !needs[0].count) {
             s->error = true;
+            s->changed.notify_all();
             return 3;
         }
         const unsigned n = needs[0].count;
@@ -178,6 +199,7 @@ extern "C" int camera_callbacks(void *hal, void *session)
         // Prefetched buffers returned unused are not capture results.
         std::lock_guard<std::mutex> guard(s->callbackMutex);
         for (const auto &b : unused) if (!s->reclaim(b)) s->error = true;
+        s->changed.notify_all();
     };
     // CP2A SetSessionCallback calls registration unconditionally. The
     // isolated HAL has no Android thermal service. Never report a temperature.
@@ -255,27 +277,29 @@ static int capture(void *hal, void *session, unsigned id, uint64_t usage, bool m
     if (rc || !request.settings) return 70;
     request.outputs.push_back(managed ? Buffer{} : s->pool[0]);
     uint32_t accepted = 0;
+    // Reserve time for mapping and transferring before the 10s peer deadline.
+    panther::Deadline frameBudget(7500);
     rc = submit(session, requests, &accepted);
     std::fprintf(stderr, "hwl request id=%u rc=%d accepted=%u\n", id, rc, accepted);
-    if (!rc && accepted == 1) {
-        for (int i = 0; i < 250 && !s->error && !(s->timestamp && s->ready); ++i) usleep(10000);
-    }
+    if (!rc && accepted == 1) s->awaitOutput(frameBudget);
     int flushed = flush(session);
-    if (destination && !rc && accepted == 1 && !flushed) {
-        for (int i = 0; i < 100 && !s->error && !s->drain(); ++i) usleep(10000);
-        if (!s->drain()) return 75;
-    }
+    unsigned mask = 0;
+    const bool complete = s->drain(frameBudget, mask);
     std::fprintf(stderr, "hwl pool id=%u capacity=%u issued=%u returned_mask=%u\n", id, count,
-                 s->issued.load(), s->returned_mask.load());
-    bool ok = !rc && accepted == 1 && !flushed && !s->error && s->timestamp && s->ready;
+                 s->issued.load(), mask);
+    if (!complete) {
+        std::fprintf(stderr, "hwl drain failed id=%u frame=%u output=%u remaining_ms=%d\n",
+            id, frame, s->output.load(), frameBudget.Remaining());
+    }
+    bool ok = !rc && accepted == 1 && !flushed && !s->error && s->timestamp && s->ready && complete;
     std::fprintf(stderr, "hwl frame id=%u count=%d timestamp_ns=%llu ready=%d error=%d flush=%d\n",
                  id, ok, static_cast<unsigned long long>(s->timestamp.load()), s->ready.load(),
                  s->error.load(), flushed);
-    if (!ok) return 71;
+    if (!ok) return complete ? 71 : 75;
     if (!destination) return 0;
     const unsigned result = s->output.load();
     const unsigned issued = s->issued.load();
-    if (!result || result > issued || issued > count || s->returned_mask != (1u << issued) - 1) return 75;
+    if (!result || result > issued || issued > count || mask != (1u << issued) - 1) return 75;
     auto lock = reinterpret_cast<decltype(&AHardwareBuffer_lockPlanes)>(dlsym(native, "AHardwareBuffer_lockPlanes"));
     auto unlock = reinterpret_cast<decltype(&AHardwareBuffer_unlock)>(dlsym(native, "AHardwareBuffer_unlock"));
     auto *buffer = s->memory[result - 1];

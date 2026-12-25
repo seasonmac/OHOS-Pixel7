@@ -58,8 +58,7 @@ template<class Fill> bool producePreview(unsigned id, Fill fill)
 
 inline bool receivePreview(unsigned id, ScopedFd &frame, uint64_t &timestamp)
 {
-    pollfd wait {socketFd, POLLIN, 0};
-    if (frame.fd >= 0 || poll(&wait, 1, 10000) != 1 || !(wait.revents & POLLIN)) return false;
+    if (frame.fd >= 0 || !Deadline(10000).Readable(socketFd)) return false;
     ImagePacket packet {};
     iovec vec {&packet, sizeof(packet)};
     alignas(cmsghdr) unsigned char control[CMSG_SPACE(sizeof(int))] {};

@@ -1,7 +1,7 @@
 #pragma once
 #include <cerrno>
 #include <cstdint>
-#include <poll.h>
+#include "deadline.h"
 #include <sys/socket.h>
 
 namespace panther {
@@ -26,8 +26,7 @@ inline bool sendPacket(const Packet &p)
 }
 inline bool receive(Packet &p)
 {
-    pollfd fd {socketFd, POLLIN, 0};
-    return poll(&fd, 1, 22000) == 1 && (fd.revents & POLLIN) &&
+    return Deadline(22000).Readable(socketFd) &&
         recv(socketFd, &p, sizeof(p), MSG_TRUNC | MSG_DONTWAIT) == sizeof(p) &&
         p.tag == magic && p.id <= 1 && (p.op == 1 || p.op == 2 || p.op == 3 || p.op == 4);
 }

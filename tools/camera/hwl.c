@@ -149,7 +149,10 @@ int enumerate_hwl(void *provider, void *expected_base);
 int collect_factory_stack(void);
 int start_factory_sampler(void);
 int hwl_private_binder;
-#if defined(HWL_COMPILER) || defined(HWL_BRIDGE)
+#if defined(HWL_PREVIEW_COUNT) && HWL_PREVIEW_COUNT == 8
+// Two devices, up to three bounded repeat sequences, and HAL teardown.
+#define HWL_TIMEOUT 120
+#elif defined(HWL_COMPILER) || defined(HWL_BRIDGE)
 #define HWL_TIMEOUT 45
 #else
 #define HWL_TIMEOUT 15

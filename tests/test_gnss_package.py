@@ -51,8 +51,9 @@ class ReceiverPackageTest(unittest.TestCase):
             for args in ([], ['check']):
                 result = subprocess.check_output(['sh', script, *args], text=True)
                 self.assertEqual(Path(result.strip()), script.parent.resolve())
-            result = subprocess.run(['sh', script, 'run', '5'], capture_output=True)
-            self.assertEqual((result.returncode, result.stdout), (3, b''))
+            for args in (['run', '5'], ['serve'], ['handle', '1000']):
+                result = subprocess.run(['sh', script, *args], capture_output=True)
+                self.assertEqual((result.returncode, result.stdout), (3, b''))
 
     def test_board_with_ohos_param_padding(self):
         source = (SRC/'receiver-entry.sh').read_text()

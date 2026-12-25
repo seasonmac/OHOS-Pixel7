@@ -62,7 +62,7 @@ int main(void)
                          'f0df806ff59b5cad6a793a25191b36f546e77c72afb638681fbe1261e39035b5')
         with tempfile.TemporaryDirectory() as tmp:
             lib = Path(tmp)/'vendorGnssAdapter.so'
-            for flags in ([], ['-DGNSS_TEST_DIR']):
+            for flags in ([], ['-DGNSS_TEST_DIR'], ['-DGNSS_BROKER']):
                 subprocess.run([sdk/'llvm/bin/clang++', '--target=aarch64-linux-ohos',
                                 '--sysroot='+str(sdk/'sysroot'), '-std=c++17', '-Wall', '-Wextra',
                                 '-Werror', '-O2', '-s', '-fno-exceptions', '-fno-rtti', '-nostdlib++',
@@ -72,6 +72,10 @@ int main(void)
                 self.assertRegex(elf, r'16 OBJECT\s+GLOBAL\s+DEFAULT\s+\d+ GnssVendorInterface')
                 self.assertEqual(elf.count('(NEEDED)'), 1)
                 self.assertIn('[libc.so]', elf)
+                if '-DGNSS_BROKER' in flags:
+                    for symbol in ('connect', 'getsockopt'):
+                        self.assertRegex(elf, r'UND ' + symbol + r'\b')
+                    self.assertNotRegex(elf, r'UND (execve|fork|waitpid|kill)\b')
 
     def test_lifecycle_without_gnss_samples(self):
         header = Path(os.environ.get('GNSS_VENDOR_HEADER', ROOT/'out/cp2a/location_vendor_lib.h'))
@@ -161,4 +165,8 @@ int main()
                             '-I'+str(header.parent), '-DTEST_CLIENT', SRC/'test_adapter_disconnect.cpp',
                             obj, '-ldl', '-o', exe],
                            check=True)
+            subprocess.run([exe], timeout=15, check=True)
+            subprocess.run(['c++', '-std=c++17', '-pthread', '-Wall', '-Wextra', '-Werror',
+                            '-I'+str(header.parent), SRC/'test_broker.cpp', obj, '-ldl',
+                            '-o', exe], check=True)
             subprocess.run([exe], timeout=15, check=True)

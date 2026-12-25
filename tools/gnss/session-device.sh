@@ -50,10 +50,10 @@ run() {
     echo "daemon_exit_$name=$rc") 2>&1 |
         grep -oE '^rx_[a-z_]+$|^OnChipReset$|^GPS_(START|STOP|CLEANUP)$|^(start|stop)SvStatus$|^daemon_exit_(gpsd|lhd)=[0-9]+$|^sensor_(abi_v1_local|abi_failed|default_unavailable|list_empty|queue_v1_local|queue_abi_failed|enable_invalid_handle|disable_invalid_handle)$|^ril_(local_open|local_callback|local_close|send_unavailable|filter_unavailable|reconnect_unavailable|open_rejected)$|^lhd_wake (acquire|release) (LHD|GPSD|SUPL) errno=[0-9]+$|CANNOT LINK EXECUTABLE|Fatal signal [0-9]+' |sort -u || true
 }
-run lhd "$((duration+17))" /vendor/etc/gnss/lhd.conf &
+run lhd "$((duration+17))" /vendor/etc/gnss/lhd.conf 9<&- &
 lp=$!
 sleep 2
-run gpsd "$((duration+13))" -c /vendor/etc/gnss/gps.xml &
+run gpsd "$((duration+13))" -c /vendor/etc/gnss/gps.xml 9<&- &
 gp=$!
 sleep 4
 for proc in gpsd lhd; do
@@ -79,7 +79,13 @@ if test "$diag" = 1; then
     monitor=$!
 fi
 rc=0
-if test "$adapter" = 1; then
+if test "$adapter" = 2; then
+    # Only gps-client gets the authenticated connection; the daemon processes
+    # close it before starting. No private probe or re-created callback table.
+    test "$PWD/gps-client" -ef /vendor/bin/panther_gnss/gps-client || exit 5
+    timeout -k 1 63 env LD_LIBRARY_PATH="$PWD:/vendor/panther" /vendor/panther/linker64 \
+        "$PWD/gps-client" "$PWD/gps.default.so" --broker-ipc "$rate" 3<&9 9<&- || rc=$?
+elif test "$adapter" = 1; then
     # Ask the system loader first, then check the absolute path returns
     # the exact same vendor table. No fallback to the direct probe.
     timeout -k 1 "$((duration+8))" env LD_LIBRARY_PATH="$PWD/ohos-lib" ./adapter-probe "$duration" || rc=$?
@@ -91,6 +97,14 @@ for proc in gpsd lhd; do
     pid=$(cat "$proc.pid")
     if test -r "/proc/$pid/maps" && grep -q "$PWD/$proc" "/proc/$pid/maps"; then
         echo "after_cleanup=$proc"
+        if test "$adapter" = 2; then
+            # Retain the timeout watchdog as a final bound if TERM is ignored.
+            kill -TERM "$pid" 2>/dev/null || true
+            sleep 1
+            if test -r "/proc/$pid/maps" && grep -Fq "$PWD/$proc" "/proc/$pid/maps"; then
+                kill -KILL "$pid" 2>/dev/null || true
+            fi
+        fi
     fi
 done
 if test "$diag" = 1; then

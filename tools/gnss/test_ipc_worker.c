@@ -57,7 +57,8 @@ static void cleanupTest(void) { ++cleanups; }
 int exerciseClient(int error, int report)
 {
     ipc = true;
-    failure = error;
+    broker = error < 0;
+    failure = broker ? 0 : error;
     Api api = {.size=112, .init=initTest, .start=startTest, .stop=stopTest,
                .cleanup=cleanupTest, .mode=modeTest};
     int result = session(&api, subscription, 0);

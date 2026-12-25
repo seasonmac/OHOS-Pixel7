@@ -22,7 +22,7 @@ int main(void)
     }
     // Exercise the actual installed worker path without changing vendor.
     const char *adapter = getenv("adapter");
-    if (adapter && !strcmp(adapter,"1")) {
+    if (adapter && (!strcmp(adapter,"1") || !strcmp(adapter,"2"))) {
         char root[PATH_MAX];
         const char *path = "/vendor/bin/panther_gnss";
         struct stat st;

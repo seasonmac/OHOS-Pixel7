@@ -1,6 +1,9 @@
 // SDK 23 OHOS GNSS vendor ABI. Android dependencies stay in a private worker.
 #include "location_vendor_lib.h"
 #include "gnss_ipc.h"
+#ifdef GNSS_BROKER
+#include "broker_ipc.h"
+#endif
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -34,6 +37,8 @@ struct Guard {
 GnssBasicCallbackIfaces cb {};
 uint32_t interval = 1000;
 int channel = -1;
+// A local PID in direct mode. In broker mode only the joinable reader
+// exists in this process, and no child process API may consume this token.
 pid_t worker = -1;
 pthread_t reader;
 bool enabled, ready, stopping, stopped, done;
@@ -41,6 +46,7 @@ bool enabled, ready, stopping, stopped, done;
 // HDI callback on that same thread, even when another thread is stopping.
 thread_local bool inReader;
 
+#ifndef GNSS_BROKER
 bool reapWorker()
 {
     // Only the reader owns waitpid after a successful pthread_create.
@@ -55,6 +61,8 @@ bool reapWorker()
     while (waitpid(worker, &status, 0) < 0 && errno == EINTR) {}
     return false;
 }
+
+#endif
 
 bool dispatch(const Packet &pkt, size_t bytes)
 {
@@ -134,7 +142,11 @@ void *receive(void *)
         close(channel);
         channel = -1;
     }
+#ifdef GNSS_BROKER
+    const bool clean = acknowledged;
+#else
     bool clean = reapWorker();
+#endif
     Guard guard(&state);
     stopped = acknowledged && clean;
     done = true;
@@ -142,6 +154,21 @@ void *receive(void *)
     return nullptr;
 }
 
+#ifdef GNSS_BROKER
+int connectBroker()
+{
+    sockaddr_un addr {};
+    socklen_t len = brokerAddress(&addr);
+    int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fd < 0) return -1;
+    if (connect(fd, reinterpret_cast<sockaddr *>(&addr), len) || !brokerPeer(fd, 0) ||
+        fcntl(fd, F_SETFL, 0) || sendStart(fd, interval)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+#else
 // A disposable private test directory is only allowed in the test build.
 // The installed build accepts no caller-controlled executable or environment.
 pid_t launch(int fd)
@@ -170,12 +197,19 @@ pid_t launch(int fd)
     _exit(126);
 }
 
+#endif
+
 bool waitEvent(bool starting)
 {
     Guard guard(&state);
     timespec until {};
     clock_gettime(CLOCK_MONOTONIC, &until);
+#ifdef GNSS_BROKER
+    // Cold lhd/gpsd setup includes 6s of settling. Stop includes wake-lock release.
+    until.tv_sec += starting ? 14 : 28;
+#else
     until.tv_sec += starting ? 4 : 2;
+#endif
     while (!done && !(starting && ready)) {
         if (pthread_cond_timedwait_monotonic_np(&changed, &state, &until)) return false;
     }
@@ -265,6 +299,17 @@ int start(uint32_t category)
     if (!enabled || category != 1) return -EINVAL;
     reclaimDisconnected();
     if (worker > 0) return -EBUSY;
+#ifdef GNSS_BROKER
+    ready = stopping = stopped = done = false;
+    channel = connectBroker();
+    if (channel < 0) return -ENOTCONN;
+    if (pthread_create(&reader, nullptr, receive, nullptr)) {
+        close(channel);
+        channel = -1;
+        return -EIO;
+    }
+    worker = 1; // A joinable reader, no local PID in broker builds.
+#else
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair)) return -errno;
     ready = stopping = stopped = done = false;
@@ -281,6 +326,7 @@ int start(uint32_t category)
         worker = -1;
         return -EIO;
     }
+#endif
     if (waitEvent(true)) return 0;
     finish();
     return -EIO;

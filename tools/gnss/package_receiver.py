@@ -80,7 +80,7 @@ def normalized(source, dest, staging):
     return files
 
 
-def build(inputs, vendor, out):
+def build(inputs, vendor, out, broker=False):
     if out.exists():
         raise FileExistsError(out)
     debugfs = os.environ.get('DEBUGFS', '/usr/local/opt/e2fsprogs/sbin/debugfs')
@@ -115,12 +115,19 @@ def build(inputs, vendor, out):
             raise ValueError('dependency set changed')
         shutil.copyfile(SRC/'receiver-entry.sh', pkg/'receiver')
         shutil.copyfile(SRC/'session-control.sh', pkg/'session-control.sh')
+        if broker:
+            subprocess.run(['bash', 'tools/gnss/build-broker.sh', base, dest/'vendor'], cwd=ROOT, check=True)
+            for path in [pkg/'broker', dest/'vendor/lib64/vendorGnssAdapter.so']:
+                graph[str(path.relative_to(dest))] = elf(path)
+                if graph[str(path.relative_to(dest))] != ['libc.so']:
+                    raise ValueError('unexpected dependencies ' + path.name)
+            deps['/vendor/lib64/vendorGnssAdapter.so'] = digest(dest/'vendor/lib64/vendorGnssAdapter.so')
         hashes = {p.name: digest(p) for p in pkg.iterdir()}
         hashes.update(deps)
         (pkg/'SHA256SUMS').write_text(''.join(f'{v}  {k}\n' for k, v in sorted(hashes.items())))
         pkg.chmod(0o700)
         for p in pkg.iterdir():
-            p.chmod(0o700 if p.name == 'receiver' else 0o600)
+            p.chmod(0o700 if p.name in ('receiver', 'broker') else 0o600)
         manifest = dict(needed=graph, external=deps, payload={p.name: digest(p) for p in pkg.iterdir()},
                         members={name: digest(p) for name, p in files.items()})
         (dest/'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True)+'\n')
@@ -132,5 +139,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ('inputs', 'vendor', 'out'):
         parser.add_argument(arg, type=Path)
+    parser.add_argument('--broker', action='store_true')
     args = parser.parse_args()
-    build(args.inputs, args.vendor, args.out)
+    build(args.inputs, args.vendor, args.out, args.broker)

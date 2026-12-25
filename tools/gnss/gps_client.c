@@ -14,6 +14,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "client_ipc.h"
+#include "broker_ipc.h"
 #ifdef __ANDROID__
 #include <android/log.h>
 static void quiet(const struct __android_log_message *m) { (void)m; }
@@ -226,7 +227,7 @@ static int session(const Api *api, Extension send, unsigned seconds)
         // Preserve those errors rather than overwriting them with a timeout.
         if (!result || result == 18 || result == 19)
             result = requested && !channelFailed ? 0 : 22; // IPC transport only
-        if (!result) control(STOPPED, 0);
+        if (!result && !broker) control(STOPPED, 0);
     }
     pthread_mutex_unlock(&lock);
     return result;
@@ -234,7 +235,8 @@ static int session(const Api *api, Extension send, unsigned seconds)
 
 int main(int argc, char **argv)
 {
-    ipc = argc == 4 && !strcmp(argv[2], "--ipc");
+    broker = argc == 4 && !strcmp(argv[2], "--broker-ipc");
+    ipc = broker || (argc == 4 && !strcmp(argv[2], "--ipc"));
     if ((!ipc && argc != 3) || argv[1][0] != '/') return 2;
     char *end;
     long value = strtol(argv[ipc ? 3 : 2], &end, 10);
@@ -244,6 +246,7 @@ int main(int argc, char **argv)
         socklen_t len = sizeof(type);
         if (getsockopt(WORKER_FD, SOL_SOCKET, SO_TYPE, &type, &len) || type != SOCK_SEQPACKET)
             return 3;
+        if (broker && !brokerPeer(WORKER_FD, LOCATION_UID)) return 3;
         intervalMs = (uint32_t)value;
     }
     // Discard all vendor log output, including constructor and destructor logs.
@@ -270,7 +273,11 @@ int main(int argc, char **argv)
         return 12;
     Extension send = (Extension)dlsym(lib, "_Z23SendGpsExtensionMessageiPKvj");
     if ((uintptr_t)send != base + 0x271fc) return 12;
+    if (broker) {
+        struct pollfd e = {WORKER_FD, POLLIN, 0};
+        if (poll(&e, 1, 0) != 0) _exit(22); // disconnected or already cancelled
+    }
     int result = session(api, send, ipc ? 0 : (unsigned)value);
-    if (ipc && result) control(ERROR_REPORT, result);
+    if (ipc && !broker && result) control(ERROR_REPORT, result);
     _exit(result);
 }

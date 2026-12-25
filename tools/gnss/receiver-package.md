@@ -26,3 +26,26 @@ python3 -B -m unittest discover -s tests -p 'test_gnss_*.py'
 仅在另行获准测试后执行。安装目录为 /vendor/bin/panther_gnss，root 属主，目录和 receiver 权限 0700，其余文件 0600。临时副本不允许 run。正式入口 `/vendor/bin/panther_gnss/receiver run 15` 限时 1 至 60 秒。入口在 /data/local/tmp 下排他创建会话目录，先检查接收机空闲状态，随后使用独立挂载与网络命名空间。固件配置和厂商存储位于私有 tmpfs。会话结束后执行原有待机恢复检查并删除会话目录。若目录已存在则拒绝启动，避免干扰其他会话。
 
 设备端退出成功表示会话基本检查通过。保留过滤后的标准输出，再用 `python3 -B tools/gnss/session_result.py session.log --adapter 1` 验证完整状态流、星报、清理与恢复。client_exit=19 表示空星表，18 表示有星未定位，0 表示收到了有效定位。不可将空星表解读为定位通过。程序不导出经纬度、卫星标识或 NMEA。
+
+## 系统 HDI 按需接入候选
+
+上述四文件包用于独立诊断。加 `--broker` 时另行生成系统适配库和单次监听器。系统镜像需已有 location_host 与 gnss_interface_service 注册配置。下列命令只离线构建，不修改源镜像。
+
+```sh
+python3 -B tools/gnss/package_receiver.py --broker out/cp2a ../out/rcp01/candidate/vendor.img out/trio2/receiver-broker02
+bash tools/gnss/build-broker-check.sh out/trio2/gnss-ipc01
+```
+
+接入版目录包含 /vendor/bin/panther_gnss/broker（root、0700）和 /vendor/lib64/vendorGnssAdapter.so（root、0644）。打包清单将外部厂商库的摘要也纳入校验。临时目录直接 check 若仍看到老的系统适配库，将按预期拒绝。gps.tar 内仍保留直连适配库供显式 run 独立诊断，系统适配库只在 HDI start 时连接监听器，没有 fork、exec、waitpid 或 kill 引用。
+
+接入版没有开机监听器。需要测试时由 root 显式运行 `/vendor/bin/panther_gnss/receiver serve`，等待一次合法请求后自动退出。serve 本身不会启动接收机。HDF 宿主的身份和权限维持不变，未运行监听器时 start 失败，不会回退到直接启动子进程。每次新会话都需重新启用监听器。
+
+1. 仅在 enable 后的正常类别 start 调用中，适配库连接本地 SOCK_SEQPACKET，双方通过 SO_PEERCRED 核对 UID 0 和 location_host UID 1022。请求仅含协议标记和 1 至 60000 毫秒的间隔。监听器不接受命令、程序名、路径或来自对端的文件描述符。
+2. 监听器将已连接的端点传给固定的会话入口。设备和包前置校验通过后，原有 runner 创建隔离环境，lhd 和 gpsd 不继承此端点。gps-client 经 FD 3 直接向系统适配库交付真实状态、星表及定位回调，监听器不解析位置。普通配置和 enable 均不触发会话。
+3. HDI stop 经同一端点传到客户端。客户端取消订阅、停止并清理，控制脚本结束私有守护进程并检查待机状态。只有客户端成功退出且外层恢复检查通过，监听器才回复 STOPPED。未按时收到 STOP、断开、异常回调或恢复失败均不能算作正常停止。客户端等待 STOP 的上限为 60 秒，另有外层 watchdog。冷启动和停机的适配库等待时间分别为 14 和 28 秒，实际系统调用方的超时仍待核对。
+
+## 仅 IPC 复测
+
+将单个 broker-check 放到设备临时目录，以 root 执行 `timeout -k 1 12 ./broker-check`。程序只依赖 libc，使用独立的进程专用抽象 Unix 地址。一个子进程将 UID/GID 切到 1022，另一个在私有 mount 和 net 命名空间下经 shell 与 timeout 交接 FD 9 到 3。不会访问 GNSS 设备或注册 HDF 服务。
+
+真机记录 out/trio2/gnss-ipc01/ipc.log 中 ipc_worker 和 ipc_client 均为 0，broker_ipc 为 verified，receiver 为 off。该项覆盖真实内核凭据及跨命名空间的控制包往返。主机测试额外检查非法请求、未授权连接、失败恢复、空星表、状态顺序及停止确认。两者均无法代替系统 HDI 完整启停、真实搜星和位置回调验证。

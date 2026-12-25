@@ -154,3 +154,14 @@ gps-client 在 IPC 模式下保留启动失败 15 和无效回调 17，避免在
 按[离线包构建步骤](../../tools/gnss/receiver-package.md)生成 out/trio2/receiver-check04。启动 37de4ab3，运行 `bash tools/gnss/check-package.sh "$serial" out/trio2/receiver-check04`，验证 24 个包内 ELF 对应的载荷和 18 项设备端依赖。真机 param 输出包含尾随空格，已适配。系统加载器解析候选库返回 table_size=96，待机值保持 0。见 out/trio2/receiver-check04/check.log。
 
 同机执行 `bash tools/gnss/hdi/run.sh "$serial" out/trio2/hdi-recheck04 --config`，名称列举命中，描述符未命中，远端代理版本 2.0，remote_config_rc=0。详见 out/trio2/hdi-recheck04/hdi.log。此次没有启动接收机。仍需打通已安装宿主与接收机进程的生命周期，并在室外验证搜星和有效定位。
+
+### 隔离接收机与 HDI 控制通道
+
+启动 37de4ab3，按[接入包说明](../../tools/gnss/receiver-package.md)构建 --broker 版本。未安装候选或发布监听服务。执行以下命令复测。
+
+```sh
+bash tools/gnss/run-broker-check.sh "$serial" out/trio2/gnss-ipc01
+bash tools/gnss/check-package.sh "$serial" out/trio2/receiver-broker02
+```
+
+IPC 进程以 location_host 对应 UID 1022 发起连接，校验两端凭据，经过私有挂载和网络命名空间将 FD 9 传给 FD 3，控制消息往返通过。另在私有挂载中校验接入包的适配库，系统加载器返回 96 字节接口，HDI 2.0 本地配置返回 0。已安装适配库摘要及 location_host PID 未变，nstandby 保持 0。见 ipc.log 和 check.log。此轮未启动 lhd 或 gpsd，没有位置请求。实际 HDI 启停和室外定位仍未验证。

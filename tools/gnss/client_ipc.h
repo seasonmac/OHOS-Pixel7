@@ -5,7 +5,7 @@
 #include <stdatomic.h>
 #include <sys/socket.h>
 
-static bool ipc;
+static bool ipc, broker;
 static atomic_bool channelFailed;
 static uint32_t intervalMs = 1000;
 
@@ -74,7 +74,7 @@ static bool awaitStop(void)
     Header h;
     struct pollfd fd = {WORKER_FD, POLLIN, 0};
     int rc;
-    do { rc = poll(&fd, 1, 65000); } while (rc < 0 && errno == EINTR);
+    do { rc = poll(&fd, 1, broker ? 60000 : 65000); } while (rc < 0 && errno == EINTR);
     if (rc <= 0 || !(fd.revents & POLLIN)) return false;
     ssize_t n;
     do {

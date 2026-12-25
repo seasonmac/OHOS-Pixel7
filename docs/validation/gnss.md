@@ -130,3 +130,5 @@ GNSS_DIAG=1 GNSS_ADAPTER=1 bash tools/gnss/session.sh "$serial" out/cp2a 25
 当前隔离会话对 GpsApi 开放本地 RIL 回调注册，向请求方明确报告蜂窝服务不可用，不合成基站、传感器或位置数据。该模式仅测试独立 GNSS。系统 libgnss_interface_service_2.0.z.so 的 getter 必须返回适配库的同一张 96 字节接口表。OHOS 的库搜索目录只包含 vendorGnssAdapter.so，Bionic 客户端用独立进程与本地消息套接字交互。
 
 真机两次 25 秒测试均收到状态 3、1、2、4 和 24 次空星表。第二次确认正式固件下载并校验通过，客户端运行期间 ttyBCM 中断增加 675，PPS、SPI 统计增量为零。会话退出后接收机待机，模块引用归零。未收到有效位置，验收脚本按预期拒绝通过。CP2A 原厂 /etc/gnss 没有 gps.conf，缺少可选紧急补丁也未阻止正式固件启动。仍需开阔区域验证星表和定位，以及集成守护进程的生命周期管理。
+
+正式路径测试使用 installed 版本。runner 在私有挂载命名空间内将工作目录绑定至 /vendor/bin/panther_gnss，进程退出后真机系统目录不变。60 秒实测收到 59 次空星表，中断增量 935，未定位。另一次无硬件检查先通过系统 getter 加载库，再与绝对路径打开的接口表对比，得到 adapter_loader=system table_size=96。测试环境是否有开阔天空尚未确认。量产路径还需要将厂商库和工作进程纳入镜像，为服务接入启动、停止和故障回收。

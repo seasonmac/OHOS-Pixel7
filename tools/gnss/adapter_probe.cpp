@@ -40,6 +40,18 @@ static const GnssVendorInterface *load(bool direct)
     char cwd[PATH_MAX], name[PATH_MAX + 40];
     if (!getcwd(cwd, sizeof(cwd))) return nullptr;
     snprintf(name, sizeof(name), "%s/vendorGnssAdapter.so", cwd);
+    const GnssVendorInterface *resolved = nullptr;
+    if (!direct) {
+        void *service = dlopen("/vendor/lib64/libgnss_interface_service_2.0.z.so", RTLD_NOW|RTLD_LOCAL);
+        if (!service) { printf("service_error=%s\n", dlerror()); return nullptr; }
+        auto get = (void *(*)())dlsym(service, "_ZN" CLASS "11GetInstanceEv");
+        auto resolve = (const GnssVendorInterface *(*)(const void *))dlsym(service,
+            "_ZNK" CLASS "22GetGnssVendorInterfaceEv");
+        if (!get || !resolve) { puts("adapter_error=service_symbols"); return nullptr; }
+        auto *self = get();
+        if (!self) { puts("adapter_error=service_instance"); return nullptr; }
+        resolved = resolve(self);
+    }
     void *lib = dlopen(name, RTLD_NOW | RTLD_LOCAL);
     if (!lib) { printf("adapter_error=%s\n", dlerror()); return nullptr; }
     auto *dev = static_cast<const GnssVendorDevice *>(dlsym(lib, "GnssVendorInterface"));
@@ -50,15 +62,6 @@ static const GnssVendorInterface *load(bool direct)
     auto *api = dev->getGnssInterface();
     if (!api || api->size != sizeof(*api)) { puts("adapter_error=vendor_table"); return nullptr; }
     if (!direct) {
-        void *service = dlopen("/vendor/lib64/libgnss_interface_service_2.0.z.so", RTLD_NOW|RTLD_LOCAL);
-        if (!service) { printf("service_error=%s\n", dlerror()); return nullptr; }
-        auto get = (void *(*)())dlsym(service, "_ZN" CLASS "11GetInstanceEv");
-        auto resolve = (const GnssVendorInterface *(*)(const void *))dlsym(service,
-            "_ZNK" CLASS "22GetGnssVendorInterfaceEv");
-        if (!get || !resolve) { puts("adapter_error=service_symbols"); return nullptr; }
-        auto *self = get();
-        if (!self) { puts("adapter_error=service_instance"); return nullptr; }
-        auto *resolved = resolve(self);
         if (resolved != api) {
             puts(resolved ? "adapter_error=service_table_mismatch" : "adapter_error=service_table_null");
             const char *err = dlerror();

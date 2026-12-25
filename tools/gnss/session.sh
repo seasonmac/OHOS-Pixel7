@@ -18,7 +18,7 @@ sdk=${OHOS_NATIVE_HOME:-"$HOME/Library/OpenHarmony/Sdk/23/native"}
 bash tools/gnss/build-offline-sensor.sh "$d" "${VENDOR_IMG:-out/p2-meta/images/vendor.img}" >"$d/build-sensor.log"
 LC_ALL=C shasum -a256 "$d/offline-sensor.so" |grep "^a8eead2787f4b3db80e3145fb9d2d4d8957ec2d530463303b04b0e87acc9d694 "
 if [[ $adapter == 1 ]]; then
-    bash tools/gnss/build-adapter.sh "$d" isolated-test
+    bash tools/gnss/build-adapter.sh "$d" installed
 else
     bash tools/gnss/build-gps-client.sh "$d/gps-client"
 fi

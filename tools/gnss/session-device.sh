@@ -5,6 +5,7 @@ echo ISOLATED
 echo session_seconds=$duration
 unset LD_PRELOAD LD_LIBRARY_PATH
 if test "$adapter" = 1; then
+    test "$PWD/gps-client" -ef /vendor/bin/panther_gnss/gps-client || exit 5
     echo GNSS_ADAPTER=1
     chmod 700 . adapter-probe
     # Only the OHOS adapter may be looked up by SONAME in this process.
@@ -79,7 +80,7 @@ if test "$diag" = 1; then
 fi
 rc=0
 if test "$adapter" = 1; then
-    # Preload by absolute path, then require the system loader to return
+    # Ask the system loader first, then check the absolute path returns
     # the exact same vendor table. No fallback to the direct probe.
     timeout -k 1 "$((duration+8))" env LD_LIBRARY_PATH="$PWD/ohos-lib" ./adapter-probe "$duration" || rc=$?
 else

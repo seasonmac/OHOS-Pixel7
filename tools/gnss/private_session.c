@@ -2,6 +2,9 @@
 #define _GNU_SOURCE
 #include <sched.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <limits.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -16,6 +19,20 @@ int main(void)
         mkdir("/vendor/etc/gnss", 0755)) {
         perror("isolation");
         return 2;
+    }
+    // Exercise the actual installed worker path without changing vendor.
+    const char *adapter = getenv("adapter");
+    if (adapter && !strcmp(adapter,"1")) {
+        char root[PATH_MAX];
+        const char *path = "/vendor/bin/panther_gnss";
+        struct stat st;
+        if (!getcwd(root,sizeof(root)) || stat(root,&st) || st.st_uid != 0 ||
+            (st.st_mode & 077) ||
+            mount("tmpfs", "/vendor/bin", "tmpfs", MS_NOSUID|MS_NODEV, "mode=0755,size=1m") ||
+            mkdir(path,0700) || mount(root,path,NULL,MS_BIND,NULL)) {
+            perror("private worker mount");
+            return 4;
+        }
     }
     execl("/bin/sh", "sh", "session-device.sh", (char *)0);
     perror("session");

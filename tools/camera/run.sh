@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 serial=${1:?panther serial}
 probe=${2:-info}
-[[ "$probe" = info || "$probe" = list || "$probe" = identity ]] || exit 2
+[[ "$probe" = info || "$probe" = list || "$probe" = dma || "$probe" = identity ]] || exit 2
 phone() { hdc -t "$serial" shell "$1"; }
 test "$(phone 'param get ohos.boot.hardware' |tr -d '[:space:]')" = panther
 dir=$(phone 'umask 077; mktemp -d /data/local/tmp/camlist.XXXXXXXX'|tr -d '\r')

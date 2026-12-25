@@ -41,3 +41,7 @@ UFS LUN、分区节点、启动完成参数、桌面、渲染服务、证书节�
 只读复测命令为 `python3 -B tools/boot/compare_kernel.py "$serial" out/p1-kernel/r2/candidate/boot.img`。先比对 boot_a 的完整 SHA-256，再从 Android boot v3/v4 的 LZ4 内核中定位主内核 Linux notes，排除两个内嵌 vDSO 的 GNU notes。与当前 /sys/kernel/notes 比对，匹配返回 0，不匹配返回 1。该命令不会修改启动记录。
 
 启动 37de4ab3，boot_a 与 r2 存档一致，系统和厂商分区与 gnss01 一致。两边 uname 版本均为 6.1.162-android14-11-panther-ohos61，但存档内核 Build ID 为 4c898896903fe91d44e9ec99a07e2c63f8ffe8b4，运行内核为 8be82db71f537664d00f6619223d7449f6d24716。A 槽偏移 48 的四字节为 02 0c 00 00。当前启动不证明存档内核已正常启动，未设置成功位。记录见 out/trio2/health05/live.log 和 kernel.log。
+
+## 37de4ab3 临时内核识别
+
+运行内核 Build ID 8be82db71f537664d00f6619223d7449f6d24716 与服务器 out/xpm-check.Y2AhKhvy/obj/vmlinux 相同，与 boot_a 中的 4c898896903fe91d44e9ec99a07e2c63f8ffe8b4 不同。服务器 Module.symvers 与本地 out/p1-kernel/link02/Module.symvers 的 SHA256 均为 ed35cfb11930c8bf01b0fd050050545ec9c92dbc6c8e127ec6a91b858a4f5312。该次运行不能证明 boot_a 成功启动。此前检查发现 A 槽成功位已清除，B 槽不可启动。本轮未修改 DevInfo，未重启或刷写。

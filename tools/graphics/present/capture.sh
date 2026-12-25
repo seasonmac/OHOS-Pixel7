@@ -6,6 +6,11 @@ out=${2:?new directory}
 mode=${3:-steady}
 format=${4:-37}
 images=${5:-4}
+space=${6:-}
+case "$format:$space" in
+    *:|64:sdr|64:pq|64:hlg) ;;
+    *) exit 2 ;;
+esac
 [[ "$images" = 3 || "$images" = 4 ]] || exit 2
 [[ "$format" =~ ^(4|37|43|44|50|58|64|97)$ ]] || exit 2
 [[ "$mode" = steady || "$mode" = resume || "$mode" = wake ]] || exit 2
@@ -43,9 +48,9 @@ sleep 2
 aa start -b org.panther.devprobe -a EntryAbility --ps probe present'
     fi
 fi
-phone 'aa force-stop org.panther.devprobe; power-shell wakeup; sleep 1; cat /proc/sys/kernel/random/boot_id; aa start -b org.panther.devprobe -a EntryAbility --ps probe present --ps pixelFormat '"$format"'
+phone 'aa force-stop org.panther.devprobe; power-shell wakeup; sleep 1; cat /proc/sys/kernel/random/boot_id; aa start -b org.panther.devprobe -a EntryAbility --ps probe present --ps pixelFormat '"$format$space"'
 '"$interrupt"'
-sleep 9; p=$(pidof org.panther.devprobe); echo pid=$p; test -n "$p" || exit 1; grep VmRSS /proc/$p/status; hilog -x -P "$p" -T DevPresent,DevProbe,DevLife,DevFormat' > "$out/render.log"
+sleep 9; p=$(pidof org.panther.devprobe); echo pid=$p; test -n "$p" || exit 1; grep VmRSS /proc/$p/status; hilog -x -P "$p" -T DevPresent,DevProbe,DevLife,DevFormat,DevHDR' > "$out/render.log"
 tail -4 "$out/render.log"
 if [[ "$mode" == wake ]]; then
     test "$(grep -c 'Current State: AWAKE' "$out/render.log")" = 2
@@ -58,6 +63,10 @@ focused() {
         awk -v p="$(sed -n 's/^pid=//p' "$out/render.log")" '$1=="devprobe0" && $3==p {w=$4} $1=="Focus" {f=$3} END {exit !(w && w==f)}'
 }
 focused
+if [[ -n "$space" ]]; then
+    phone 'grep -E "format=|hdr_metadata|hdr_output|bpc=" /sys/kernel/debug/dri/0/state' >"$out/drm.log"
+    focused
+fi
 dir=$(phone 'mktemp -d /data/local/tmp/present.XXXXXXXX'|tr -d '\r')
 [[ "$dir" =~ ^/data/local/tmp/present\.[a-zA-Z0-9]{8}$ ]]
 trap 'phone "unlink $dir/frame.jpeg; rmdir $dir"' EXIT

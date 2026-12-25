@@ -21,7 +21,14 @@ if [[ ${AV_CLOCK:-0} == 1 ]]; then
 fi
 mkdir -p "$out/libs/arm64-v8a"
 tmp=$(mktemp -d)
-trap 'rm -f "$tmp"/{vert,frag}.inc; rmdir "$tmp"' EXIT
+trap 'rm -f "$tmp"/{vert,frag}.inc "$tmp/hdr.o"; rmdir "$tmp"' EXIT
+hdr=()
+if [[ ${HDR_PROBE:-0} == 1 ]]; then
+  [[ ${SCAN_IDS:-0} == 0 && ${GRAY_RAMP:-0} == 0 && ${VK_SOAK:-0} == 0 ]] || exit 2
+  "$sdk/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" \
+    -O2 -fPIC -std=c++17 -Wall -Wextra -Werror -c hdr_buffer.cpp -o "$tmp/hdr.o"
+  hdr=(-DHDR_PROBE=1 "$tmp/hdr.o" -lnative_window -lnative_buffer -lc++_static -lc++abi)
+fi
 for shader in vert frag; do
   if [[ -n ${SHADER_DIR:-} ]]; then
     cp "$SHADER_DIR/$shader.inc" "$tmp/$shader.inc"
@@ -31,4 +38,4 @@ for shader in vert frag; do
 done
 "$sdk/llvm/bin/clang" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" \
   -DGRAY_RAMP="${GRAY_RAMP:-0}" -DVK_SOAK="${VK_SOAK:-0}" -DMIN_IMAGES="${MIN_IMAGES:-0}" -DSCAN_IDS="${SCAN_IDS:-0}" -std=c11 -D_GNU_SOURCE -shared -fPIC -O2 -I"$tmp" -Wall -Wextra -Werror -Wl,-z,defs \
-  present.c ${audio[@]+"${audio[@]}"} -lvulkan -lnative_vsync -lace_ndk.z -lace_napi.z -lhilog_ndk.z -o "$out/libs/arm64-v8a/libpresent.so"
+  present.c ${audio[@]+"${audio[@]}"} ${hdr[@]+"${hdr[@]}"} -lvulkan -lnative_vsync -lace_ndk.z -lace_napi.z -lhilog_ndk.z -o "$out/libs/arm64-v8a/libpresent.so"

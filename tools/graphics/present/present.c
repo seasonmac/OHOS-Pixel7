@@ -13,6 +13,10 @@
 #include <string.h>
 #include <time.h>
 #include <vulkan/vulkan.h>
+#if HDR_PROBE
+#include "hdr_probe.h"
+void logLastBuffer(OHNativeWindow *window);
+#endif
 
 #define LOG(...)                                                               \
   OH_LOG_Print(LOG_APP, LOG_INFO, 0x1200, "DevPresent", __VA_ARGS__)
@@ -42,6 +46,8 @@ static struct {
   void *window;
   uint32_t width, height;
   VkFormat format;
+  VkColorSpaceKHR space;
+  int ramp;
 } target;
 static uint64_t now(void) {
   struct timespec t;
@@ -82,9 +88,16 @@ static void *render(void *unused) {
   VkFence fence = 0;
   uint64_t start = now();
   const char *ext[] = {VK_KHR_SURFACE_EXTENSION_NAME,
-                       VK_OHOS_SURFACE_EXTENSION_NAME};
+                       VK_OHOS_SURFACE_EXTENSION_NAME,
+                       VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME};
+#if HDR_PROBE
+  int spaces = target.ramp ? hasExtension(NULL, ext[2]) : 0;
+  NEED(spaces >= 0);
+#else
+  int spaces = 0;
+#endif
   VkInstanceCreateInfo ic = {S(INSTANCE_CREATE_INFO),
-                             .enabledExtensionCount = 2,
+                             .enabledExtensionCount = 2 + spaces,
                              .ppEnabledExtensionNames = ext};
   CHECK(vkCreateInstance(&ic, NULL, &inst));
   VkSurfaceCreateInfoOHOS sc = {S(SURFACE_CREATE_INFO_OHOS),
@@ -118,10 +131,18 @@ static void *render(void *unused) {
   VkDeviceQueueCreateInfo qi = {S(DEVICE_QUEUE_CREATE_INFO),
                                 .queueFamilyIndex = q, .queueCount = 1,
                                 .pQueuePriorities = &priority};
-  const char *swap = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+  const char *swap[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_EXT_HDR_METADATA_EXTENSION_NAME};
+#if HDR_PROBE
+  int meta = target.ramp ? hasExtension(gpu, swap[1]) : 0;
+  if (target.ramp)
+    HDR_LOG("extensions space=%{public}d metadata=%{public}d", spaces, meta);
+  NEED(meta >= 0);
+#else
+  int meta = 0;
+#endif
   VkDeviceCreateInfo di = {S(DEVICE_CREATE_INFO), .queueCreateInfoCount = 1,
-                           .pQueueCreateInfos = &qi, .enabledExtensionCount = 1,
-                           .ppEnabledExtensionNames = &swap};
+                           .pQueueCreateInfos = &qi, .enabledExtensionCount = 1 + meta,
+                           .ppEnabledExtensionNames = swap};
   CHECK(vkCreateDevice(gpu, &di, NULL, &d));
   VkQueue queue;
   vkGetDeviceQueue(d, q, 0, &queue);
@@ -135,7 +156,7 @@ static void *render(void *unused) {
     OH_LOG_Print(LOG_APP, LOG_INFO, 0x1200, "DevFormat",
                  "format=%{public}u space=%{public}u", formats[i].format, formats[i].colorSpace);
     if (formats[i].format == target.format &&
-        formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
+        formats[i].colorSpace == target.space)
       f = i;
   }
   NEED(f < n);
@@ -163,6 +184,23 @@ static void *render(void *unused) {
       .presentMode = VK_PRESENT_MODE_FIFO_KHR,
       .clipped = VK_TRUE};
   CHECK(vkCreateSwapchainKHR(d, &ci, NULL, &chain));
+#if HDR_PROBE
+  if (target.ramp) {
+    NEED(size.width == 1080 && size.height == 2292);
+    logSpace(target.window, target.space, 0);
+    if (meta && target.space != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+      PFN_vkSetHdrMetadataEXT set = (PFN_vkSetHdrMetadataEXT)vkGetDeviceProcAddr(d, "vkSetHdrMetadataEXT");
+      NEED(set);
+      VkHdrMetadataEXT metadata = {S(HDR_METADATA_EXT),
+          .displayPrimaryRed = {0.708f, 0.292f}, .displayPrimaryGreen = {0.170f, 0.797f},
+          .displayPrimaryBlue = {0.131f, 0.046f}, .whitePoint = {0.3127f, 0.3290f},
+          .maxLuminance = 1000.f, .minLuminance = 0.005f,
+          .maxContentLightLevel = 1000.f, .maxFrameAverageLightLevel = 400.f};
+      set(d, 1, &chain, &metadata);
+      HDR_LOG("metadata called");
+    }
+  }
+#endif
   VkImage images[LIMIT];
   n = LIMIT;
   CHECK(vkGetSwapchainImagesKHR(d, chain, &n, images));
@@ -352,6 +390,10 @@ static void *render(void *unused) {
       vkCmdClearAttachments(cmd, 1, &a, 1, &r);
     }
 #endif
+#if HDR_PROBE
+    if (target.ramp)
+      hdrPattern(cmd, j);
+#endif
     vkCmdEndRenderPass(cmd);
     CHECK(vkEndCommandBuffer(cmd));
     VkPipelineStageFlags wait = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -406,6 +448,13 @@ static void *render(void *unused) {
     CHECK(vkResetFences(d, 1, &fence));
   }
   CHECK(vkQueueWaitIdle(queue));
+#if HDR_PROBE
+  if (target.ramp) {
+    logSpace(target.window, target.space, 480);
+    logLastBuffer(target.window);
+  }
+#endif
+
 #if AV_CLOCK
   struct timespec tail = {.tv_nsec = 200000000};
   CHECK(nanosleep(&tail, NULL));
@@ -511,6 +560,18 @@ static void createSurface(OH_NativeXComponent *c, void *w) {
     if (!strcmp(id, expected))
       target.format = allowed[i];
   }
+  target.space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+#if HDR_PROBE
+  target.ramp = !strcmp(id, "vkSurface64sdr") || !strcmp(id, "vkSurface64pq") ||
+                !strcmp(id, "vkSurface64hlg");
+  if (target.ramp) {
+    target.format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+    if (!strcmp(id, "vkSurface64pq"))
+      target.space = VK_COLOR_SPACE_HDR10_ST2084_EXT;
+    if (!strcmp(id, "vkSurface64hlg"))
+      target.space = VK_COLOR_SPACE_HDR10_HLG_EXT;
+  }
+#endif
   if (!target.format) {
     LOG("invalid format id");
     return;

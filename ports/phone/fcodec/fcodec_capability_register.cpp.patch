@@ -8,7 +8,7 @@
  #include "avcodec_codec_name.h"
  #include "fcodec_surport_codec.h"
  
-@@ -486,6 +487,18 @@
+@@ -486,6 +487,28 @@
      for (uint32_t i = 0; i < SUPPORT_VCODEC_NUM; ++i) {
          CapabilityData capsData;
          GetCapabilityData(capsData, i);
@@ -23,16 +23,28 @@
 +            mfc.frameRate.maxVal = 60;
 +            capaArray.emplace_back(mfc);
 +            GetAvcCapProf(capaArray);
++            // Only the Main 8-bit SDR path is supported by the NV12 MFC adapter.
++            mfc.codecName = "OMX.Exynos.HEVC.Decoder";
++            mfc.mimeType = "video/hevc";
++            mfc.width.maxVal = 1920;
++            mfc.height.maxVal = 1080;
++            mfc.frameRate.maxVal = 30;
++            mfc.profiles = {HEVC_PROFILE_MAIN};
++            mfc.profileLevelsMap = {{HEVC_PROFILE_MAIN, {HEVC_LEVEL_1, HEVC_LEVEL_2, HEVC_LEVEL_21,
++                HEVC_LEVEL_3, HEVC_LEVEL_31, HEVC_LEVEL_4}}};
++            capaArray.emplace_back(mfc);
 +        }
          capaArray.emplace_back(capsData);
          if (capsData.mimeType == "video/mpeg2") {
              GetMpeg2CapProf(capaArray);
-@@ -529,7 +542,7 @@
+@@ -529,7 +552,9 @@
  static ResolutionRange GetResolutionRange(const std::string &codecName)
  {
      ResolutionRange range = {2, 4096, 2, 4096};
 -    if (codecName == AVCodecCodecName::VIDEO_DECODER_AVC_NAME) {
-+    if (codecName == AVCodecCodecName::VIDEO_DECODER_AVC_NAME || codecName == "OMX.Exynos.AVC.Decoder") {
++    if (codecName == "OMX.Exynos.HEVC.Decoder") {
++        range = {2, 1920, 2, 1080};
++    } else if (codecName == AVCodecCodecName::VIDEO_DECODER_AVC_NAME || codecName == "OMX.Exynos.AVC.Decoder") {
          range = {2, 5120, 2, 5120}; // H.264/AVC: [2, 5120] x [2, 5120]
      } else if (codecName == AVCodecCodecName::VIDEO_DECODER_H263_NAME) {
          range = {20, 2048, 20, 1152}; // H.263: [20, 2048] x [20, 1152]

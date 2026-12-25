@@ -107,3 +107,42 @@ python3 tools/video/check_hevc.py --native-avc "$d/avc.mp4" "$d/avc"
 ```
 
 仅覆盖单视频轨、SDR、同步帧跳转。探针直接调用仓库 MFC，未经过系统 FCodec 选择与 Surface。系统仍只注册 Exynos AVC，ArkUI Video 的 HEVC 错误仍待修复。下一步验证 FCodec 的 HEVC Main 能力匹配、初始化与刷新、格式变化以及 Surface 首帧，保留 AVC 回归。
+
+### FCodec HEVC 候选库与 Surface
+
+2026-12-25，Pixel 7，OpenHarmony 7.0.0.39，6.1.162，bus01，启动 6ad134d8。仓库 FCodec 增加 OMX.Exynos.HEVC.Decoder，仅公布 Main 8 位、最高 1920×1080、30 fps、Level 4。MFC 直接解码，无需 FFmpeg 软件 HEVC 解码器。显式 Main10 配置被拒，随后在同一实例配置 Main 成功。未测试未标明 profile 的 10 位输入。SA30 回放仍限原 AVC 路径。
+
+隔离进程通过绝对路径加载候选库，调用 GetFCodecCapabilityList 和 CreateFCodecByName，使用异步回调送入带时间戳的 Annex B 测试数据。对 Surface 模式逐帧执行 RenderOutputBuffer、AcquireBuffer、等待有效栅栏、核对时间戳、读取 24 组 YUV、ReleaseBuffer。格式值 24，步幅 1920，分配 3112960 字节。每一帧与独立软件解码及 30 fps 四舍五入到微秒的 PTS 一致。包含一次 EOS、Stop、Release，结束后实例为 0。
+
+| 最终构建日志，位于 out/p2-fcodec | 路径 | 采样和时间戳匹配 | MFC-0 中断增量 |
+|---|---|---:|---:|
+| run6.log | AVC Surface | 720/720 | 732 |
+| run7.log | HEVC Surface，刷新并跳转 | 737/737 | 769 |
+| run8.log | HEVC Surface 连续输出 | 720/720 | 732 |
+| run9.log | HEVC 内存输出 | 720/720 | 732 |
+
+run7 在送入 394 包、消费 377 帧时 Flush，清空客户端旧回调，重新 Start 并从帧 360 送至 EOS。重叠 17 帧均按预期重复。run4 也通过同一检查。早期 run2 错误等待无效栅栏而失败，run5 过早读取内核状态，均未计入。此处无窗口上屏、系统服务选码、ArkUI、音频或性能验收。候选 SHA-256 为 64c411fd0767031bbe19c51472145bb86b7575b64eac7052b5272d5efffe02cb。系统库仍为 bbd61bf5d1e94e34e4ed52cd0487af3458871df4f028db62de207b850f060a6d，media_service PID 968 不变。
+
+#### 复测
+
+使用含 out/panther 的 Linux 系统源码树本地副本，保留 fcodec.ninja 对应的头文件、静态库、动态库、系统 libc++ 头文件及 __config_site、打包后的 system/lib64 依赖。Mac 使用 SDK 23 编译器，脚本校验 ports/phone/sources.json 的原始及补丁后哈希。此本地构建用于隔离验证，正式构建沿用 ports/phone/build_components.py 和 stage.py，尚未在服务器重建或部署。准备前文 HEVC 闭合 GOP 和 AVC 片源，分别命名为 hevc.mp4 和 avc.mp4。
+
+```bash
+set -e
+d=out/p2-fcodec-repeat
+mkdir -p "$d/avc" "$d/hevc"
+python3 tools/video/fcodec_build.py "$tree" "$d/bin"
+for codec in hevc avc; do
+    fmt=hevc
+    if [ "$codec" = avc ]; then fmt=h264; fi
+    ffmpeg -nostdin -v error -n -i "$codec.mp4" -map 0:v:0 -c copy -bsf:v "${fmt}_mp4toannexb" -f "$fmt" "$d/$codec/stream"
+    ffprobe -v error -f "$fmt" -show_entries packet=size -of csv=p=0 "$d/$codec/stream" > "$d/$codec/sizes"
+    python3 tools/video/hevc_packets.py "$codec.mp4" "$d/$codec/sizes"
+done
+for mode in avc seek surface buffer; do
+    codec=hevc
+    if [ "$mode" = avc ]; then codec=avc; fi
+    bash tools/video/fcodec-device.sh "$serial" "$d/bin" "$d/$codec" "$d/$mode.log" "$mode"
+    python3 tools/video/check_fcodec.py "$mode" "$codec.mp4" "$d/$mode.log"
+done
+```

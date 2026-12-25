@@ -170,8 +170,9 @@ Android NDK 编译的 API 35 ARM64 目标的 storage-bridge.so 导出 property_s
 | deps | 两程序仅运行 linker64 --list，要求均能解析，libtrusty.so 来自当前私有目录。无 SG 模块、会话程序或 TA 上传。 |
 | storage | 另编译 OHOS 会话程序，临时加载已验证的 sg.ko，核对 sg1 类型、设备号及目标 UFS LUN，运行 ./session storage。要求单行 STORAGE_OK、会话正常退出和 RESTORED。不传 TA。 |
 | app | 在 storage 的基础上另传已校验的 g7.app，执行 ./session app，要求单行 APP_OK、会话正常退出和 RESTORED。 |
+| version | 仅在同次启动已加载匹配 TA 后，对已就绪的存储代理使用独立的 goodix-version 进程。不传 TA 和指纹服务。要求 GOODIX_VERSION_OK、VERSION_QUERY_OK 和 RESTORED。 |
 
-storage 与 app 仅限已确认同版本、已授权真实持久化写入的场景。RESTORED 仅指临时 SG 模块和可见挂载检查通过，无法撤销 TEE、RPMB、persist 或 /data 内已写入的状态。APP_OK 不代表指纹录入或认证成功。此流程不操作指纹模板。
+storage、app 与 version 仅限已确认同版本、已授权真实持久化写入的场景。RESTORED 仅指临时 SG 模块和可见挂载检查通过，无法撤销 TEE、RPMB、persist 或 /data 内已写入的状态。APP_OK 不代表指纹录入或认证成功。此流程不操作指纹模板。
 
 
 ## CP3A Goodix 用户态依赖
@@ -189,3 +190,19 @@ OHOS 没有 Android vold。未适配时代理在 Binder 服务发现阶段等待
 本机真机验证先执行 deps 和 storage，随后按授权执行 app。sg1 为 21:1、类型 30、UFS LUN 49476。进程以 system 身份先报告 fs_ready_rw，再报告 fs_ready。原厂 trusty_apploader 返回 0，出现 APP_OK、SESSION_EXIT_OK、RESTORED。Goodix 独立重定位也通过。代理 SIGTERM 处理器在 CP3A 的 0xe3a0 置停止标志，0xe358 只在已置位时报告终止，0xe394 将负值映射为退出码 1。父进程仅在主动停止并捕获对应 -1 消息时接受该退出码。
 
 测试保留原厂 /data/vendor/ss 目录及 persist 链接，允许 TEE 自主管理持久化存储。临时挂载和 sg 模块已清理。未读取指纹模板。该结果只验证 TA 加载，不能替代录入、匹配或 OHOS 用户认证验证。新下载的 CP3A 压缩包已清理，保留本地经清单校验的组件。
+
+## Goodix 版本查询
+
+out/trio2/goodix.log 中 CP3A 私有库检查实际返回 relocated=libgf_hal.so uid=65534 entry_called=0。版本探针单独使用 CP3A 的 libgf_hal.so，摘要固定为 1599b83c73859616b40fed2b4288be1259968b362b1ab06577d74358b6dcebc8。构建时限定 9 个原厂导入符号。ABI 声明依据此二进制的 ARM64 对象尺寸、成员位置和 libc++ 字符串布局，不能直接复用于其他版本。
+
+```sh
+bash tools/fingerprint/build-goodix-version.sh out/trio2/cp3a-fp/private out/trio2/goodix-version
+```
+
+仅在 SG、Goodix 及存储均满足条件时使用 storage-live.sh 的 version 模式。探针使用实际 Device::open 与 controlSpiClock、CaEntry::startTap 和 HalContext::getTaVersion。打开设备会复位传感器并临时占用中断。此阶段不启动 Android 指纹服务或完整 HalContext::init，不开启 Netlink 监听、触摸事件、模板枚举或认证，不构造 TEE 命令。完整引擎中的电源、显示和传感器接口仍未验证。
+
+首次 out/trio2/storage-version.PQ8KHqez/live.log 记录 device_open=0、spi_clock=0、ca_start=0、clock_release=0，TA 返回 V26.02.01.86。之后额外调用的 shutdownTap 返回 1012，整轮未通过。CP3A 库的主动退出路径要求 4 字节响应，失败原因为何尚未确认。完整 deinit 会先调用 Device::remove 和 close，再调用 shutdownTap 且忽略它的返回值，不能借此证明主动退出成功。
+
+修订探针仅释放当前客户端。离开作用域时 HalContext 析构经 destroy 回收 Device 与 CaEntry，TrustyApp 析构释放映射和描述符。程序按设备号检查自身 /proc/self/fd，要求 Goodix 和 Trusty 描述符从各 0 个变为各 1 个，再恢复为各 0 个。通过仅表示客户端查询与释放成立，不表示 TA 已退出。
+
+复测 out/trio2/storage-version.60ouk2WF/live.log 返回同一版本 V26.02.01.86，三轮描述符检查分别为 0/0、1/1、0/0。GOODIX_VERSION_OK、VERSION_QUERY_OK、SESSION_EXIT_OK 和 RESTORED 均出现。首次主动 shutdownTap 返回 1012 的问题仍独立保留，复测没有重复调用它。

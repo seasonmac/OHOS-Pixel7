@@ -44,6 +44,16 @@ class StorageTransfer(unittest.TestCase):
         self.assertEqual(set(stage.select(self.files, 'goodix')),
                          {stage.GOODIX, 'libtrusty.so', 'libc.so', 'linker64'})
 
+    def test_version_has_vendor_hal_without_ta_or_auth_service(self):
+        report = json.loads(self.files['report.json'])
+        spec = report['elf'][stage.START[0]].copy()
+        spec['group'] = 'goodix'
+        report['elf']['libgf_hal.so'] = spec
+        self.files['private/libgf_hal.so'] = self.files['private/'+stage.START[0]]
+        self.files['report.json'] = json.dumps(report).encode()
+        self.assertEqual(set(stage.select(self.files, 'version')),
+                         {*stage.START, 'libgf_hal.so', 'libtrusty.so', 'libc.so', 'linker64'})
+
     def test_manifest_replacement_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -1,8 +1,8 @@
 #!/bin/bash
-# Explicit modes only. storage/app can change persistent secure storage.
+# Explicit modes only. storage/app/version can change persistent secure storage.
 set -euo pipefail
-if [[ $# != 3 || ! $3 =~ ^(deps|storage|app)$ ]]; then
-    echo "usage: bash $0 USB_SERIAL out/trio2 deps|storage|app" >&2
+if [[ $# != 3 || ! $3 =~ ^(deps|storage|app|version)$ ]]; then
+    echo "usage: bash $0 USB_SERIAL out/trio2 deps|storage|app|version" >&2
     exit 2
 fi
 serial=${1:?USB serial}
@@ -18,6 +18,9 @@ if [[ $mode != deps ]]; then
         -Werror tools/fingerprint/trusty-session.c -o "$work/session"
     python3 tools/fingerprint/sg_check.py .build/device-reference/vendor_kernel_boot.img \
         out/p1-kernel/link02/Module.symvers "$work/sg.ko"
+fi
+if [[ $mode == version ]]; then
+    bash tools/fingerprint/build-goodix-version.sh "$root/cp3a-fp/private" "$work/goodix-version"
 fi
 python3 tools/fingerprint/storage_stage.py "$root" "$work" "$mode"
 hash=$(LC_ALL=C shasum -a 256 "$work/storage.tar" |cut -d' ' -f1)
@@ -39,7 +42,7 @@ phone "$check" |tr -d '\r' |grep -qx VERSION_OK
 dir=$(phone 'umask 077; mktemp -d /data/local/tmp/fpstor.XXXXXXXX' |tr -d '\r')
 [[ $dir =~ ^/data/local/tmp/fpstor\.[a-zA-Z0-9]{8}$ ]]
 cleanup() {
-    phone "cd $dir && rm -f storage.tar *.so SHA256SUMS session sg.ko storageproxyd trusty_apploader linker64 g7.app && cd / && rmdir $dir && echo REMOVED" |tr -d '\r' |grep -qx REMOVED
+    phone "cd $dir && rm -f storage.tar *.so SHA256SUMS session sg.ko storageproxyd trusty_apploader linker64 g7.app goodix-version && cd / && rmdir $dir && echo REMOVED" |tr -d '\r' |grep -qx REMOVED
 }
 trap cleanup EXIT
 hdc -t "$serial" file send "$work/storage.tar" "$dir/storage.tar"
@@ -54,6 +57,12 @@ echo VERIFIED
 chown 0:1000 . *.so storageproxyd trusty_apploader linker64
 chmod 0640 *.so
 chmod 0750 . storageproxyd trusty_apploader linker64
+if [ "$mode" = version ]; then
+    test -c /dev/goodix_fp
+    if ls -l /proc/[0-9]*/fd/* 2>/dev/null |grep -q ' -> /dev/goodix_fp$'; then exit 1; fi
+    chown 0:1000 goodix-version
+    chmod 0750 goodix-version
+fi
 if [ "$mode" = app ]; then
     chown 0:1000 g7.app
     chmod 0640 g7.app
@@ -112,6 +121,7 @@ case "$mode" in
     deps) exit 0 ;;
     storage) expect STORAGE_OK ;;
     app) expect APP_OK ;;
+    version) expect GOODIX_VERSION_OK; expect VERSION_QUERY_OK ;;
 esac
 expect SESSION_EXIT_OK
 expect RESTORED

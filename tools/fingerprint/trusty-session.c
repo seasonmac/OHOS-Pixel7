@@ -130,15 +130,20 @@ static void prepare_storage(void)
             !strcmp(link,MNT "/ss"),"ss link");
 }
 
-static char loader_path[PATH_MAX], proxy_path[PATH_MAX], app_path[PATH_MAX], bridge_path[PATH_MAX];
+static char version_path[PATH_MAX], loader_path[PATH_MAX], proxy_path[PATH_MAX], app_path[PATH_MAX], bridge_path[PATH_MAX];
 
 static void run_child(int events, int wake)
 {
     if (prctl(PR_SET_PDEATHSIG,SIGTERM) || getppid() == 1) _exit(100);
     if (events < 0) {
         gid_t extra[] = {0,1000};
-        if (setgroups(2,extra) || setgid(2000) || setuid(1000) ||
+        if (setgroups(2,extra) || setgid(events == -2 ? 1000 : 2000) || setuid(1000) ||
             prctl(PR_SET_PDEATHSIG,SIGTERM) || getppid() == 1) _exit(105);
+        if (events == -2) {
+            alarm(12);
+            execl("./linker64","linker64",version_path,(char *)NULL);
+            _exit(106);
+        }
         execl("./linker64","linker64",loader_path,app_path,(char *)NULL);
         _exit(101);
     }
@@ -176,8 +181,9 @@ int main(int argc, char **argv)
         puts("PERSIST_READONLY_OK");
         return 0;
     }
+    int version = !strcmp(argv[1],"version");
     int app = !strcmp(argv[1],"app");
-    require(argc == 2 && (app || !strcmp(argv[1],"storage")),"mode");
+    require(argc == 2 && (version || app || !strcmp(argv[1],"storage")),"mode");
     int ev[2], wk[2], status = -1;
     if (socketpair(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0,ev) ||
         socketpair(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0,wk)) fail("socketpair");
@@ -186,6 +192,7 @@ int main(int argc, char **argv)
         fail("library path");
     require(realpath("trusty_apploader",loader_path) && realpath("storageproxyd",proxy_path)
         && realpath("storage-bridge.so",bridge_path) && (!app || realpath("g7.app",app_path)), "inputs");
+    require(!version || realpath("goodix-version",version_path), "version probe");
     require(userdata_ok(),"userdata checkpoint state");
     prepare_storage();
     pid_t proxy = fork();
@@ -206,6 +213,13 @@ int main(int argc, char **argv)
                 WIFEXITED(status) && WEXITSTATUS(status) == 0;
             printf("loader_ok=%d\n",ok);
         }
+        if (ok && version && userdata_ok()) {
+            pid_t client = fork();
+            if (!client) run_child(-2,-1);
+            ok = client > 0 && waitpid(client,&status,0) == client &&
+                WIFEXITED(status) && WEXITSTATUS(status) == 0;
+            printf("version_status=%d\n",status);
+        } else if (version) ok = 0;
         sleep(2);
         int stopped = !kill(proxy,SIGTERM) && waitpid(proxy,&status,0) == proxy;
         // CP3A logs this exact message only on the SIGTERM path. Its
@@ -224,6 +238,6 @@ int main(int argc, char **argv)
     sync();
     if (umount(MNT)) fail("unmount persist");
     if (!ok) return 4;
-    puts(app ? "APP_OK" : "STORAGE_OK");
+    puts(version ? "VERSION_QUERY_OK" : app ? "APP_OK" : "STORAGE_OK");
     return 0;
 }

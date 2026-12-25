@@ -19,6 +19,8 @@ if test "$cycle" = 1; then
     test -w "$p/op_hz"
 fi
 restore() {
+    set +e
+    if test "${panel:-0}" = 1; then panel_close; fi
     if test "$cycle" = 1 && test "$(cat "$p/op_hz")" != 90; then
         echo 90 > "$p/op_hz"
     fi
@@ -28,11 +30,21 @@ restore() {
     fi
     echo restored $(cat "$p/refresh_rate")
     screen
+    if test "${panel:-0}" = 1; then power-shell suspend; fi
 }
+if test "${panel:-0}" = 1; then
+    power-shell dump -a |grep 'Current State: SLEEP'
+    test "$(cat "$p/panel_name")" = sdc-s6e3fc3-p10
+    test "$(cat "$p/op_hz")" = 90
+fi
 trap restore EXIT
+switch_mode() {
+    if test "${panel:-0}" = 1; then panel_mode "$1"; else "$dir/mode" "$1"; fi
+}
 power-shell wakeup
 sleep 2
-"$dir/mode" 60
+if test "${panel:-0}" = 1; then panel_open; fi
+switch_mode 60
 sleep 1
 test "$(cat "$p/refresh_rate")" = 60
 sample() {
@@ -44,7 +56,7 @@ sample() {
 }
 for hz in 90 60 90; do
     if test "$(cat "$p/refresh_rate")" != "$hz"; then
-        "$dir/mode" "$hz"
+        switch_mode "$hz"
         sleep 1
     fi
     screen | grep -F "activeMode: 1080x2400, refreshRate=$hz"

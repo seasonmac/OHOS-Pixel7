@@ -2,8 +2,10 @@
 set -eu
 cd "$(dirname "$0")/../.."
 target=${1:?pass panther serial}
+panel=0
 case ${2:-} in
     '') cycle=0 ;;
+    --trace-panel) cycle=0; panel=1 ;;
     --cycle-op) cycle=1 ;;
     *) exit 2 ;;
 esac
@@ -22,5 +24,7 @@ for app in mode; do
 done
 run=$(cat tools/graphics/irq-device.sh)
 remote "cycle=$cycle
+panel=$panel
+$(cat tools/graphics/panel-device.sh)
 dir=$dir
 $run"

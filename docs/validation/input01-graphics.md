@@ -101,3 +101,26 @@ sh tools/graphics/irq.sh "$SERIAL" --cycle-op > cycle.log
 python3 tools/graphics/irq.py control.log cycle.log
 hdc -t "$SERIAL" shell power-shell suspend
 ```
+
+## bus01 切档命令与 TE 中断
+
+Pixel 7 panther，7.0.0.39、6.1.162，启动 6ad134d8。面板 sdc-s6e3fc3-p10，驱动版本枚举 2147483648（PANEL_REV_LATEST），op_hz 90，DSIM 时钟读数 1102。沿用 mode 工具，经 RenderService 切档，未直接读写面板寄存器。使用独立 tracefs 实例记录驱动发送、命令队列和 IRQ，另从控制器事件环核对命令编号。
+
+| 组 | 请求顺序 Hz | 各档切换后 GPIO IRQ 实测 Hz | 两次 90 档相邻 IRQ 间隔中位数 μs | 后续静态 90 / 60 / 90 档 IRQ Hz |
+|---|---|---|---|---|
+| d | 60、90、60、90 | 60.25、60.19、60.20、60.30 | 16605、16588.5 | 60.39 / 60.29 / 59.81 |
+| e | 60、90、60、90 | 60.25、60.20、60.23、60.19 | 16600、16616 | 59.90 / 60.39 / 59.42 |
+
+8 次切档均匹配驱动命令顺序和 DSIM 编号。60 档参数为 60 00，90 档为 60 08，随后均有 F7 0F 和最后一包的刷新标志。队列头计数依次为 1、2、3、4。末包记录之后 4–307 μs 内均有 DSIM 中断。4 次 90 档切换后共 114 个 GPIO 间隔，范围 15990–16918 μs，没有出现稳定的 11.11 ms 周期。**90 Hz 未通过**。观察范围内未发现命令选择错误或未进入 DSIM 的情况，无法证明面板采纳了该参数。
+
+核对服务器 pantah-stock/private/google-modules/display/samsung 下的驱动。panel/panel-samsung-s6e3fc3-p10.c 的 change_frequency 选择参数，panel/panel-samsung-drv.c 在调用主机传输前记录 dsi_tx。exynos_drm_dsim.c 的 dsim_write_data_locked 创建包后记录 DSIM_COMMAND，函数返回前记录 pending 计数。dsim_cmd_flush_locked 另行等待 FIFO 清空并关闭 packetgo。上述队列数字和中断均不能证明清空成功或面板应答。dmesg 未见 FIFO 等待失败，TE 和 unknown 错误计数始终为 0。下一步需要在同一块屏上获得原厂系统的 TE 或独立光学对照，或取得该版本面板的模式读回定义。暂不猜测寄存器值，不将 90 档标为可用高刷。
+
+### 复测
+
+使用匹配的 mode 工具，初始息屏、90 档。每轮自动恢复 90 档与息屏。本机 out/p2-panel/d.log、e.log 及同名 JSON 为完整数据，a 至 c 是逐步增加事件的试采，不计入统计。只有命令、队列、IRQ、计数窗口和清理检查齐全才生成完整结果，查看 high_refresh 判断是否达到目标频率。退出后复核实例数及全局 tracing_on 都为 0，HDC 正常，Wi-Fi up。
+
+```sh
+sh tools/graphics/cadence-build.sh
+sh tools/graphics/irq.sh "$SERIAL" --trace-panel > panel.log
+python3 tools/graphics/panel_trace.py panel.log
+```

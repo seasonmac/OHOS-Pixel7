@@ -278,3 +278,13 @@ bash tools/fingerprint/run-display.sh "$serial" out/trio2/fp-hdi01 hdi
 ```
 
 启动 37de4ab3，已核对系统代理库和三项运行库摘要。生成的 IAllInOneExecutor 本地虚调用返回版本 2.0，空属性请求被拒绝。GetProperty 只读请求 SENSOR_INFO 返回 0，sensorInfo 与独立 Goodix 查询一致。程序未向系统注册服务或执行器，未提供认证身份。HDF 管理器按名称和描述符分别列举，均返回 0 但 listed=0、described=0。脚本返回 12 表示远端服务发现未通过。证据在 out/trio2/fp-hdi01/display.log，其中 DISPLAY_OK 只标记本地查询完成。
+
+### 系统指纹驱动与服务入口
+
+```sh
+python3 -B tools/fingerprint/hdi/audit_driver.py out/trio2/gnss01/{system,vendor}.img out/trio2/gnss-hdi/hc-gen
+bash tools/fingerprint/hdi/build-driver.sh out/trio2/fp-driver01
+bash tools/fingerprint/hdi/run-driver.sh "$serial" out/trio2/fp-driver01
+```
+
+gnss01 共核对七个库。HCB 未声明指纹宿主、模块或服务，hdf_devhost.cfg 也缺宿主。启动 37de4ab3，设备上驱动、服务端 stub 和服务库摘要均匹配，驱动版本 1，生命周期和工厂符号来源检查通过。现有工厂使用示例执行器，未调用 Bind 或工厂，goodixfp 引用数保持 0。见 out/trio2/fp-driver01/audit.log 和 live.log。接入时还需真实可信执行器信息、注册回调和认证指令，不能直接把示例服务发布到系统。

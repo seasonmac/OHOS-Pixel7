@@ -1,10 +1,14 @@
 // A process-private, one-shot factory. It cannot create an executor unless
-// this same process first observed the real HAL in the pre-IPC stage.
+// the real HAL was queried before IPC startup, locally or by its parent.
 #include <__config_site>
 #undef _LIBCPP_ABI_NAMESPACE
 #define _LIBCPP_ABI_NAMESPACE __h
 #include "property_only.h"
 #include "display_property.h"
+#ifdef PANTHER_UID_HOST
+#include "host_handoff.h"
+#include "../display_property_internal.h"
+#endif
 #include <atomic>
 #include <fcntl.h>
 #include <unistd.h>
@@ -52,12 +56,22 @@ EXPORT int PreparePantherSensor()
 {
     if (owner || step.load()) return -1;
     owner = getpid();
+#ifdef PANTHER_UID_HOST
+    int32_t observed;
+    int status = accept_parent_selector(3, &observed);
+    close(3);
+    panther_sensor_info info{};
+    if (status || assign_display_geometry(observed, &info)) return -1;
+    snapshot.sensorInfo = info.sensor_info;
+    if (!advance(0)) return -1;
+#else
     int fd = open(".", O_DIRECTORY | O_CLOEXEC | O_RDONLY);
     if (fd < 0) return -1;
     int32_t observed;
     bool ok = panther::GetSensorInfo(fd, {fp::SENSOR_INFO}, snapshot, observed);
     close(fd);
     if (!ok || snapshot.sensorInfo.empty() || !advance(0)) return -1;
+#endif
     return observed;
 }
 

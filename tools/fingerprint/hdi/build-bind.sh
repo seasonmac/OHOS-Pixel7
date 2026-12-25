@@ -37,3 +37,9 @@ base=("$work/link/libutils.z.so" "$work/link/libc++.so")
 "${cxx[@]}" "$src/private_dispatch.cpp" "${libs[@]}" "${base[@]}" -ldl -o "$work/panther-dispatch.so"
 "$sdk/llvm/bin/clang" "${common[@]}" "$src/private_bind.c" -ldl -o "$work/fp-bind"
 shasum -a256 "$work/fp-bind" "$work/panther-service.so" "$work/panther-dispatch.so"
+# UID 1115 variant: no query library and no fork in the service host.
+"${cxx[@]}" -DPANTHER_UID_HOST "$src/private_service.cpp" "${base[@]}" \
+    -Wl,-soname,libfingerprint_auth_interface_service_2.0.z.so -o "$work/panther-host.so"
+"$sdk/llvm/bin/clang" "${common[@]}" -DPANTHER_UID_HOST "$src/private_bind.c" \
+    "$work/libpanther_sensor_info.a" -ldl -o "$work/fp-host"
+shasum -a256 "$work/fp-host" "$work/panther-host.so"

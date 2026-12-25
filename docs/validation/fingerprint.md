@@ -303,3 +303,7 @@ out/trio2/fp-bind01/{device,display}.log 记录 CP3A Goodix 显示类型 7。仅
 ## 宿主离线配置
 
 [生成步骤和约束](../../tools/fingerprint/hdi/README.md)。out/trio2/fp-config01 为独立配置，指纹宿主索引 11。out/trio2/fp-config-camera01 保留相机索引 11，指纹使用 12。两种 HCB 经 hc-gen 反编译、重编译后均一致。系统已有 UserIAM SA 943 的配置。当前 UID 1115 的宿主无法直接复用要求 root 的隔离助手，库存工厂创建的是示例执行器。候选标记 deployable=false，未写入镜像。
+
+## 37de4ab3 受限宿主交接
+
+按[宿主验证步骤](../../tools/fingerprint/hdi/README.md)运行，见 out/trio2/fp-host03/{display,device}.log。早期 fp-host01/02 的目录权限预检未能证明隔离，程序在属性交接之前终止。第三版让子进程单独遮盖 Android 运行目录并清空能力，两个 openat 均以 EACCES 失败。UID/GID 1115、附加组 0、能力 0。父进程只传一次真实 Goodix 显示类型 7，子进程自行完成 Bind、GetExecutorList 和 GetProperty，结果均为 0。驱动和挂载均释放，库摘要未变。仅验证独立进程的属性路径，尚未接入系统宿主或可信认证。

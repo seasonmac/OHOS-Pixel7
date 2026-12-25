@@ -90,6 +90,18 @@ class HdiPropertyProbe(unittest.TestCase):
                           elf(service, '-d'))
             for name in ('FingerprintAuthInterfaceImplGetInstance', 'PreparePantherSensor', 'PantherSensorStage'):
                 self.assertIn(name, elf(service, '--dyn-syms'))
+            # The UID 1115 factory has no HAL launch, mount or IPC driver.
+            host = work/'panther-host.so'
+            launcher = work/'fp-host'
+            self.assertEqual(needed(host), needed(service))
+            self.assertEqual(needed(launcher), {'libc.so'})
+            host_symbols = elf(host, '--dyn-syms')
+            for name in ('getgroups', 'getsockopt', 'getppid', 'recv', 'PreparePantherSensor'):
+                self.assertIn(name, host_symbols)
+            for name in ('panther_read_sensor_info', 'fork', 'execve', 'mount', 'socketpair'):
+                self.assertNotIn(name, host_symbols)
+            for name in ('setuid', 'setgid', 'setgroups', 'prctl', 'socketpair', 'shutdown', 'openat', 'unshare'):
+                self.assertIn(name, elf(launcher, '--dyn-syms'))
             symbols = elf(dispatch, '--dyn-syms')
             for name in ('DispatchPantherProperty', 'ReadRemoteObject', 'ParcelToSbuf', 'HdfSbufRecycle'):
                 self.assertIn(name, symbols)

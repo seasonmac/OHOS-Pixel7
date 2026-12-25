@@ -23,3 +23,16 @@ python3 -B -m unittest discover -s tests -p 'test_fingerprint_configure.py'
 4. UserAuth 还要求真实执行器信息、可信注册完成和指令回调。当前属性实现拒绝这些入口，不能据此声明支持录入或认证。
 
 现有隔离读取程序需要私有挂载和降权，无法在 UID 1115 下直接使用。应先具备受支持的硬件访问路径和真实可信执行器，再评估全局接入。不要将宿主改为 root 或把 Goodix 直接返回值当作 UserAuth 签名结果。
+
+## 私有 UID 1115 验证
+
+仅在已授权的开发机上，由主机指定 USB 设备。使用新的本地输出目录。
+
+```sh
+bash tools/fingerprint/hdi/build-bind.sh out/trio2 out/trio2/fp-host-check
+bash tools/fingerprint/run-display.sh "$serial" out/trio2/fp-host-check host
+```
+
+`fp-host` 在私有挂载命名空间内临时覆盖服务库，仅用于当前进程树。父进程保留挂载和读取板级信息所需的权限。子进程在自己的挂载命名空间中用只读空目录遮住 Android 运行库，清空附加组，切换到 1115:1115，清零并回读进程能力。它用 openat 实际检查目录和已知文件均无法打开，再加载服务。宿主没有 Android 库或设备描述符。双方只通过预先创建的单向 SOCK_SEQPACKET 连接交接一次显示类型。宿主检查 SO_PEERCRED、父进程 PID、消息长度及 EOF，收到非 Panther 类型时拒绝输出。坐标和半径来自同版 CP3A 的静态配置。
+
+运行脚本将独立查询结果与受限宿主的结果比对，检查释放、挂载恢复、库摘要及 Goodix 引用数。只有本地 HDI Bind、执行器列表和 SENSOR_INFO 属性被调用。此测试不启动全局 HDF 宿主、不代表系统 SELinux 域已验证，也不执行用户认证或指纹录入。

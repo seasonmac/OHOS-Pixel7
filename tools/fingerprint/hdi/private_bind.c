@@ -10,15 +10,27 @@
 #include <unistd.h>
 
 #define SERVICE "/vendor/lib64/libfingerprint_auth_interface_service_2.0.z.so"
+#ifdef PANTHER_UID_HOST
+#define SOURCE "./panther-host.so"
+#define OWNER_GROUP 1115
+#define FILE_GROUP 1115
+#define FILE_MODE 0550
+#define INVOKE handoff
+#else
 #define SOURCE "./panther-service.so"
+#define OWNER_GROUP 1000
+#define FILE_GROUP 0
+#define FILE_MODE 0700
+#define INVOKE run
+#endif
 #define DISPATCH "./panther-dispatch.so"
 typedef unsigned (*Stage)(void);
 
 static int private_file(const char *path)
 {
     struct stat st;
-    return !lstat(path, &st) && S_ISREG(st.st_mode) && !st.st_uid && !st.st_gid &&
-        (st.st_mode & 07777) == 0700 && st.st_nlink == 1;
+    return !lstat(path, &st) && S_ISREG(st.st_mode) && !st.st_uid && st.st_gid == FILE_GROUP &&
+        (st.st_mode & 07777) == FILE_MODE && st.st_nlink == 1;
 }
 
 static int same(const char *a, const char *b)
@@ -52,19 +64,23 @@ static int run(void)
     return dispatch(stage);
 }
 
+#ifdef PANTHER_UID_HOST
+#include "host_process.h"
+#endif
+
 int main(int argc, char **argv)
 {
     setbuf(stdout, NULL);
     if (argc != 2 || strcmp(argv[1], "bind") || geteuid() ||
         getenv("LD_LIBRARY_PATH") || getenv("LD_PRELOAD")) return 2;
     struct stat st;
-    if (stat(".", &st) || st.st_uid || st.st_gid != 1000 || (st.st_mode & 07777) != 0750 ||
+    if (stat(".", &st) || st.st_uid || st.st_gid != OWNER_GROUP || (st.st_mode & 07777) != 0750 ||
         !private_file(SOURCE) || !private_file(DISPATCH) || lstat(SERVICE, &st) ||
         !S_ISREG(st.st_mode) || same(SERVICE, SOURCE)) return 10;
     if (unshare(CLONE_NEWNS) || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL)) return 11;
     if (mount(SOURCE, SERVICE, NULL, MS_BIND, NULL)) return 12;
     int rc = mount(NULL, SERVICE, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV, NULL)
-        ? 13 : run();
+        ? 13 : INVOKE();
     if (umount2(SERVICE, MNT_DETACH) || same(SERVICE, SOURCE)) return 40;
     printf("private_mount_released=1 rc=%d\n", rc);
     if (!rc) puts("FP_BIND_PROPERTY_OK");

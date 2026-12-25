@@ -9,11 +9,19 @@ class HistoryScanTest(unittest.TestCase):
     def test_one_shot_and_fallback(self):
         root = Path(__file__).resolve().parents[1]
         patch = (root/'patches/0077-panther-wifi-history.patch').read_text()
+        from ports.phone.wifi.delayed import delayed
+        self.verify_policy(patch, 1)
+        self.verify_policy(delayed(patch), 4)
+        with self.assertRaises(ValueError):
+            delayed(delayed(patch))
+
+    def verify_policy(self, patch, delay):
         additions = '\n'.join(line[1:] for line in patch.splitlines()
                               if line.startswith('+') and not line.startswith('+++'))
         body = additions[additions.index('bool ScanService::'):additions.index('#endif')+len('#endif')]
         dispatch = additions[additions.index('if (TryPantherHistoryScan'):]
         source = HARNESS.replace('POLICY_BODY', body).replace('DISPATCH_BODY', dispatch)
+        source = source.replace('EXPECTED_DELAY', str(delay))
         with tempfile.TemporaryDirectory() as folder:
             exe = Path(folder)/'history'
             subprocess.run(['c++', '-std=c++17', '-Wall', '-Werror', '-x', 'c++', '-',
@@ -83,7 +91,7 @@ int main() {
         state = {};
         ScanService s;
         s.count = n;
-        assert(s.trigger() == 1 && s.attempts == 1 && s.full == 0);
+        assert(s.trigger() == EXPECTED_DELAY && s.attempts == 1 && s.full == 0);
         assert(s.trigger() == 20 && s.full == 1 && s.attempts == 1);
     }
     for (int i = 0; i < 10; ++i) {

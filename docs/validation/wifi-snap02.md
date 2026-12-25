@@ -62,7 +62,7 @@ python3 -m unittest discover -s tests -p 'test_wifi*.py'
 
 ## 首次历史频率扫描候选
 
-服务器已验证 ARM64 编译，未部署。实际扫描服务由 wifi_scan_service 静态库链接到 libwifi_manager_service.z.so。真机 const.product.devicetype 为 default，候选用 ohos.boot.hardware 匹配 panther。仅当 Wi-Fi 打开后主接口亮屏、未连接、扫描策略允许且没有隐藏网络时，尝试已有的 GetSavedNetworkFreq。存在 1 至 4 个当前允许的历史频率才发起这次扫描。记录频点来自已保存网络，不一定是上次连接的 AP。
+服务器已验证 ARM64 编译，后续临时部署结果见下节。实际扫描服务由 wifi_scan_service 静态库链接到 libwifi_manager_service.z.so。真机 const.product.devicetype 为 default，候选用 ohos.boot.hardware 匹配 panther。仅当 Wi-Fi 打开后主接口亮屏、未连接、扫描策略允许且没有隐藏网络时，尝试已有的 GetSavedNetworkFreq。存在 1 至 4 个当前允许的历史频率才发起这次扫描。记录频点来自已保存网络，不一定是上次连接的 AP。
 
 这次操作消耗原有的一次性快速扫描标记。没有历史、频点过多、存在隐藏网络或提交失败时走原有路径。排队成功后将下次系统计时器设为 1 秒，防止选网失败通知缺失时继续等一个常规扫描周期。连接状态改变时沿用 StopSystemScan 取消定时器。下一次扫描仍受系统扫描控制约束，不能保证恰好一秒获得结果。未变更 PNO、应用请求、DHCP、MAC 地址策略或权限。
 
@@ -75,4 +75,35 @@ python3 -m unittest discover -s tests -p 'test_wifi*.py'
 - 候选 SHA-256 为 46282208d02d318e4f11b6b9070ece7a74c78145d9b088d0356eb129cde1d44b。528 个已定义动态符号的名称、类别以及 NEEDED 和 SONAME 清单均与原版一致。
 - 在仓库根目录执行 `python3 -m unittest discover -s tests -p 'test_wifi_history.py'`。测试从补丁提取决策函数和调度分支，使用模拟状态执行。仅覆盖调用选择和设置的间隔，未验证真实定时器和射频行为。
 
-上机需确认服务实际映射候选、Panther history scan queued 出现、首扫频率限制生效，并对照上表测量重连。额外测试原 AP 换信道、隐藏网络和空历史回退，检查重复扫描与唤醒。完成验证前不计入真机修复。
+验收要求确认服务实际映射候选、Panther history scan queued 出现、首扫频率限制生效，并对照上表测量重连。额外测试原 AP 换信道、隐藏网络和空历史回退，检查重复扫描与唤醒。完成验证前不计入真机修复。
+
+## hdr01 历史频率首扫真机验证
+
+2026-12-25，OpenHarmony 7.0.0.39、6.1.162，hdr01 启动 e9782723。原库及 0077 候选哈希见上文。USB HDC 连接，亮屏，仅操作已允许的测试网络开关。以 wlan0 网关应答、绑定该接口的 TCP 握手、站点监视和内核日志验收。无保存网络修改。下表时间单位为 ms，首扫从 wl_run_escan 到首次 SCAN COMPLETE。认证列从设置连接地址后的最后一次驱动打开至 WLC_SCB_AUTHORIZE，包含可能发生的再次扫描。检测到 BSSID 改变时单列，不能与同 AP 样本混合验收。
+
+| 版本和轮次 | 首扫信道数 | 首扫 | 认证 | 首次 DHCP REQUEST 至 ACK | 启用至 TCP |
+|---|---:|---:|---:|---:|---:|
+| 原版 1 | 38 | 2299 | 689 | 137 | 5670 |
+| 原版 2 | 38 | 2296 | 721 | 25 | 5450 |
+| 0077 第一组 1 | 2 | 55 | 707 | 34 | 3250 |
+| 0077 第一组 2 | 2 | 50 | 720 | 1865 | 6000 |
+| 0077 第一组 3 | 2 | 62 | 3037 | 64 | 5660 |
+| 0077 第二组 1 | 2 | 50 | 3042 | 30 | 5640 |
+| 0077 第二组 2 | 2 | 52 | 2951 | 1818 | 7420 |
+| 0077 第二组 3，AP 改变 | 2 | 59 | 3007 | 69 | 6020 |
+| 恢复后 1 | 38 | 2310 | 657 | 1876 | 7240 |
+| 恢复后 2 | 38 | 2294 | 754 | 27 | 5530 |
+
+**首扫提速通过，端到端稳定提速未通过。** 六次候选均观察到历史扫描排队和 2 个信道的首次请求。六次均在重开驱动后、认证前看到 38 信道请求，后四次实际完成了约 2.3 秒的扫描。第一组第 2 轮 TCP 成功前另有一次 DNS 失败。不能只看首扫耗时就将候选加入默认镜像。尚不能确定额外全扫的发起方。初始扫描从驱动打开到开始已用 1.27–1.34 秒，超过候选设置的一秒回退周期。
+
+原始数据在 out/p1-history 下。before1 和 after1 包含 cycle、radio、channels.log。trial1 因硬件参数尾随空格在预检退出，trial2 停服务后提前退出并恢复。trial3 在 HDC 命名空间挂载，服务仍映射原库，自动恢复，不计入候选。trial4 在服务挂载命名空间验证了候选 PID 5918、inode 46450。普通卸载被占用，解除挂载并重启后确认 PID 6526 映射原库 inode 3352，首次 DNS 失败，复测网关与 TCP 成功，见 recovered.log。trial4 的三次运行可分别用 history.scan 分析，整体验收拒绝自动恢复失败。修订脚本在原命名空间分离本次挂载后再重启服务，trial5 的候选 PID 6718、inode 46525，自动恢复原版 PID 7336、inode 3352。校验服务根目录哈希、实际进程映射和挂载消失，临时目录已清理。
+
+仅在获得短暂中断网络及临时挂载授权、无其他网络任务、手机睡眠且连接测试 AP 时执行。准备 tools/wifi/README.md 中的三个助手和上文已校验的库。不要在采样中断开 USB。若未输出 RESTORED，检查记录的目录、原始挂载和实际映射，再处理本次挂载，不可按成功收尾。
+
+```bash
+bash tools/wifi/history.sh "$serial" "$candidate" out/p1-history/trial5
+python3 tools/wifi/history.py out/p1-history/trial5
+python3 ports/phone/wifi/delayed.py out/p1-history/delayed.patch
+```
+
+最后一条仅生成四秒回退的隔离对照补丁，保留选网失败的回退路径。未验证前不作为修复。隐藏网络、空历史和原 AP 换信道仍需独立真机测试。

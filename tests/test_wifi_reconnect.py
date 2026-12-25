@@ -101,6 +101,17 @@ class WifiPhasesTest(unittest.TestCase):
         self.assertEqual(stages(LOG, extra)['second_scan_to_stop_ms'], 20)
         self.assertEqual(stages(LOG, awake)['escan_ms'], {
             'open_to_run': 1300, 'run_to_complete': 2300, 'complete_to_stop': 100})
+        from tools.wifi.history import scan
+        history = awake + 'HISTORY 24.10 scan queued\nCHANNELS 24.81 2\nCHANNELS 27.71 38\n'
+        self.assertEqual(scan(LOG, history, True)['completed_after_reopen'], 1)
+        moved = LOG.replace('same_ap', 'different_ap')
+        self.assertFalse(scan(moved, history, True)['same_ap'])
+        with self.assertRaises(ValueError):
+            stages(moved, awake)
+        for bad in (history.replace('24.81 2', '24.81 38'), history.replace('24.10', '19.10'),
+                    history + 'CHANNELS 24.82 3\n'):
+            with self.assertRaises(ValueError):
+                scan(LOG, bad, True)
         for bad in [awake.replace('27.2 SCAN COMPLETE', '27.2 ESCAN ABORTED'),
                     awake.replace('24.9 wl_run_escan', '24.9 WLC_E_PFN_PARTIAL_RESULT')]:
             with self.assertRaises(ValueError):

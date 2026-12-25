@@ -10,8 +10,8 @@ else:
     from reconnect import analyze
 
 
-def stages(raw, radio):
-    row = analyze(raw)
+def stages(raw, radio, *, allow_roam=False):
+    row = analyze(raw, allow_roam=allow_roam)
     times = {k: float(v) for v, k in re.findall(r'^(\d+\.\d+) (\w+)$', raw, re.M)}
     start = times['enable_request']
     if 'PM: suspend entry' in radio:

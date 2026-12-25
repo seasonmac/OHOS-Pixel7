@@ -5,7 +5,7 @@ export LC_ALL=C
 serial=${1:?USB serial}
 work=${2:?build-display output directory}
 mode=${3:-display}
-[[ $mode == display || $mode == hdi || $mode == bind || $mode == host || $mode == pair ]]
+[[ $mode == display || $mode == panel || $mode == hdi || $mode == bind || $mode == host || $mode == pair ]]
 phone() { hdc -t "$serial" shell "$1" |tr -d '\r'; }
 hdc list targets -v |awk -v s="$serial" '$1==s && $2=="USB" && $3=="Connected"{ok=1} END{exit !ok}'
 test "$(phone 'param get ohos.boot.hardware' |tr -d '[:space:]')" = panther
@@ -27,7 +27,33 @@ dir=$(phone 'umask 077; mktemp -d /data/local/tmp/fpdisplay.XXXXXXXX')
 trap 'phone "cd $dir && rm -f storage.tar *.so SHA256SUMS linker64 fp-display goodix-display fp-hdi fp-bind fp-host fp-client fp-pair && { test ! -d runtime || { rm -f runtime/*.so runtime/linker64 runtime/goodix-display && rmdir runtime; }; } && cd / && rmdir $dir && echo CLEAN" |grep -qx CLEAN' EXIT
 hdc -t "$serial" file send "$work/storage.tar" "$dir/storage.tar"
 extra=
-if [[ $mode == hdi ]]; then
+before=
+if [[ $mode == panel ]]; then
+    before='snapshot() {
+    backlight=/sys/class/backlight/panel0-backlight
+    panel=/sys/devices/platform/exynos-drm/primary-panel
+    state=$(cat "$backlight/state") || return 1
+    case "$state" in "On: 1080x2400@"*) ;; *) echo "not active: $state" >&2; return 1;; esac
+    op=$(cat "$panel/op_hz") || return 1
+    hbm=$(cat "$backlight/hbm_mode") || return 1
+    local_mode=$(cat "$backlight/local_hbm_mode") || return 1
+    max_ms=$(cat "$backlight/local_hbm_max_timeout") || return 1
+    delay=unavailable
+    if test -f "$backlight/local_hbm_delay_frames"; then
+        delay=$(cat "$backlight/local_hbm_delay_frames") || return 1
+    fi
+    test "$local_mode" = 0 && test "$max_ms" -gt 0 || return 1
+    echo "kernel_refresh_hz=${state##*@} op_hz=$op hbm_mode=$hbm"
+    echo "local_hbm_mode=$local_mode max_timeout_ms=$max_ms delay_frames=$delay"
+}
+initial=$(snapshot)
+echo "$initial"
+test "$(cat /sys/module/goodixfp/refcnt)" = 0'
+    extra='final=$(snapshot)
+test "$initial" = "$final"
+test "$(cat /sys/module/goodixfp/refcnt)" = 0
+echo PANEL_STABLE'
+elif [[ $mode == hdi ]]; then
     while read -r expected path; do
         phone "sha256sum $path" |grep "^$expected "
     done <tools/fingerprint/hdi/system.sha256
@@ -109,6 +135,7 @@ chmod 640 *.so
 chmod 700 fp-display
 cat /proc/sys/kernel/random/boot_id
 unset LD_PRELOAD LD_LIBRARY_PATH
+$before
 timeout 30 ./fp-display
 $extra
 echo DISPLAY_OK" |tee "$work/display.log"
@@ -144,4 +171,11 @@ if [[ $mode == bind || $mode == host || $mode == pair ]]; then
 fi
 if [[ $mode == pair ]]; then
     python3 tools/fingerprint/hdi/check_pair.py "$work/display.log"
+fi
+
+if [[ $mode == panel ]]; then
+    grep -Fxq PANEL_STABLE "$work/display.log"
+    grep -Exq 'goodix_refresh_hz=[1-9][0-9]* op_hz=[1-9][0-9]* hbm_mode=[0-9]+' "$work/display.log"
+    test "$(grep ^goodix_refresh_hz= "$work/display.log")" = \
+        "$(sed -n 's/^kernel_refresh_hz=/goodix_refresh_hz=/p' "$work/display.log")"
 fi

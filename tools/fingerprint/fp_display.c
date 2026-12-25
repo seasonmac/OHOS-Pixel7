@@ -19,7 +19,7 @@
 #include "display_transport.h"
 #include "display_property_internal.h"
 
-static int query_display(int directory, int32_t *value)
+static int query_display(int directory, display_reply *value)
 {
     struct stat st;
     if (!value || geteuid() != 0 || fstat(directory, &st) || !S_ISDIR(st.st_mode) ||
@@ -43,7 +43,14 @@ int panther_read_sensor_info(int directory, struct panther_sensor_info *out)
     if (!out) return -1;
     memset(out, 0, sizeof(*out));
     out->selector = -1;
+#ifdef PANTHER_PANEL
+    struct panel_snapshot data;
+    if (query_display(directory, &data) != 0) return -1;
+    printf("goodix_refresh_hz=%u op_hz=%u hbm_mode=%u\n", data.refresh, data.op, data.hbm);
+    int32_t selector = data.selector;
+#else
     int32_t selector;
     if (query_display(directory, &selector) != 0) return -1;
+#endif
     return assign_display_geometry(selector, out);
 }

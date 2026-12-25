@@ -317,3 +317,7 @@ out/trio2/fp-bind01/{device,display}.log 记录 CP3A Goodix 显示类型 7。仅
 OHOS 7.0.0.39、6.1.162。运行 `bash tools/fingerprint/hdi/run-iam.sh "$serial" out/trio2/fp-iam03`。第一次探测时两个已登记的对照服务也没有描述符索引，因此仅当描述符查询成功且结果为空时才允许回退到已登记的准确服务名。第二、三轮结果一致，见 out/trio2/fp-iam03/live.log。
 
 UserAuth 和 PIN 远端实例分别返回 4.1、3.0，fingerprint_auth_interface_service 未登记，FP_HDI_ABSENT。未访问用户凭据。仍需原厂可信执行器完成 OHOS UserAuth 注册和签名交互，尚未验证录入及认证。
+
+## 37de4ab3 原厂面板参数
+
+在屏幕点亮稳定后执行 `bash tools/fingerprint/run-display.sh "$serial" out/trio2/fp-panel01 panel`，结束后恢复息屏。display.log 中原厂 HAL 与独立内核读数均为 90 Hz 档位、90 Hz 工作频率、全局高亮 0。局部高亮为 0，超时 3000 ms，未提供动态延迟节点。中心 (540, 1713)，半径 100 px。前后状态相同，Goodix 引用为 0。本次未触发光斑或手指采集，未测量面板实际刷新率。

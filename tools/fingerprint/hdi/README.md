@@ -65,3 +65,22 @@ bash tools/fingerprint/hdi/run-iam.sh "$serial" out/trio2/fp-iam03
 - 已校验 CP3A 原厂组件的导出方法。Android V3 的 BpSession::enroll 接收 HardwareAuthToken，BpSessionCallback::onAuthenticationSucceeded 返回标识与 HardwareAuthToken。Google 扩展 BpFingerprintExt::onPreEnroll 的参数是 ICalibrationCallback。该方法用于校准，无法提供用户身份凭据。厂商 HIDL 的通用 sendCommand 没有已核对的凭据适配契约，不调用。
 - OHOS 的 FingerprintAllInOneExecutorHdi::MoveHdiExecutorInfo 要求真实传感器和匹配器标识、角色、认证类型、安全等级、模板访问等级及公钥。GetVersion_ 成功无法证明这些条件已经满足。现有 UserAuth 和 PIN 服务的直接 ELF 依赖未见 Android Gatekeeper、KeyMint 或 Goodix。这一观察仅覆盖当前镜像和已提取组件，无法排除其他厂商接口。
 - 仍需厂商支持的可信用户验证及挑战绑定接口，以及能核验原厂认证结果、绑定 OHOS 用户及调度并产生 UserIAM 可验证结果的执行器。此探针不调用 AddExecutor、GetSignedExecutorInfo、录入、认证、模板或用户信息接口。专项测试使用已固定原厂包的真实导出符号核对参数类型，检查探针的 HDI 代理导入限于 GetVersion_。
+
+## 屏下指纹的面板读数
+
+```bash
+bash tools/fingerprint/build-display.sh out/trio2 out/trio2/fp-panel02 panel
+bash tools/fingerprint/run-display.sh "$serial" out/trio2/fp-panel02 panel
+```
+
+使用新目录，运行时保持亮屏、显示模式稳定、局部高亮关闭。该模式不会主动唤醒或点亮屏幕。原来的 display、host、pair 等模式仍使用单独的面板型号查询。
+
+panel 模式在 CP3A 原厂 getDisplayType 之外仅调用三个 HalUtils 导出方法。隔离进程只读挂载下表中的三个额外属性文件，以 UID 1000 获取原厂读数并独立解析原始字符串。HAL 读失败时也可能返回 0，因此原始节点不可读、解析失败、刷新率或工作频率为 0 时均拒绝输出。脚本在运行前后核对相同节点的值、局部高亮状态和 Goodix 驱动引用数。未暴露背光设备目录、序列号、传感器设备、输入或 Trusty。
+
+| CP3A 导出方法 | 只读内核属性 | fp-panel01 亮屏实测 |
+|---|---|---|
+| getDisplayRefreshRate | /sys/class/backlight/panel0-backlight/state | 90 Hz |
+| getDisplayOpRate | /sys/devices/platform/exynos-drm/primary-panel/op_hz | 90 Hz |
+| getDisplayHbmMode | /sys/class/backlight/panel0-backlight/hbm_mode | 0 |
+
+实机记录为 PANEL_STABLE。前后局部高亮均为 0，最大超时为 3000 ms，未发现 local_hbm_delay_frames 节点。原厂 CP3A vendor build.prop 启用 HAL 控制局部高亮，标注达到峰值亮度需要 2 帧。峰值亮度等待帧数与动态延迟控制是两个配置，不能用前者补全缺失节点。这次结果确认 HAL 可以读取当前显示档位，无法证明物理面板实刷 90 Hz、局部高亮已经触发或指纹采集可用。

@@ -53,6 +53,13 @@ static void run_isolated_client(int display_only)
         bind_init_file("/sys/firmware/devicetree/base/chosen/plat/minor",0) ||
         bind_init_file("/sys/devices/platform/exynos-drm/primary-panel/panel_name",0))
         _exit(114);
+#ifdef PANTHER_PANEL
+    if (!display_only || mkdir("/mnt/sys/class",0755) || mkdir("/mnt/sys/class/backlight",0755) ||
+        mkdir("/mnt/sys/class/backlight/panel0-backlight",0755) ||
+        bind_init_file("/sys/class/backlight/panel0-backlight/state",0) ||
+        bind_init_file("/sys/class/backlight/panel0-backlight/hbm_mode",0) ||
+        bind_init_file("/sys/devices/platform/exynos-drm/primary-panel/op_hz",0)) _exit(123);
+#endif
     const struct rlimit fds = {256,256}, core = {0,0};
     if (setrlimit(RLIMIT_NOFILE,&fds) || setrlimit(RLIMIT_CORE,&core) ||
         chroot("/mnt") || chdir("/bin") || prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0))

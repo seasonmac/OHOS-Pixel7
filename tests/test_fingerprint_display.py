@@ -82,3 +82,46 @@ int main(int argc, char **argv) {
     def test_transport_failure_without_factory_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.run_transport(Path(tmp))
+
+    def test_panel_readback_parser(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp)/'panel.cpp'
+            source.write_text(r"""
+#include "panel_reader.h"
+#include <cassert>
+int main() {
+    uint32_t value;
+    assert(!panel_parse("On: 1080x2400@90\n", 1, &value) && value == 90);
+    assert(!panel_parse("0\n", 0, &value) && !value);
+    assert(panel_parse("Off\n", 1, &value));
+    assert(panel_parse("On: 1080x2400@\n", 1, &value));
+    assert(panel_parse("0 garbage\n", 0, &value));
+    assert(panel_parse("-1\n", 0, &value));
+    assert(panel_parse("4294967296\n", 0, &value));
+    assert(panel_read("/dev/null", 0, &value));
+}
+""")
+            subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-I',
+                            ROOT/'tools/fingerprint', source, '-o', Path(tmp)/'panel'], check=True)
+            subprocess.run([Path(tmp)/'panel'], check=True)
+
+    def test_panel_query_real_hal(self):
+        if not ((INPUT/'cp3a-fp/SHA256SUMS').is_file() and
+                (GEN/'v2_0/fingerprint_auth_types.h').is_file()):
+            self.skipTest('requires CP3A factory extraction and generated HDI')
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)/'panel'
+            subprocess.run(['bash', 'tools/fingerprint/build-display.sh', INPUT, work, 'panel'],
+                           cwd=ROOT, check=True, capture_output=True)
+            with tarfile.open(work/'storage.tar') as stage:
+                self.assertEqual(set(stage.getnames()), set(select(verify(INPUT), 'display')) |
+                                 {'goodix-display', 'fp-display', 'SHA256SUMS'})
+            helper = (work/'goodix-display').read_bytes()
+            for method in (b'getDisplayRefreshRateEv', b'getDisplayHbmModeEv', b'getDisplayOpRateEv'):
+                self.assertIn(method, helper)
+            for name in (b'/sys/class/backlight/panel0-backlight/state',
+                         b'/sys/class/backlight/panel0-backlight/hbm_mode',
+                         b'/sys/devices/platform/exynos-drm/primary-panel/op_hz'):
+                self.assertIn(name, helper)
+                self.assertIn(name, (work/'query.o').read_bytes())
+            self.assertNotIn(b'local_hbm_mode', (work/'query.o').read_bytes())

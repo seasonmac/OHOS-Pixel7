@@ -3,6 +3,8 @@
 set -euo pipefail
 root=${1:?CP3A work root}
 work=${2:?new directory}
+mode=${3:-display}
+[[ $mode == panel || $mode == display ]]
 umask 077
 mkdir "$work"
 tools=tools/fingerprint
@@ -27,13 +29,22 @@ info = dict(sensorType='UNDER_SCREEN_SENSOR', udSensorCenterXInThousandth=x * 10
 print('#define CP3A_WIDGET_INFO', json.dumps(json.dumps(info, separators=(',', ':'))))
 PY
 flags=(-Wall -Wextra -Werror -O2 -Wl,-z,now,-z,relro,-z,defs)
+if [[ $mode == panel ]]; then flags+=(-DPANTHER_PANEL); fi
 "$bin/aarch64-linux-android35-clang++" "${flags[@]}" -std=c++17 -fno-exceptions -fno-rtti -nostdlib++ \
     "$tools/goodix_display.cpp" "$lib" -o "$work/goodix-display"
 imports=$("$bin/llvm-nm" -D --undefined-only "$work/goodix-display" |awk '$NF ~ /^_ZN6goodix/ {print $NF}')
-test "$imports" = _ZN6goodix14getDisplayTypeEv
+expected=_ZN6goodix14getDisplayTypeEv
+if [[ $mode == panel ]]; then
+    expected+='
+_ZN6goodix8HalUtils16getDisplayOpRateEv
+_ZN6goodix8HalUtils17getDisplayHbmModeEv
+_ZN6goodix8HalUtils21getDisplayRefreshRateEv'
+fi
+test "$imports" = "$expected"
 gen=${FP_HDI_GEN:-"$root/reference/out/panther/gen/drivers/interface/fingerprint_auth"}
 test "$(LC_ALL=C shasum -a256 "$gen/v2_0/fingerprint_auth_types.h" |cut -d' ' -f1)" = 2e6351f58b26ab8a053a35d86440efec747137dbfa74ded52e1f96b126b524ad
 target=(--target=aarch64-linux-ohos --sysroot="$sdk/sysroot" -I"$work" -I"$gen")
+if [[ $mode == panel ]]; then target+=(-DPANTHER_PANEL); fi
 "$sdk/llvm/bin/clang" "${target[@]}" -Wall -Wextra -Werror -O2 -c "$tools/fp_display.c" -o "$work/query.o"
 "$sdk/llvm/bin/llvm-ar" rcs "$work/libpanther_sensor_info.a" "$work/query.o"
 "$sdk/llvm/bin/clang++" "${target[@]}" "${flags[@]}" -std=c++17 -static-libstdc++ \

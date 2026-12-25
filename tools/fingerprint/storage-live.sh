@@ -1,8 +1,8 @@
 #!/bin/bash
-# Explicit modes only. storage/app/version can change persistent secure storage.
+# Explicit modes only. storage/app/version/init can change persistent secure storage.
 set -euo pipefail
-if [[ $# != 3 || ! $3 =~ ^(deps|storage|app|version)$ ]]; then
-    echo "usage: bash $0 USB_SERIAL out/trio2 deps|storage|app|version" >&2
+if [[ $# != 3 || ! $3 =~ ^(deps|storage|app|version|init)$ ]]; then
+    echo "usage: bash $0 USB_SERIAL out/trio2 deps|storage|app|version|init" >&2
     exit 2
 fi
 serial=${1:?USB serial}
@@ -21,6 +21,8 @@ if [[ $mode != deps ]]; then
 fi
 if [[ $mode == version ]]; then
     bash tools/fingerprint/build-goodix-version.sh "$root/cp3a-fp/private" "$work/goodix-version"
+elif [[ $mode == init ]]; then
+    bash tools/fingerprint/build-goodix-init.sh "$root/cp3a-fp/private" "$work"
 fi
 python3 tools/fingerprint/storage_stage.py "$root" "$work" "$mode"
 hash=$(LC_ALL=C shasum -a 256 "$work/storage.tar" |cut -d' ' -f1)
@@ -42,7 +44,7 @@ phone "$check" |tr -d '\r' |grep -qx VERSION_OK
 dir=$(phone 'umask 077; mktemp -d /data/local/tmp/fpstor.XXXXXXXX' |tr -d '\r')
 [[ $dir =~ ^/data/local/tmp/fpstor\.[a-zA-Z0-9]{8}$ ]]
 cleanup() {
-    phone "cd $dir && rm -f storage.tar *.so SHA256SUMS session sg.ko storageproxyd trusty_apploader linker64 g7.app goodix-version && cd / && rmdir $dir && echo REMOVED" |tr -d '\r' |grep -qx REMOVED
+    phone "cd $dir && rm -f storage.tar *.so SHA256SUMS session sg.ko storageproxyd trusty_apploader linker64 g7.app goodix-version goodix-init && cd / && rmdir $dir && echo REMOVED" |tr -d '\r' |grep -qx REMOVED
 }
 trap cleanup EXIT
 hdc -t "$serial" file send "$work/storage.tar" "$dir/storage.tar"
@@ -57,11 +59,18 @@ echo VERIFIED
 chown 0:1000 . *.so storageproxyd trusty_apploader linker64
 chmod 0640 *.so
 chmod 0750 . storageproxyd trusty_apploader linker64
-if [ "$mode" = version ]; then
+if [ "$mode" = version ] || [ "$mode" = init ]; then
     test -c /dev/goodix_fp
     if ls -l /proc/[0-9]*/fd/* 2>/dev/null |grep -q ' -> /dev/goodix_fp$'; then exit 1; fi
-    chown 0:1000 goodix-version
-    chmod 0750 goodix-version
+    chown 0:1000 "goodix-$mode"
+    chmod 0750 "goodix-$mode"
+fi
+if [ "$mode" = init ]; then
+    idle() {
+        test "$(cat /sys/module/goodixfp/refcnt)" = 0
+        test "$(cat /sys/class/backlight/panel0-backlight/local_hbm_mode)" = 0
+    }
+    idle
 fi
 if [ "$mode" = app ]; then
     chown 0:1000 g7.app
@@ -108,6 +117,7 @@ test "$(cat /sys/class/scsi_generic/sg1/device/type)" = 30
 readlink /sys/class/scsi_generic/sg1 |grep '/14700000.ufs/host0/target0:0:0/0:0:0:49476/scsi_generic/sg1$'
 test "$(cat /sys/module/sg/refcnt)" = 0
 ./session "$mode"
+if [ "$mode" = init ]; then idle; fi
 echo SESSION_EXIT_OK
 DEVICE
 )" |tr -d '\r' |tee "$work/live.log"
@@ -121,6 +131,7 @@ case "$mode" in
     deps) exit 0 ;;
     storage) expect STORAGE_OK ;;
     app) expect APP_OK ;;
+    init) expect 'hal_init=0 ready=1'; expect hal_released=1; expect HAL_INIT_OK ;;
     version) expect GOODIX_VERSION_OK; expect VERSION_QUERY_OK ;;
 esac
 expect SESSION_EXIT_OK

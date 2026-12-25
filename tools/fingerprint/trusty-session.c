@@ -20,6 +20,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "init_isolation.h"
+
 #define PERSIST "/dev/block/by-name/persist"
 #define MNT "/mnt/vendor/persist"
 #define SS "/data/vendor/ss"
@@ -181,9 +183,10 @@ int main(int argc, char **argv)
         puts("PERSIST_READONLY_OK");
         return 0;
     }
+    int init = !strcmp(argv[1],"init");
     int version = !strcmp(argv[1],"version");
     int app = !strcmp(argv[1],"app");
-    require(argc == 2 && (version || app || !strcmp(argv[1],"storage")),"mode");
+    require(argc == 2 && (init || version || app || !strcmp(argv[1],"storage")),"mode");
     int ev[2], wk[2], status = -1;
     if (socketpair(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0,ev) ||
         socketpair(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0,wk)) fail("socketpair");
@@ -192,6 +195,7 @@ int main(int argc, char **argv)
         fail("library path");
     require(realpath("trusty_apploader",loader_path) && realpath("storageproxyd",proxy_path)
         && realpath("storage-bridge.so",bridge_path) && (!app || realpath("g7.app",app_path)), "inputs");
+    require(!init || (!access("goodix-init",X_OK) && !access("absent-binder.so",R_OK)), "init probe");
     require(!version || realpath("goodix-version",version_path), "version probe");
     require(userdata_ok(),"userdata checkpoint state");
     prepare_storage();
@@ -220,6 +224,13 @@ int main(int argc, char **argv)
                 WIFEXITED(status) && WEXITSTATUS(status) == 0;
             printf("version_status=%d\n",status);
         } else if (version) ok = 0;
+        if (ok && init && userdata_ok()) {
+            pid_t client = fork();
+            if (!client) run_isolated_init();
+            ok = client > 0 && waitpid(client,&status,0) == client &&
+                WIFEXITED(status) && WEXITSTATUS(status) == 0;
+            printf("init_status=%d\n",status);
+        } else if (init) ok = 0;
         sleep(2);
         int stopped = !kill(proxy,SIGTERM) && waitpid(proxy,&status,0) == proxy;
         // CP3A logs this exact message only on the SIGTERM path. Its
@@ -238,6 +249,6 @@ int main(int argc, char **argv)
     sync();
     if (umount(MNT)) fail("unmount persist");
     if (!ok) return 4;
-    puts(version ? "VERSION_QUERY_OK" : app ? "APP_OK" : "STORAGE_OK");
+    puts(init ? "HAL_INIT_OK" : version ? "VERSION_QUERY_OK" : app ? "APP_OK" : "STORAGE_OK");
     return 0;
 }

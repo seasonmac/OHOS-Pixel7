@@ -206,3 +206,17 @@ bash tools/fingerprint/build-goodix-version.sh out/trio2/cp3a-fp/private out/tri
 修订探针仅释放当前客户端。离开作用域时 HalContext 析构经 destroy 回收 Device 与 CaEntry，TrustyApp 析构释放映射和描述符。程序按设备号检查自身 /proc/self/fd，要求 Goodix 和 Trusty 描述符从各 0 个变为各 1 个，再恢复为各 0 个。通过仅表示客户端查询与释放成立，不表示 TA 已退出。
 
 复测 out/trio2/storage-version.60ouk2WF/live.log 返回同一版本 V26.02.01.86，三轮描述符检查分别为 0/0、1/1、0/0。GOODIX_VERSION_OK、VERSION_QUERY_OK、SESSION_EXIT_OK 和 RESTORED 均出现。首次主动 shutdownTap 返回 1012 的问题仍独立保留，复测没有重复调用它。
+
+## CP3A Goodix HAL 独立初始化探针
+
+`storage-live.sh` 的 `init` 模式仅适用于已加载同版 TA 的设备。传输包不含 g7.app 和 Android 指纹服务。NDK 构建脚本锁定上面的 libgf_hal.so 摘要，检查 Goodix 导入仅有 HalContextExt 的构造、init、析构和 Thread::join。原厂初始化会启动内部事件线程。探针不建立用户会话，不设置回调，不请求采集、枚举、录入或认证。
+
+CP3A 的 DataSynchronizer::injectMtCali 路径会尝试读写生产校准分区。为避免触及该分区，客户端进入单独的挂载和网络命名空间，切换到临时根目录，关闭继承的存储连接并降权后再加载原厂库。客户端只能看到只读程序目录、可用时的只读 plat/platform 与 panel_name，以及 null、goodix_fp、trusty-ipc-dev0 和 dma_heap/system。缺少 Binder 节点时，私有适配库只返回服务不可用。没有访问块设备、触摸输入或背光控制的路径。独立的 storageproxyd 保留原有检查和持久化能力，不能保证 TEE 内部没有写入。
+
+成功要求 `hal_init=0 ready=1`、`hal_released=1`、`HAL_INIT_OK`、`SESSION_EXIT_OK` 和 `RESTORED` 同时成立。ready 检查初始化线程已结束且 Goodix 和 Trusty 各有一个描述符，released 要求析构后两者均归零。前后检查模块引用计数和局部高亮状态均为零。通过仅证明本次客户端初始化及释放成功，不能据此确认校准、TA 主动退出或用户认证可用。
+
+### 隔离初始化真机结果
+
+2026-12-25 在新启动的工程机上，先以 app 模式核验并加载 CP3A g7.app，随后在授权范围内运行 init。原厂 HalContextExt::init 返回 0，初始化完成线程已结束，连接期间各持有一个 Goodix、Trusty 设备描述符，正常析构后全部释放。出现 hal_init=0 ready=1、hal_released=1、init_status=0、HAL_INIT_OK、SESSION_EXIT_OK 和 RESTORED。模块引用和局部高亮状态测试前后均为 0。仅客户端被隔离，TEE 可通过正常存储代理自行持久化。未读取或比对内部校准内容。
+
+本次不包含指纹录入、认证或模板操作。服务器 OHOS drivers/peripheral/fingerprint_auth/hdi_service/src/all_in_one_executor_impl.cpp 仍为示例实现，Enroll 返回 OPERATION_NOT_SUPPORT，Authenticate 返回 NOT_ENROLLED。需要另行对接实际执行器和 UserAuth 凭据流程。

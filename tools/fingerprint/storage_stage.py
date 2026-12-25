@@ -42,9 +42,9 @@ def select(files, mode):
         raise ValueError('TA mismatch')
     blobs = {}
     roots = (GOODIX, 'linker64') if mode == 'goodix' else (*START, 'linker64')
-    if mode == 'version':
+    if mode in ('version', 'init'):
         roots += ('libgf_hal.so',)
-    groups = ('storage', 'goodix') if mode in ('goodix', 'version') else ('storage',)
+    groups = ('storage', 'goodix') if mode in ('goodix', 'version', 'init') else ('storage',)
     pending = list(roots)
     while pending:
         name = pending.pop()
@@ -74,7 +74,10 @@ def pack(root, work, mode):
         blobs['storage-bridge.so'] = (work/'storage-bridge.so').read_bytes()
     if mode == 'version':
         blobs['goodix-version'] = (work/'goodix-version').read_bytes()
-    if mode in ('storage', 'app', 'version'):
+    if mode == 'init':
+        for name in ('goodix-init', 'absent-binder.so'):
+            blobs[name] = (work/name).read_bytes()
+    if mode in ('storage', 'app', 'version', 'init'):
         for name in ('session', 'sg.ko'):
             blobs[name] = (work/name).read_bytes()
     blobs['SHA256SUMS'] = ''.join(sha256(data).hexdigest()+'  '+name+'\n'
@@ -91,5 +94,5 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
     parser.add_argument('work', type=Path)
-    parser.add_argument('mode', choices=('deps', 'storage', 'app', 'goodix', 'version'))
+    parser.add_argument('mode', choices=('deps', 'storage', 'app', 'goodix', 'version', 'init'))
     pack(**vars(parser.parse_args()))

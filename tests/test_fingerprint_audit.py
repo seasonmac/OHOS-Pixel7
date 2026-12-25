@@ -39,3 +39,18 @@ class FingerprintAudit(unittest.TestCase):
             self.assertEqual(vendor_files(root), {'etc/init/goodix.rc': {'inspected': False}})
             with self.assertRaises(ValueError):
                 inspect_elf(f)
+
+    def test_stock_dependencies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/'etc').mkdir()
+            files = ('firmware/g7.app', 'lib64/libgf_hal.so', 'lib64/fp_utils.so',
+                     'lib64/biometricsuez.so', 'bin/trusty_apploader', 'bin/storageproxyd')
+            for name in files:
+                (root/name).parent.mkdir(exist_ok=True)
+                (root/name).write_bytes(b'')
+            (root/'firmware/other.app').write_bytes(b'')
+            report = vendor_files(root)
+            self.assertEqual(set(report), set(files))
+            self.assertEqual(report['firmware/g7.app']['sha256'],
+                             'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')

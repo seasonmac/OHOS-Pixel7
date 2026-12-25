@@ -1,6 +1,6 @@
 # Pixel 7 BCM47765 与 OHOS GNSS 适配
 
-2026-12-25，panther hdr01，OpenHarmony 7.0.0.39、6.1.162，启动 23855815-64f8-41f9-b707-f2723b8a2554。结论为**驱动节点可打开，GNSS 厂商接口加载失败，卫星定位未测**。没有改变定位开关，没有发出定位请求，没有采集坐标。
+2026-12-25，panther hdr01，OpenHarmony 7.0.0.39、6.1.162，启动 23855815-64f8-41f9-b707-f2723b8a2554。初测时驱动节点可打开，GNSS 厂商接口加载失败。后续已完成 **CP2A 接收机固件下载、校验和就绪握手**，卫星定位仍未测。没有改变定位开关，没有发出定位请求，没有采集坐标。
 
 ## 实测
 
@@ -42,7 +42,7 @@ phone "cat /proc/sys/kernel/random/boot_id; chmod 700 $dir/probe && $dir/probe; 
 
 gps_user.6.1.xml.p10 的 PPS 路径为 /sys/devices/platform/bbd_pps/pps_assert。内核 private/google-modules/gps/broadcom/bcm47765/Kbuild 将 CONFIG_BCM_GPS_PPS_DRIVER 单独编译为 bbd_pps_gpio.ko，非 bcm47765.ko 的一部分。bbd_pps_gpio.c 匹配 bbd-pps-gpio，probe 创建设备属性 pps_assert。PPS 缺失对定位的影响尚未验证。
 
-下一步核对匹配的原厂固件和用户态传输组件，完成上电、补丁加载、真实协议握手及关断回归，再接入 OHOS 服务。需在室外获得真实卫星状态与连续有效位置，并验证停止后不再上报。
+接收机就绪后还需接通 gpsd、位置回调及 OHOS 服务。需在室外获得真实卫星状态与连续有效位置，并验证停止后不再上报。
 
 ## PPS 临时绑定
 
@@ -58,6 +58,65 @@ bash tools/gnss/pps.sh "$serial" out/p1-trio/bbd_pps_gpio.ko out/p1-kernel/link0
 
 ## CP2A 用户态组件
 
-[服务器旧版 vendor 来源](fingerprint.md#cp2a-用户态对照)中 firmware/SensorHub.patch 共 336212 字节，ASCII 头部 AsicVersion=0x004776A0、BlobLength=164413、ChangeList=625212，SHA-256 为 ba8fe38ffd9e9b20c7b679eea1d6315e3315a5dd66b00bd3f930b00d57d5ea55。尚未验证与当前接收机匹配。
+[服务器旧版 vendor 来源](fingerprint.md#cp2a-用户态对照)中 firmware/SensorHub.patch 共 336212 字节，ASCII 头部 AsicVersion=0x004776A0、BlobLength=164413、ChangeList=625212，SHA-256 为 ba8fe38ffd9e9b20c7b679eea1d6315e3315a5dd66b00bd3f930b00d57d5ea55。已通过下述真机握手验证。
 
-bin/hw/lhd 使用 Android linker64，依赖 liblog、libutils、libhardware_legacy 等。先检查运行库、唤醒锁和芯片版本，再验证 lhd.conf 指向的 BBD 外置补丁加载流程。上层 gpsd 与 lib64/hw/gps.default.so 可作为独立进程适配的候选，后者导出 HMI 和 gps_get_hardware_interface。未启动原厂进程，未向芯片写入补丁。
+bin/hw/lhd 使用 Android linker64，依赖 liblog、libutils、libhardware_legacy 等。原厂唤醒锁库等待 Android Binder 服务，阻塞了 BBD 初始化。上层 gpsd 与 lib64/hw/gps.default.so 可作为独立进程适配的候选，后者导出 HMI 和 gps_get_hardware_interface。独立的只读接口表探针已在 out/cp2a/runtime.log 中记录 112 字节、13 槽和零次 init/start。
+
+### 只读检查 CP2A GPS HAL 实现表
+
+Android 进程与 OHOS 的 vendorGnssAdapter.so 使用不同 ABI。CP2A 的 gps.default.so 导出两个 getter。gps_proxy_get_gps_interface 会注册消息处理器，gps_get_hardware_interface 仅通过 ADR 返回静态表。探针只调用后者，检查 HMI、两个 getter、表的相对地址、112 字节长度及 13 个重定位后的函数地址。没有假定这些槽的签名与标准 GpsInterface 一致。dlopen 会运行该库的静态构造器，探针不调用 init、start 或任何表项，不启动 lhd、gpsd 和 scd，不操作 BBD。
+
+使用 Android NDK 35 级别工具链，默认 NDK 30.0.16248370，Linux 主机可设置 ANDROID_NDK_HOME 和 NDK_HOST_TAG=linux-x86_64。
+
+```sh
+mkdir -p out/p1-trio
+bash tools/gnss/build-gps-table.sh out/p1-trio/gps-table
+python3 -B -m unittest discover -s tests -p 'test_gnss*.py'
+```
+
+将 gps-table、tools/gnss/gps-table.sh 与私有 lib64/hw/gps.default.so 放入手机同一个独占临时目录。进入该目录后执行以下命令，结束后清理临时文件。
+
+```sh
+chmod 700 gps-table && sh gps-table.sh
+```
+
+脚本核验库 SHA-256 为 f05eb0d304642126e0161094a5dca6dc2aa0b1d17c3aef5b34565d0fbde41660，然后使用 /vendor/bin/panther_usf/linker64 和 /vendor/panther_usf 运行。预期为 `gps_table_bytes=112 slots=13 init_called=0 start_called=0`。返回 3 表示版本不符，10 表示动态加载失败，11 至 15 分别对应符号解析、导出地址、表地址、表长、槽地址异常。成功仅证明该版本接口可加载，回调结构、与 gpsd 通信及真实卫星定位仍需单独验证。
+
+CP2A 表第一个槽（0x28ccc）跳转到 GpsiClient::Init(GpsCallbacks*)。该函数在 0x2343c 将 `.gps.interface.pipe.to_gpsd` 和 `.gps.interface.pipe.to_jni` 交给 IpcNamedPipe::Init。后续接入应核对运行时目录及这对命名管道。/dev/socket/gps 在读取配置的路径中出现，不能据此将它作为定位数据流。初始化会保留回调指针并用偏移 64 处的函数启动线程，回调存储必须在会话期间持续有效。
+
+### 12 秒接收机握手及恢复
+
+2026-12-25，启动 38ec3c97-ca30-4dd7-9e85-dd672cea4b03，日志 `out/cp2a/boot1/handshake.log`。本次只运行 lhd。传入的临时配置使用私有 nv 目录，关闭 PPS，日志经 liblog 导到标准错误。原厂 libhardware_legacy 在 /dev/vndbinder 上反复等待服务。隔离测试改用 lhd-wake.so 提供同名 ABI，通过 /sys/power/wake_lock 申请 20 秒限时锁，正常释放写 /sys/power/wake_unlock。仅在本次短时测试目录内替换，长期运行仍需适配常驻电源管理。
+
+- `GlLhdInterface::Init` 后 45 毫秒打开 bbd_control 和 ttyBCM，观察到 0xB0 开头的回包。模块引用从 0 升到 3，nstandby 从 0 升到 1。SPI messages 全程为 0，此计数不能单独判定该设备是否通信。
+- 芯片返回 ASIC 0x004776A0、ROM 408635。日志包含 `Patch loaded and verified (02/02 - 100%)` 和 `OnFirmwareDownloadDone() bOk=1 ulAsicVersion = 0x054776A0`。从初始化到 OnLhReady 和 ESW:READY 共 888 毫秒。原厂紧急固件路径、lk_enable 与 GPIO 2 仍有告警，本次使用指定的 SensorHub.patch 完成校验。
+- 12 秒时外部 timeout 返回 124。约第 11.98 秒 lhd 向 bbd_control 发送 ESW:CRASHED，随后关闭 ttyBCM 并发送 ESW:NOTREADY。该时序与超时退出重合，原因尚未隔离，不能当作正常关机或长期稳定性证明。最终 nstandby、sspmcureq、模块引用均为 0，检查唤醒锁、进程和启动 ID 后报告 RESTORED。此处恢复指设备回到空闲，未读回芯片内存确认内容。
+
+仅在明确允许接收机上电和临时加载固件、设备空闲、USB HDC 已连接时复测。私有目录需备有匹配的 stage/lhd、lhd.conf 和 SensorHub.patch。每次测试前归档已有 handshake.log。若未恢复，先人工核对进程、锁和芯片状态，勿自动重试。
+
+```sh
+d=out/cp2a
+bash tools/gnss/build-lhd-stderr.sh "$d/lhd-stderr.so"
+bash tools/gnss/build-lhd-wake.sh "$d/lhd-wake.so"
+bash tools/gnss/handshake.sh "$serial" "$d"
+python3 -B tools/gnss/check_handshake.py "$d/handshake.log" --patch "$d/SensorHub.patch"
+```
+
+离线检查只需最后一行。省略 `--patch` 时只检查日志中的下载与验证事件，不额外核对本机固件摘要。校验器按时间戳对齐重复的控制台摘录，要求同一 lhd 进程、设备打开、唤醒锁成功、对应芯片版本、固件验证、就绪、超时退出和最终空闲。若摘录包含 ESW:CRASHED 或 ESW:NOTREADY，仅允许出现在就绪之后、初始化后 11 到 14 秒的退出窗口，并以 shutdown_notice 标记。过滤日志无法排除未保留的事件。验收通过只覆盖接收机握手和退出后的状态检查。
+
+## fth-pps01 无网络定位联调
+
+[原厂文件复建](cp2a-runtime.md)后，从仓库根目录运行。依赖 USB HDC、NDK 30、SDK 23、Android 35 的 libbinder_ndk_cpp 头文件和 debugfs。VENDOR_IMG 指向提供 /panther/libc++.so 的 OHOS vendor.img。仅用于授权短时定位测试。
+
+```bash
+d=out/cp2a
+bash tools/gnss/build-lhd-wake.sh "$d/lhd-wake.so"
+bash tools/gnss/build-lhd-stderr.sh "$d/lhd-stderr.so"
+VENDOR_IMG="$d/fth-pps01/vendor.img" bash tools/gnss/session.sh "$serial" "$d"
+```
+
+private_session.c 在独立挂载和网络命名空间使用 tmpfs，配置关闭 SUPL、RTO、RTI 和 HTTP LTO。测试未更改系统定位开关。客户端只读回调头及计数、有效标志，不输出坐标、卫星 ID 或 NMEA。临时唤醒锁有 20 秒上限，不能用于长时间导航。进程内 ISensorManager 和事件队列使用 CP2A 的接口实现，声明无 Android 传感器，保留回调但不生成样本。构建时核对 7 个虚函数槽。
+
+out/cp2a/session.log 中 lhd 能打开两条 BBD 通道。gpsd 识别 sensor_abi_v1_local 和 sensor_queue_v1_local。初次启动因动态加载 libsitril-client.so 失败退出。即使设置 RILEnabled=false，启动仍调用 RIL。加入原厂客户端及 radioExternal 1.0、1.1 两份库后，不再出现 dlopen failure，仍出现 hwservicemanager、radioExternal 和 Failed to start RIL client，daemon_exit_gpsd=1。当前 OHOS 没有对应服务。客户端 init=0、mode=-1、client_exit=14，未执行 start，未获得搜星或定位结果。不能把没有启动解释为卫星数为零。
+
+停止后接收机引脚、引用计数为零，临时目录和唤醒锁已清理，启动 ID 不变。session_result.py 对本次日志返回失败。后续需要可用的 radioExternal 与无线电服务，或支持独立 GNSS 的真实运行栈，再完成 OHOS vendorGnssAdapter.so、HDF 注册及应用验收。

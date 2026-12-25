@@ -32,4 +32,31 @@ python3 -m unittest discover -s tests -p test_camera_dma.py
 
 ## CP2A 相机配置
 
-[服务器旧版 vendor 来源](fingerprint.md#cp2a-用户态对照)中的 apex/com.google.pixel.camera.hal.apex 含 ext4 载荷。VINTF 声明 AIDL v4 ICameraProvider/internal/0，库包括 liblyric_hwl.so 和 libgoog_catpipe.so。载荷 /etc/lib64/camera/ 有 panther_rear_nagual_normal、panther_rear_sandworm_wide、panther_front_dokkaebi_normal 和 panther_fallback_map 的 binarypb 配置。可对照三个传感器和不同流模式，尚未建立配置与 LWIS 设备的一一对应关系。
+[服务器旧版 vendor 来源](fingerprint.md#cp2a-用户态对照)中的 apex/com.google.pixel.camera.hal.apex 含 ext4 载荷。VINTF 声明 AIDL v4 ICameraProvider/internal/0，库包括 liblyric_hwl.so 和 libgoog_catpipe.so。载荷 /etc/lib64/camera/ 有 panther_rear_nagual_normal、panther_rear_sandworm_wide、panther_front_dokkaebi_normal 和 panther_fallback_map 的 binarypb 配置。
+
+另用原厂 CP2A release 的 com.google.pixel.camera.hal.apex（SHA-256 为 f44ca7d1ecd4e3a27feecc7de34fd075fec0df57c12506806956b170aa10fed8）复核。该文件与旧版摘要不同，两份文件解析出的以下关联一致。按配置文件名中的传感器代号匹配 LWIS 节点，逐一核对 camera.log 的三轮读数，核对基础配置与分模式配置中相同的首字段。芯片读数来自真机，调参键来自原厂，二者含义不同。
+
+| 原厂物理配置 | LWIS 节点 | 三轮读数 | 目标键 | fallback_map 组键 | 组键对应文件的模式后缀 |
+|---|---|---|---|---|---|
+| rear_nagual_normal | /dev/lwis-sensor-nagual | 0x08e1 | 26,3,8 | 26,6,19 | 720p_30fps_video_viewfinder_3p |
+| rear_sandworm_wide | /dev/lwis-sensor-sandworm | 0x0386 | 27,3,8 | 27,3,8 | 1080p_30fps_video_viewfinder |
+| front_dokkaebi_normal | /dev/lwis-sensor-dokkaebi | 0x30a1 | 28,3,8 | 28,3,12 | 1080p_30fps_video_liveshot |
+
+文件名为 panther_物理配置_full_16_9_模式后缀.binarypb。以 sandworm 的 1080p30 video_viewfinder 为参照，保持后两项 3,8，在其余传感器的 fallback_map 中找相同组合。表内关系仅表示原厂调参表的分组，尚未追踪 HAL 实际选择顺序。六个文件的载荷类型均为 apcamera.whitechapel.TuningTreeSet。不能据此推断传感器寄存器、CSI 通道或可向应用承诺的输出尺寸。
+
+Linux 端需要 Python 3.8 以上且有 os.memfd_create 和 debugfs。将原厂 APEX 路径作为首个参数传入，载荷只在内存中展开，debugfs 只读。若日志在本机，可通过 SSH 仅传回关联表。以下命令从仓库根目录运行，先将 BUILD_HOST 设为构建主机，将 CAMERA_APEX 设为服务器上无空格的原厂 APEX 绝对路径。
+
+```bash
+set -o pipefail
+ssh "$BUILD_HOST" "python3 - '$CAMERA_APEX'" < tools/camera/profiles.py |
+  python3 tools/camera/profiles.py - --identity out/p1-trio/camera.log
+python3 -m unittest discover -s tests -p 'test_camera*.py'
+```
+
+## fth-pps01 真实 LWIS 接入
+
+启动 38ec3c97-ca30-4dd7-9e85-dd672cea4b03。out/cp2a/boot1 下三颗传感器 ID 各三次相同，DMA 导入与释放 24/24 通过，camera_service 保持 PID 988。原生枚举仍返回 7400101，普通 HAP 三次独立启动均为 Camera count=0 front=0 back=0。
+
+[CP2A 复测](cp2a-runtime.md)对原厂库调用 CreateCameraProviderHwl。确认 bootconfig 的 platform=gs201、hw.soc.rev=2、hardware=panther、revision=MP1.0，在探针内提供这些属性和原厂构建类型 user。载入 52 个经筛选的 APEX 配置文件。仅配置时首先缺 /dev/lwis-dpm。--lwis 在新挂载和网络命名空间内把真机 24 个 LWIS 节点映射进隔离目录，退出时复核节点空闲。驱动通过后原厂库要求 /dev/binder。
+
+--binderfs 使用独立 Binder 实例，未连接宿主服务管理器，服务缺失返回不可用。out/cp2a/hwl10.log 中已出现 LWIS 事件线程，35 秒仍未返回非空 provider。当前版本超时为 15 秒。加 HWL_LOCAL_SENSOR=1 后进程内传感器接口返回空列表，不产生样本。out/cp2a/hwl.log 仍有 com.google.pixel.camera.services.binder.IServiceBinder/default 多次查询、RebindLoop 线程等待，最终 exit=142。尚未证明这是唯一阻塞点。两轮结束后均为 idle=24 bound=0，系统服务与启动 ID 未变。此步骤未启流，未拍照。后续需定位主线程等待条件及 Pixel 服务的实现和配置，取得实际 provider 后再接入相机 HDI。

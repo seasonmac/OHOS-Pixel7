@@ -34,7 +34,9 @@ def inspect_elf(path):
     return {
         'sha256': hashlib.sha256(data).hexdigest(),
         'needed': sorted(re.findall(r'\(NEEDED\).*?\[([^]]+)\]', dynamic)),
-        'references': [s for s in ('/dev/goodix_fp', '/dev/trusty-ipc-dev0', 'local_hbm_mode',
+        'references': [s for s in ('/dev/goodix_fp', '/dev/fth_fd', '/dev/trusty-ipc-dev0',
+                                   'persist.vendor.udfps.fps_touch_handler_supported',
+                                   'ro.vendor.trusty.storage.fs_ready', 'local_hbm_mode',
                                    'interface mock start', 'FingerprintAuthInterfaceImplGetInstance')
                        if s.encode() in data],
     }
@@ -45,7 +47,7 @@ def vendor_files(root):
     if not (root/'etc').is_dir() or not (root/'lib64').is_dir():
         raise ValueError('expected unpacked vendor root')
     files = {}
-    for folder in ('etc/init', 'etc/vintf', 'bin', 'lib64', 'apex'):
+    for folder in ('etc/init', 'etc/vintf', 'bin', 'lib64', 'apex', 'firmware'):
         base = root/folder
         if not base.resolve().is_relative_to(root.resolve()):
             continue
@@ -53,11 +55,16 @@ def vendor_files(root):
             if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
                 continue
             rel = path.relative_to(root).as_posix()
-            if not re.search('goodix|udfps|fingerprint|libtrusty', rel, re.I):
+            if rel not in ('firmware/g7.app', 'lib64/libgf_hal.so', 'lib64/fp_utils.so',
+                           'lib64/biometricsuez.so', 'bin/trusty_apploader', 'bin/storageproxyd') and not re.search(
+                    'goodix|udfps|fingerprint|libtrusty', rel, re.I):
                 continue
             with path.open('rb') as f:
                 magic = f.read(6)
-            files[rel] = inspect_elf(path) if magic == b'\x7fELF\x02\x01' else {'inspected': False}
+            if rel == 'firmware/g7.app':
+                files[rel] = {'inspected': False, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+            else:
+                files[rel] = inspect_elf(path) if magic == b'\x7fELF\x02\x01' else {'inspected': False}
     return files
 
 

@@ -28,6 +28,14 @@ root = Path(sys.argv[1])
 manifest = json.loads((root/'manifest.json').read_text())
 payload = manifest['payload']
 if 'broker' in payload:
+    service = root/'vendor/lib64/libgnss_interface_service_2.0.z.so'
+    if service.exists() or service.is_symlink():
+        from tools.gnss.hdi import broker_image as b
+        hashes, _ = b.expected(root)
+        for name, sha in hashes.items():
+            p = root/name[1:]
+            b.require(not p.is_symlink() and p.is_file() and b.image.digest(p) == sha, 'bad input '+name)
+        b.require(hashes.get(b.SERVICE) == b.PATCHED_SERVICE, 'wrong HDI service')
     lib = root/'vendor/lib64/vendorGnssAdapter.so'
     if lib.is_symlink() or hashlib.sha256(lib.read_bytes()).hexdigest() != manifest['external']['/vendor/lib64/vendorGnssAdapter.so']:
         raise ValueError('broker adapter mismatch')
@@ -44,10 +52,16 @@ tar xf gps.tar adapter-probe vendorGnssAdapter.so
 chmod 700 adapter-probe
 timeout -k 1 5 env LD_LIBRARY_PATH=$PWD ./adapter-probe --check-loader'
 if [[ -f "$pkg/broker" ]]; then
+    service_lib="$out/vendor/lib64/libgnss_interface_service_2.0.z.so"
+    if [[ -f $service_lib ]]; then
+        if ((candidate)); then echo 'Package already includes a patched service' >&2; exit 2; fi
+        files+=("$service_lib")
+        candidate=2
+    fi
     flags=(-USESSION_TEST)
     command='timeout -k 1 15 ./check-overlay'
     if ((live)); then
-        if ((candidate)); then
+        if ((candidate == 1)); then
             bash tools/gnss/hdi/death/link.sh "$out"
             files+=("$out/candidate.so")
         fi
@@ -78,7 +92,7 @@ elif ((live)); then
 fi
 dir=$(phone 'umask 077; mktemp -d /data/local/tmp/gnsscheck.XXXXXXXX')
 [[ $dir =~ ^/data/local/tmp/gnsscheck\.[a-zA-Z0-9]{8}$ ]]
-trap 'phone "cd $dir && rm -f receiver SHA256SUMS session-control.sh gps.tar adapter-probe vendorGnssAdapter.so broker gnss-hdi check-overlay session.sh pair.sh server.log broker.log candidate.so old.log active.log && cd / && rmdir $dir && echo CLEAN" |grep -qx CLEAN' EXIT
+trap 'phone "cd $dir && rm -f receiver SHA256SUMS session-control.sh gps.tar adapter-probe vendorGnssAdapter.so broker gnss-hdi check-overlay session.sh pair.sh server.log broker.log libgnss_interface_service_2.0.z.so candidate.so old.log active.log && cd / && rmdir $dir && echo CLEAN" |grep -qx CLEAN' EXIT
 for path in "${files[@]}"; do
     file=${path##*/}
     hash=$(shasum -a256 "$path" |cut -d' ' -f1)

@@ -80,7 +80,13 @@ def normalized(source, dest, staging):
     return files
 
 
-def build(inputs, vendor, out, broker=False):
+SERVICE = '/vendor/lib64/libgnss_interface_service_2.0.z.so'
+SERVICE_SHA = 'deff31f33e772013f0dd78a8d7442c968a5a6e8266a3962502ad312f547d9be7'
+
+
+def build(inputs, vendor, out, broker=False, patched_service=False):
+    if patched_service and (not broker or os.getenv('GNSS_BROKER_MODE') != 'multi'):
+        raise ValueError('patched service requires --broker and GNSS_BROKER_MODE=multi')
     if out.exists():
         raise FileExistsError(out)
     debugfs = os.environ.get('DEBUGFS', '/usr/local/opt/e2fsprogs/sbin/debugfs')
@@ -122,6 +128,15 @@ def build(inputs, vendor, out, broker=False):
                 if graph[str(path.relative_to(dest))] != ['libc.so']:
                     raise ValueError('unexpected dependencies ' + path.name)
             deps['/vendor/lib64/vendorGnssAdapter.so'] = digest(dest/'vendor/lib64/vendorGnssAdapter.so')
+        if patched_service:
+            subprocess.run(['bash', SRC/'hdi/death/link.sh', base/'link'], cwd=ROOT, check=True)
+            service = dest/SERVICE[1:]
+            shutil.copyfile(base/'link/candidate.so', service)
+            service.chmod(0o644)
+            if digest(service) != SERVICE_SHA or elf(service) != ['libc++.so', 'libc.so', 'libhilog.so', 'libutils.z.so']:
+                raise ValueError('service binary or dependencies changed')
+            graph[SERVICE[1:]] = elf(service)
+            deps[SERVICE] = SERVICE_SHA
         hashes = {p.name: digest(p) for p in pkg.iterdir()}
         hashes.update(deps)
         (pkg/'SHA256SUMS').write_text(''.join(f'{v}  {k}\n' for k, v in sorted(hashes.items())))
@@ -140,5 +155,6 @@ if __name__ == '__main__':
     for arg in ('inputs', 'vendor', 'out'):
         parser.add_argument(arg, type=Path)
     parser.add_argument('--broker', action='store_true')
+    parser.add_argument('--patched-service', action='store_true')
     args = parser.parse_args()
-    build(args.inputs, args.vendor, args.out, args.broker)
+    build(args.inputs, args.vendor, args.out, args.broker, args.patched_service)

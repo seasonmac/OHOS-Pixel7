@@ -80,3 +80,27 @@ python3 -B tools/gnss/hdi/broker_image.py out/trio2/gnss01/vendor.img out/trio2/
 ## receiver-broker04 真机短时测试
 
 使用 [隔离 HDI 复测步骤](../../docs/validation/gnss.md#37de4ab3-隔离-hdi-真机接收机启停)。check-package.sh 默认不启动接收机，显式 --session 才会启动真实硬件、访问位置并测试停止。该模式将服务实现和接收机代理置于同一私有网络命名空间内，调用方在注册回调前降权，运行期间不会更改系统宿主。新版在退出后按名称释放本次会话的定时锁，缩短等待时间。旧接入包仍可从已归档目录构建对应镜像。
+
+## receiver-broker06 系统服务候选
+
+在新目录构建。不带 --patched-service 的默认构建仍使用原服务。完整候选组合使用以下命令。
+
+```sh
+export PATH="/usr/local/opt/e2fsprogs/sbin:$PATH"
+d=out/trio2/receiver-broker06
+GNSS_BROKER_MODE=multi python3 -B tools/gnss/package_receiver.py --broker --patched-service out/cp2a ../out/rcp01/candidate/vendor.img "$d"
+python3 -B tools/gnss/hdi/broker_super.py out/trio2/gnss01 ../out/jsvm01/rollback/lp.bin "$d" out/trio2/gnss-broker-super06
+(cd out/trio2/gnss-broker-super06 && LC_ALL=C shasum -a256 -c SHA256SUMS)
+```
+
+broker06 将通过客户端退出验证的 GNSS HDI 服务库和适配库放到 vendor/lib64，服务库按原路径、权限和安全标签替换。基线仍需原版服务摘要，接收机包清单校验新版摘要。没有新增 init 启动项。即使刷入此镜像，仍需手动启动代理。单次 receiver serve 行为保留。要在已安装的候选上显式开启连续监听，在同一个 shell 执行 sh /vendor/bin/panther_gnss/receiver check 成功后运行 /vendor/bin/panther_gnss/broker --multi。代理在有效 Start 前不启动硬件，单次运行期间关闭监听，清理后重新接收请求。SIGTERM 请求停机并等待清理。
+
+以下操作只用于尚未刷入候选的 gnss01。第一项为私有配置检查。后两项会中断定位，临时重启系统 location_host，并在芯片服务挂载空间覆盖两个库。check 不请求位置，twice 会短时访问真实位置两次。输出仅包含状态、时间、数量及进程信息。
+
+```sh
+bash tools/gnss/check-package.sh "$serial" "$d" --binder-check
+bash tools/gnss/hdi/trial.sh "$serial" "$d" check
+bash tools/gnss/hdi/trial.sh "$serial" "$d" twice
+```
+
+脚本要求唯一指定的 USB panther、匹配的原厂库和配置、空闲接收机。通过目标挂载空间和进程映射核对库，结束后恢复原宿主配置并复查待机。若未出现 system_restored=1，先检查宿主与挂载状态并保留打印的 trial_dir。详见[真机记录](../../docs/validation/gnss.md)。

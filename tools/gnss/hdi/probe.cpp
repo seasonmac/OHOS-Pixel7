@@ -89,7 +89,13 @@ static int local(bool live = false, bool serve = false, bool candidateService = 
     if (!dladdr(reinterpret_cast<void *>(factory), &origin) || !origin.dli_fname ||
         stat(library, &requested) || stat(origin.dli_fname, &loaded) ||
         requested.st_dev != loaded.st_dev || requested.st_ino != loaded.st_ino) return 28;
-    if (serve) printf("service_candidate=%d\n", int(candidateService));
+    if (serve) {
+        // 0 = installed, 1 = standalone SDK candidate, 2 = packaged service.
+        struct stat packaged {};
+        const bool bundled = !stat("./libgnss_interface_service_2.0.z.so", &packaged);
+        if (bundled && (packaged.st_dev != loaded.st_dev || packaged.st_ino != loaded.st_ino)) return 29;
+        printf("service_candidate=%d\n", bundled ? 2 : int(candidateService));
+    }
     sptr<IGnssInterface> api = factory();
     if (!version(api, false)) return 25;
     auto *self = loader();
@@ -118,6 +124,18 @@ int main(int argc, char **argv)
         int rc = local(true, true, !strcmp(argv[1], "candidate"));
         printf("server_exit=%d\n", rc);
         return rc;
+    }
+    if (!strcmp(argv[1], "system-check") || !strcmp(argv[1], "system-session")) {
+        alarm(65);
+        if (setgroups(0, nullptr) || setgid(1000) || setuid(1000)) return 46;
+        auto api = IGnssInterface::Get(std::string("gnss_interface_service"), false);
+        if (!version(api, true)) return 47;
+        auto object = OHOS::HDI::hdi_objcast<IGnssInterface>(api);
+        if (!object || !object->IsProxyObject()) return 48;
+        GN::GnssConfigPara cfg {};
+        cfg.gnssBasic.minInterval = 1000;
+        cfg.gnssBasic.gnssMode = GN::GNSS_WORKING_MODE_STANDALONE;
+        return runClient(object, cfg, !strcmp(argv[1], "system-check"));
     }
     if (!strcmp(argv[1], "hold")) {
         alarm(45);

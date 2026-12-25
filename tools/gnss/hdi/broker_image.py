@@ -13,7 +13,12 @@ else:
     import image
 
 BASE = '859292c4988c5f76e346be1a37254d590245367897591e3147e6a3d142d12598'
+SERVICE = '/vendor/lib64/libgnss_interface_service_2.0.z.so'
+STOCK_SERVICE = '6633ca7881628e15de2b946d7e78cf6b96398fccfca359de67cfe824be2a188d'
+PATCHED_SERVICE = 'deff31f33e772013f0dd78a8d7442c968a5a6e8266a3962502ad312f547d9be7'
+PATCHED_MANIFEST = '240d02775379ba6b7027326b02a3e5fdbe68d2f5887e034ccc80647e3102d7a6'
 MANIFESTS = {
+    PATCHED_MANIFEST,
     'a1e531f3fc9f85aaaa699d6ade6b1d432233e1402607a556b920e94e44b41ee5',  # broker02
     'e0fbc69a5eb7f307d199d6e9207af8b4effdc13c407d0490265f8fcc223bac4b',  # broker03
     'b471c61a68b4390653519227cc1678c11e646f6d3d140376b9e703b11cd16d54',  # broker04
@@ -31,6 +36,7 @@ def expected(package):
     require(not manifest.is_symlink() and manifest.is_file(), 'missing receiver manifest')
     sha = image.digest(manifest)
     require(sha in MANIFESTS, 'unrecognized receiver package')
+    patched = sha == PATCHED_MANIFEST
     hashes = {DIR+'/SHA256SUMS': sha}
     dependencies = {}
     for row in manifest.read_text().splitlines():
@@ -41,11 +47,15 @@ def expected(package):
         else:
             dependencies[path] = sha
     require(hashes.keys() == FILES | {LIB} and len(dependencies) == 18, 'incomplete broker manifest')
+    if patched:
+        require(dependencies.get(SERVICE) == PATCHED_SERVICE, 'missing patched service')
+        hashes[SERVICE] = dependencies.pop(SERVICE)
+        dependencies[SERVICE] = STOCK_SERVICE
     return hashes, dependencies
 
 
 def metadata(path):
-    if path == LIB:
+    if path in (LIB, SERVICE):
         return 0o644, 'vendor_lib_file'
     return (0o700 if path in (DIR, DIR+'/broker', DIR+'/receiver') else 0o600), 'vendor_bin_file'
 
@@ -72,7 +82,8 @@ def compare(before, after, hashes):
     require(changed == target.keys(), 'unexpected changes '+str(sorted(changed ^ target.keys())))
     for path, entry in target.items():
         require(after[path] == entry, 'content, ownership, mode or SELinux mismatch '+path)
-    require(before[LIB][2:] == after[LIB][2:], 'adapter metadata changed')
+    for key in {LIB, SERVICE} & hashes.keys():
+        require(before[key][2:] == after[key][2:], 'library metadata changed '+key)
 
 
 def space(img, work):
@@ -99,7 +110,7 @@ def apply(img, package, work, hashes):
             staged = work/f'entry{index}'
             shutil.copyfile(src, staged)
             require(image.digest(staged) == hashes[path], 'payload mismatch '+path)
-            if path == LIB:
+            if path in (LIB, SERVICE):
                 commands.append('rm '+dst)
             commands.append(f'write {staged.name} {dst}')
         bits = mode | (0o40000 if path == DIR else 0o100000)

@@ -40,6 +40,22 @@ class BrokerImageTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             b.compare(self.before, {k: v for k, v in self.after.items() if k != hdf}, self.hashes)
 
+    def test_patched_service_scope(self):
+        hashes = {**self.hashes, b.SERVICE: b.PATCHED_SERVICE}
+        target = b.overlay(hashes)
+        original = ('file', b.STOCK_SERVICE, *target[b.SERVICE][2:])
+        before = {**self.before, b.SERVICE: original}
+        after = {**before, **target}
+        b.validate_base(before, {b.SERVICE: b.STOCK_SERVICE})
+        b.compare(before, after, hashes)
+        self.assertEqual(after[b.SERVICE][2:], after[b.LIB][2:])
+        with self.assertRaises(ValueError):
+            b.validate_base(before, {b.SERVICE: b.PATCHED_SERVICE})
+        with self.assertRaises(ValueError):
+            b.compare(before, {**after, b.SERVICE: original}, hashes)
+        with self.assertRaises(ValueError):
+            b.compare(before, after, self.hashes)
+
     def test_bad_source_or_manifest(self):
         with self.assertRaises(ValueError):
             b.validate_base(self.before, {'/vendor/panther/linker64': 'missing'})

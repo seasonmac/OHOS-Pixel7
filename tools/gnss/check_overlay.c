@@ -29,6 +29,12 @@ int main(void)
         mount("vendorGnssAdapter.so", target, NULL, MS_BIND, NULL) ||
         mount(NULL, target, NULL, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NODEV | MS_NOSUID, NULL))
         return 11;
+    const char *service = "/vendor/lib64/libgnss_interface_service_2.0.z.so";
+    const char *source = "libgnss_interface_service_2.0.z.so";
+    if (!lstat(source, &file) && (!S_ISREG(file.st_mode) ||
+        mount(source, service, NULL, MS_BIND, NULL) ||
+        mount(NULL, service, NULL, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NODEV | MS_NOSUID, NULL)))
+        return 16;
 #ifdef SESSION_TEST
     const char *pkg = "/vendor/bin/panther_gnss";
     if (mount("tmpfs", "/vendor/bin", "tmpfs", MS_NODEV | MS_NOSUID, "mode=0755,size=1m") ||

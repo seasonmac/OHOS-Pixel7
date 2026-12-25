@@ -215,3 +215,16 @@ super.img SHA256 为 c5c1b502f8d91b7111b791bd2029efc1db333fca3a76a3b3514eb32ffc8
 - 修复版用每次注册独立的死亡监听器识别当前会话。正常关闭注销监听器，当前客户端死亡时关闭接收机并清理回调。SDK 23 独立候选含跨库 CFI，重复构建 SHA256 为 deff31f33e772013f0dd78a8d7442c968a5a6e8266a3962502ad312f547d9be7。relink1/stale-check.log 中 A 退出后 B 继续收到 6 份星表，共 7 份，启动 7041 ms、停止 3420 ms，发送方身份异常 0 次。
 - relink1/unit.log 覆盖源版本检查、生命周期模型、上游编译和两次独立链接。候选未替换系统服务，也未打入 broker04 整包。应用定位和室外有效定位仍待测。
 - relink1/death-check.log 为同一 SHA256 的反向测试。当前客户端在 4 份星表后直接退出，未显式 Stop 或 Disable。接收机停止、待机及模块引用恢复为 0，原独立宿主继续运行，新客户端配置和关闭均返回 0。
+
+## 37de4ab3 系统 location_host 连续启停
+
+OpenHarmony 7.0.0.39、6.1.162 临时内核。按[broker06 复测步骤](../../tools/gnss/receiver-package.md)使用系统注册的 gnss_interface_service。初次直接在 HDC 所在命名空间挂载，系统宿主仍见旧库，检查失败并恢复。后续仅对原 location_host 的芯片服务挂载空间临时替换两个库。UID 1000 客户端通过服务管理器按名取得 HDI 2.0 远端实例，检查每个回调来自 UID 1022。未改系统定位开关，未启用网络辅助，不记录坐标。
+
+| 轮次 | 系统宿主 PID | 代理 PID | 启动 ms | 停止 ms | 8 秒内星表 | 最多卫星 | 位置回调 |
+|---|---|---|---:|---:|---:|---:|---:|
+| 1 | 8507 | 8531 | 7025 | 3508 | 7 | 0 | 0 |
+| 2 | 8507 | 8531 | 6981 | 3412 | 7 | 0 | 0 |
+
+两轮状态均为 3、1、2、4，停止并关闭返回 0，每轮均恢复待机。见 out/trio2/receiver-broker06/system-test/twice.log。私有配置复测 private2.log 记录 service_candidate=2，系统复测 recheck.log 记录 candidate_mapped=1，恢复原库后宿主 PID 9125，remote_config_rc=0。NI 未实现，当前按名可发现，按描述符未列出。
+
+out/trio2/gnss-broker-super06 仅更新 vendor_a，保留 HDF 配置。vendor.img SHA256 17e10c8272787b52627732a0efea890ee4a90ddbba9c8074ec4dff8c3bbf522a，super.img SHA256 3ebec5146614a5a4f398ac6530bef875ba2d0390e43bbede6ce67df7e66fb105。构建后逐分区回读和全部 SHA256SUMS 通过。候选未刷入。测试期间由脚本启动多会话代理，尚未配置系统自动管理。HAP、室外定位、重启后持久性未验证。

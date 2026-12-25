@@ -10,6 +10,10 @@ export PATH="$studio/tools/node/bin:$JAVA_HOME/bin:$studio/tools/ohpm/bin:$PATH"
 work=$(mktemp -d /private/tmp/devprobe.XXXXXXXX)
 echo "$work"
 cp -R app "$work/"
+if [[ ${WITH_MIC:-0} == 1 ]]; then
+  [[ ${PERIPHERAL_STATUS:-0} == 0 && ${HAPTIC_PRESETS:-0} == 0 && ${CAMERA_LIST:-0} == 0 && ${WITH_BLE:-0} == 0 && ${WITH_VULKAN:-0} == 0 && -z ${VIDEO_CLIP:-} ]] || exit 2
+  python3 "$src/../audio/prepare_mic.py" "$work/app/entry/src/main"
+fi
 if [[ ${PERIPHERAL_STATUS:-0} == 1 ]]; then
   [[ ${HAPTIC_PRESETS:-0} == 0 && ${CAMERA_LIST:-0} == 0 && ${WITH_BLE:-0} == 0 && ${WITH_VULKAN:-0} == 0 && -z ${VIDEO_CLIP:-} ]] || exit 2
   sed -i '' -e 's/permission.GYROSCOPE/permission.ACCESS_BIOMETRIC/' \

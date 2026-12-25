@@ -69,3 +69,40 @@ super，SHA-256 为 `e052cd90b0e6c44687c916e0169c414ef58cceb2cfbd530d6b49671068d
 尚未开启录音或可闻播放。设备枚举、动态加载和静音流都不能代替真实收音、
 回放或蓝牙耳机验收。下一轮应检查已授权应用的采集帧、静音、停止、重新打开和
 休眠后的状态，并验证停止后 EP1 路由关闭。
+
+## bus01 麦克风未授权基线
+
+Pixel 7 panther，7.0.0.39，6.1.162，启动 6ad134d8。独立 DevProbe 的签名 HAP SHA-256 为 `9accbc07b28a8f9db1de51dfc681be8d69ce502a8f5f84f5f5890fffaa3b31de`。SDK 23 离线构建与验签通过。临时构建只声明前台 MICROPHONE 权限，默认应用权限保持不变。记录在本机 out/p1-mic/build.log、sign.log、idle.log。
+
+| 采样点 | DevProbe PID | 权限 | BUILDIN MIC POWER STATE | EP1 TX Mixer INTERNAL_MIC_TX | audio_host 持有 pcmC0D8c |
+|---|---:|---|---:|---:|---|
+| 安装前 | — | — | 0 | 0 | 否 |
+| 首次启动 | 23539 | -1 | 0 | 0 | 否 |
+| 强停后重新启动 | 8690 | -1 | 0 | 0 | 否 |
+| 再次强停 | — | — | 0 | 0 | 否 |
+
+audio_host PID 959 始终一致。上述四个检查点通过，未申请权限、未点击采集，也未做连续路由监控。收尾确认测试包已卸载、设备息屏、Wi-Fi up。实际收音、停止后关闭路由、重新打开和音频回放尚未验收。
+
+### 复测未授权状态
+
+确认测试机息屏且没有同名应用。使用下列命令构建和签名。验证脚本会安装同一测试包、启动两次、只读检查 ALSA 控件和音频进程的文件描述符，结束时卸载并息屏。
+
+```bash
+dir=$(mktemp -d)
+WITH_MIC=1 bash tools/devprobe/build.sh >"$dir/build.log"
+WITH_MIC=1 bash tools/devprobe/sign.sh "$SERIAL" "$(tail -1 "$dir/build.log")" >"$dir/sign.log"
+hap=$(tail -1 "$dir/sign.log")
+bash tools/audio/mic-idle.sh "$SERIAL" "$hap"
+```
+
+### 授权后的采集测试（未测）
+
+仅在本人同意且环境合适时单独安装上述测试包并打开 EntryAbility。点击“申请麦克风权限”完成系统授权后仍须点击“开始采集 3 秒”。页面隐藏或点击“立即停止”会请求停止。回调只累计帧数、变化缓冲区数量和峰值等，不保存或传输音频。等待第一次停止，再手动启动第二次。仅在本次进程内两次均正常结束时用以下命令核验。
+
+```bash
+pid=$(hdc -t "$SERIAL" shell pidof org.panther.devprobe | tr -d '\r')
+hdc -t "$SERIAL" shell "hilog -x -P $pid -T DevProbe" | grep 'DevProbe: MIC ' >"$dir/mic.log"
+python3 tools/audio/check_mic.py "$dir/mic.log"
+```
+
+按 48 kHz 双声道 S16LE 校验。每轮时长 2.9–3.5 秒，按实际时长换算的帧数误差不超过 10%，缓冲区长度为完整帧，有非零峰值且同一声道存在变化。此检查只覆盖应用回调。另需用 tools/audio/routes.sh 在采集期间和结束后检查路由及释放，确认信号与实际声音相关，再单独验证取消、切后台、唤醒和回放。

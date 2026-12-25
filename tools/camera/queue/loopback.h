@@ -1,12 +1,15 @@
 #pragma once
 #include "preview_queue.h"
+#include <atomic>
 #include "ibuffer_consumer_listener.h"
 
 namespace panther {
 class PreviewLoopback {
     struct Listener final : OHOS::IBufferConsumerListener {
-        void OnBufferAvailable() override {}
+        std::atomic<unsigned> count{0};
+        void OnBufferAvailable() override { ++count; }
     };
+    OHOS::sptr<Listener> listener_;
     OHOS::sptr<OHOS::Surface> consumer_;
     OHOS::sptr<nv12queue::Producer> queue_;
     int64_t timestamp_ = 0;
@@ -21,13 +24,15 @@ public:
         auto surface = OHOS::Surface::CreateSurfaceAsConsumer("PantherPreview");
         if (!surface) return false;
         auto producer = surface->GetProducer();
-        OHOS::sptr<OHOS::IBufferConsumerListener> listener = new Listener;
+        listener_ = new Listener;
+        OHOS::sptr<OHOS::IBufferConsumerListener> listener = listener_;
         if (!producer || surface->RegisterConsumerListener(listener) != OHOS::GSERROR_OK) return false;
         queue_ = new nv12queue::Producer(producer);
         consumer_ = surface;
         return true;
     }
     OHOS::sptr<nv12queue::Producer> Producer() const { return queue_; }
+    unsigned AvailableEvents() const { return listener_ ? listener_->count.load() : 0; }
     int64_t Timestamp() const { return timestamp_; }
     bool AcquireAndRelease(const uint8_t *expected = nullptr, size_t bytes = 0, bool nv21 = false)
     {

@@ -84,6 +84,7 @@ if [ -f ../probe ]; then
     if [ "${bridge_config:-0}" = 1 ]; then action=stream; fi
     if [ "${bridge_preview:-0}" = 1 ]; then action=preview; fi
     if [ "${bridge_preview:-0}" = 8 ]; then action=burst; fi
+    if [ "${bridge_repeat:-0}" = 1 ]; then action=repeat; fi
     ../probe "$action" 2>&1 &
 else
     LD_LIBRARY_PATH=/vendor/panther /vendor/panther/linker64 "$PWD/../hwl" $mode 2>&1 &

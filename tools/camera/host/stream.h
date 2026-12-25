@@ -5,7 +5,7 @@ namespace Preview = OHOS::VDI::Camera::V1_0;
 #include "../queue/loopback.h"
 #include "../bridge/preview.h"
 #endif
-struct StreamEvents final : Preview::IStreamOperatorVdiCallback {
+struct StreamEvents : Preview::IStreamOperatorVdiCallback {
     unsigned stage = 0;
     int32_t expected = 1;
     uint64_t shutter = 0;
@@ -30,10 +30,23 @@ struct StreamEvents final : Preview::IStreamOperatorVdiCallback {
         { ++events; return 0; }
 };
 
+#ifdef HWL_PREVIEW
+#include "repeat.h"
+#endif
+
 static int preview(Preview::ICameraHostVdi *host, const std::string &id, Preview::ICameraDeviceVdi *device,
-    OHOS::sptr<Preview::IStreamOperatorVdi> &op, unsigned frames, [[maybe_unused]] bool synthetic)
+    OHOS::sptr<Preview::IStreamOperatorVdi> &op, unsigned frames, [[maybe_unused]] bool synthetic,
+    [[maybe_unused]] bool repeat)
 {
-    OHOS::sptr<StreamEvents> callback = new StreamEvents;
+    OHOS::sptr<StreamEvents> callback;
+#ifdef HWL_PREVIEW
+    OHOS::sptr<RepeatEvents> sequence;
+    if (repeat) {
+        sequence = new RepeatEvents;
+        callback = sequence;
+    }
+#endif
+    if (!callback) callback = new StreamEvents;
     if (device->GetStreamOperator(callback, op) || !op) return 51;
     Preview::VdiStreamInfo info {};
     info.streamId_ = 1;
@@ -45,7 +58,8 @@ static int preview(Preview::ICameraHostVdi *host, const std::string &id, Preview
     // CameraKit maps camera metadata to graphic pixel formats before CreateStreams.
     const bool nv21 = !synthetic || frames > 1;
     info.format_ = panther::nv12queue::PixelFormat(nv21);
-    panther::PreviewLoopback loop;
+    panther::PreviewLoopback single;
+    auto &loop = repeat ? sequence->loop : single;
     if (frames && !loop.Open()) return 60;
     // Exercise both OHOS queue lifecycles in the same dual-camera run.
     if (frames && id == "1") {
@@ -91,7 +105,27 @@ static int preview(Preview::ICameraHostVdi *host, const std::string &id, Preview
         if (op->AttachBufferQueue(1, loop.Producer()) != Preview::CAMERA_BUSY) return 68;
         if (op->ReleaseStreams({2}) != Preview::INVALID_ARGUMENT) return 69;
         Preview::VdiCaptureInfo request {{1}, {}, true};
-        for (unsigned n = 0; n < frames; ++n) {
+        if (repeat) {
+            sequence->op = op.GetRefPtr();
+            sequence->camera = id;
+            sequence->synthetic = synthetic;
+            if (frames != 8 || !nv21) return 73;
+            uint8_t debug = 1, mute = OHOS_CAMERA_MUTE_MODE_SOLID_COLOR_BLACK;
+            if (!ability->addEntry(OHOS_CONTROL_VIDEO_DEBUG_SWITCH, &debug, 1) ||
+                !ability->addEntry(OHOS_CONTROL_MUTE_MODE, &mute, 1) ||
+                !OHOS::Camera::MetadataUtils::ConvertMetadataToVec(ability, request.captureSetting_) ||
+                op->Capture(10, request, true) != Preview::INVALID_ARGUMENT) return 80;
+            mute = OHOS_CAMERA_MUTE_MODE_OFF;
+            request.captureSetting_.clear();
+            if (!ability->updateEntry(OHOS_CONTROL_MUTE_MODE, &mute, 1) ||
+                !OHOS::Camera::MetadataUtils::ConvertMetadataToVec(ability, request.captureSetting_)) return 81;
+            if (synthetic && id == "1") request.enableShutterCallback_ = false;
+            printf("repeat_settings=%s bytes=%zu mute_rejected=1\n", id.c_str(), request.captureSetting_.size());
+            if (id == "0") {
+                if (!sequence->Run(11, 3, request) || !sequence->Run(12, 5, request)) return 74;
+            } else if (!sequence->Run(11, 8, request)) return 75;
+            if (sequence->total != 8 || op->Capture(13, request, true) != Preview::CAMERA_BUSY) return 76;
+        } else for (unsigned n = 0; n < frames; ++n) {
             callback->stage = 0;
             callback->expected = n + 1;
             int rc = op->Capture(callback->expected, request, false);
@@ -99,20 +133,9 @@ static int preview(Preview::ICameraHostVdi *host, const std::string &id, Preview
                 printf("capture failed rc=%d stage=%u\n", rc, callback->stage);
                 return 61;
             }
-            if (synthetic) {
-                static uint8_t expected[panther::nv12queue::Bytes];
-                memset(expected, 90 + (id == "1") + n, sizeof(expected));
-                for (size_t j = 640 * 480; j < sizeof(expected); ++j) {
-                    const bool u = (j % 2) == (nv21 ? 1 : 0);
-                    expected[j] = u ? 41 + n : 187 - n;
-                }
-                if (!loop.AcquireAndRelease(expected, sizeof(expected), nv21)) return 65;
-            } else if (!loop.AcquireAndRelease(nullptr, 0, nv21)) return 65;
-            if (loop.Timestamp() <= 0 || static_cast<uint64_t>(loop.Timestamp()) != callback->shutter) return 66;
-            printf("bridge queued=%s count=1 timestamp_ns=%llu returned=1\n", id.c_str(),
-                   static_cast<unsigned long long>(callback->shutter));
+            if (!consumeFrame(loop, id, n, synthetic, nv21, callback->shutter)) return 65;
         }
-        if (synthetic && frames == panther::previewLimit &&
+        if (!repeat && synthetic && frames == panther::previewLimit &&
             op->Capture(frames + 1, request, false) != Preview::CAMERA_BUSY) return 67;
         if (!info.bufferQueue_ && op->DetachBufferQueue(1)) return 62;
         printf("queue_format=%s graphic=%d\n", id.c_str(), int(a.overrideFormat_));

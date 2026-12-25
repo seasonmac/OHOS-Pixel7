@@ -14,6 +14,10 @@ if [[ ${HWL_BURST:-0} == 1 ]]; then
     frames=8
     graphic=25
 fi
+if [[ ${HWL_REPEAT:-0} == 1 ]]; then
+    [[ $mode == synthetic-burst ]]
+    mode=synthetic-repeat
+fi
 phone(){ hdc -t "$serial" shell "$1" | tr -d '\r'; }
 hdc list targets -v |awk -v s="$serial" '$1==s && $2=="USB" && $3=="Connected"{ok=1} END{exit !ok}'
 test "$(phone 'param get ohos.boot.hardware' |tr -d '[:space:]')" = panther
@@ -58,4 +62,13 @@ if [[ $mode == synthetic* ]]; then
         done
         grep -qx "bridge configured=$id stream=1 size=640x480 max=4 released=1" "$out/host.log"
     done
+fi
+if [[ $mode == synthetic-repeat ]]; then
+    grep -qx 'surface_events=8 shutter=off' "$out/host.log"
+    test "$(grep -c '^repeat_settings=.* mute_rejected=1$' "$out/host.log")" = 2
+    test "$(grep -c '^repeat_' "$out/host.log")" = 6
+    grep -qx 'repeat_cancel=0 capture=11 after=3' "$out/host.log"
+    grep -qx 'repeat_ended=0 capture=11 count=3' "$out/host.log"
+    grep -qx 'repeat_ended=0 capture=12 count=5' "$out/host.log"
+    grep -qx 'repeat_ended=1 capture=11 count=8' "$out/host.log"
 fi

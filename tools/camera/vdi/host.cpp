@@ -17,6 +17,7 @@
 #include "metadata_utils.h"
 #include "camera_device_ability_items.h"
 #ifdef HWL_PREVIEW
+#include "repeat.h"
 #include "../bridge/preview.h"
 #include "../queue/preview_queue.h"
 #endif
@@ -77,7 +78,14 @@ bool CheckSensors()
     return status == Sensors::Present;
 }
 
-panther::Session<sptr<ICameraDeviceVdiCallback>, sptr<IStreamOperatorVdiCallback>> session(panther::call);
+using CameraSession = panther::Session<sptr<ICameraDeviceVdiCallback>, sptr<IStreamOperatorVdiCallback>>;
+#ifdef HWL_PREVIEW
+extern panther::Repeater repeater;
+CameraSession session(panther::call, [](uint64_t token) { repeater.Closing(token); });
+panther::Repeater repeater;
+#else
+CameraSession session(panther::call);
+#endif
 
 int32_t Status(panther::Result result)
 {
@@ -141,6 +149,25 @@ bool ValidModeSetting(unsigned camera, const std::vector<uint8_t> &settings)
     return BuildAbility(std::to_string(camera), expected) == NO_ERROR && expected == settings;
 }
 
+#ifdef HWL_PREVIEW
+// Match HStreamRepeat::Start's default preview settings. Generate the
+// reference locally instead of deserializing untrusted metadata. A request
+// for a muted camera must never return live frames.
+bool DefaultPreviewSetting(unsigned camera, const std::vector<uint8_t> &settings)
+{
+    if (settings.empty()) return true;
+    std::vector<uint8_t> bytes;
+    if (BuildAbility(std::to_string(camera), bytes) != NO_ERROR) return false;
+    std::shared_ptr<OHOS::Camera::CameraMetadata> ability;
+    OHOS::Camera::MetadataUtils::ConvertVecToMetadata(bytes, ability);
+    const uint8_t diagnostic = 1, mute = OHOS_CAMERA_MUTE_MODE_OFF;
+    bytes.clear();
+    return ability && ability->addEntry(OHOS_CONTROL_VIDEO_DEBUG_SWITCH, &diagnostic, 1) &&
+        ability->addEntry(OHOS_CONTROL_MUTE_MODE, &mute, 1) &&
+        OHOS::Camera::MetadataUtils::ConvertMetadataToVec(ability, bytes) && bytes == settings;
+}
+#endif
+
 class Stream final : public IStreamOperatorVdi {
     static bool Supports(const VdiStreamInfo &info)
     {
@@ -197,6 +224,9 @@ public:
     {
         return Status(session.WithPreview(token_, [&](Preview &preview, unsigned) {
             if (ids.size() != 1) return Result::Invalid;
+#ifdef HWL_PREVIEW
+            if (repeater.Active(token_)) return Result::Busy;
+#endif
             auto result = preview.Release(ids[0]);
 #ifdef HWL_PREVIEW
             if (result == Result::Ok) queue_.Detach();
@@ -238,8 +268,8 @@ public:
     }
     int32_t DetachBufferQueue(int32_t) override { return METHOD_NOT_SUPPORTED; }
     int32_t Capture(int32_t, const VdiCaptureInfo &, bool) override { return METHOD_NOT_SUPPORTED; }
-#endif
     int32_t CancelCapture(int32_t) override { return METHOD_NOT_SUPPORTED; }
+#endif
     int32_t ChangeToOfflineStream(const std::vector<int32_t> &, const sptr<IStreamOperatorVdiCallback> &,
         sptr<IOfflineStreamOperatorVdi> &offline) override
     {
@@ -374,6 +404,9 @@ int Destroy(HdfVdiBase *base)
     auto &host = reinterpret_cast<VdiWrapperCameraHost *>(base)->module;
     if (host) {
         const int32_t rc = host->CloseAllCameras();
+#ifdef HWL_PREVIEW
+        if (!repeater.Shutdown()) return HDF_FAILURE;
+#endif
         callbacks.Reset();
         host->DecStrongRef(base);
         host = nullptr;

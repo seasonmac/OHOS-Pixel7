@@ -69,7 +69,8 @@ template<class Callback, class StreamCallback = Callback>
 class Session {
 public:
     using Request = bool (*)(unsigned, unsigned);
-    explicit Session(Request request) : request_(request) {}
+    using Closing = void (*)(uint64_t);
+    explicit Session(Request request, Closing closing = nullptr) : request_(request), closing_(closing) {}
 
     Result Open(unsigned id, const Callback &callback, uint64_t &token)
     {
@@ -131,8 +132,8 @@ public:
 private:
     Result Finish(uint64_t token)
     {
-        Callback previous;
-        StreamCallback previousStream;
+        Callback previous{};
+        StreamCallback previousStream{};
         std::lock_guard<std::mutex> lock(mutex_);
         if (token && (!active_ || token != generation_)) {
             return Result::Closed;
@@ -142,6 +143,7 @@ private:
         }
         // The worker tears down on socket shutdown. Never retry a failed
         // transaction on a potentially desynchronized channel.
+        if (closing_) closing_(generation_);
         bool ok = request_(2, id_);
         preview_ = {};
         std::swap(previousStream, stream_);
@@ -150,11 +152,12 @@ private:
     }
 
     Request request_;
+    Closing closing_;
     std::mutex mutex_;
     uint64_t generation_ = 0;
     unsigned id_ = 0;
-    Callback active_;
-    StreamCallback stream_;
+    Callback active_{};
+    StreamCallback stream_{};
     Preview preview_;
 };
 } // namespace panther

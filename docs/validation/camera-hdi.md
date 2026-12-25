@@ -255,3 +255,21 @@ HWL_PREVIEW=1 bash tools/camera/host/run.sh "$serial" "$d"
 - VDI 和系统驱动分发均验证前后摄各 9 项能力，包含内置类型、普通模式和当前未提供闪光灯控制的声明。把能力解码后重新序列化为 213 字节的 modeSetting 能完成配流，截断数据和另一摄像头的设置均被拒绝。
 - ID 0 在提交后挂接，ID 1 随流创建时绑定。两路各验证 1 帧 NV12 和 8 帧 NV21，使用不同的 U/V 图样逐字节检查。独立队列还在同一 Surface 交替提交 16 帧，见 out/trio2/queue21/queue.log。上述均为合成输入。
 - CP2A 的 --check、原始 jan29.log 和八组损坏日志验证通过。仍需真实传感器联测、设备设置和结果回调、可取消的重复采集、全局 CameraKit 枚举和 HAP 上屏。
+
+## 37de4ab3 隔离重复请求
+
+在 7.0.0.39、6.1.162 临时内核上用合成 NV21 测试系统 Surface。复测使用新输出目录，serial 指向目标 Pixel 7。
+
+```sh
+d=out/trio2/repeat02
+mkdir -p "$d"
+cp out/trio2/camera-config01/camera_host_config.hcb "$d/"
+for part in vdi host; do
+    HWL_PREVIEW=1 bash tools/camera/$part/build.sh out/trio2/driver-ref "$d" || exit 1
+done
+HWL_REPEAT=1 HWL_BURST=1 HWL_PREVIEW=1 bash tools/camera/host/run.sh "$serial" "$d"
+```
+
+repeat1.log 至 repeat3.log 三轮均通过。ID 0 在第三次快门回调中取消，结束计数 3，重新请求完成 5 帧。ID 1 关闭快门通知，Surface 收到 8 次事件，逐帧核验内容和时间戳。默认请求为 247 字节，拒绝静音黑帧请求以免输出真实图像。线程回收和驱动释放通过。single.log 和 burst.log 覆盖原有非重复路径。
+
+仅支持每次打开最多 8 帧、单路 640×480。原厂 HWL 重复请求仅做构建检查，仍需验证传感器到 Surface、非默认设置、结果回调和系统 CameraKit 应用预览。

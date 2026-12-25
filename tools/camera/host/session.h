@@ -38,7 +38,7 @@ static pid_t startWorker(bool synthetic, unsigned frames)
     return pid;
 }
 
-static int exercise(ICameraHostVdi *host, const std::string &id, bool stream, unsigned frames, bool synthetic)
+static int exercise(ICameraHostVdi *host, const std::string &id, bool stream, unsigned frames, bool synthetic, bool repeat)
 {
     OHOS::sptr<ICameraDeviceVdi> device, second;
     OHOS::sptr<ICameraDeviceVdiCallback> cb = new DeviceEvents();
@@ -49,7 +49,7 @@ static int exercise(ICameraHostVdi *host, const std::string &id, bool stream, un
     if (rc || !device) return 41;
     int busy = host->OpenCamera(id, cb, second);
     OHOS::sptr<IStreamOperatorVdi> op;
-    if (stream && (rc = preview(host, id, device.GetRefPtr(), op, frames, synthetic))) return rc;
+    if (stream && (rc = preview(host, id, device.GetRefPtr(), op, frames, synthetic, repeat))) return rc;
     int closed = device->Close();
     if (stream) {
         std::vector<VdiStreamAttribute> stale;

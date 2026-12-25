@@ -82,6 +82,21 @@ class CameraHost(unittest.TestCase):
             burst = burst[:a] + ''.join(group.replace(f'timestamp_ns={100+i}', f'timestamp_ns={200+8*i+j}')
                                         for j in range(8)) + burst[b:]
         check_sessions(burst, True, 8)
+        repeated = burst.replace('202 returned=1', '202 returned=1\nrepeat_cancel=0 capture=11 after=3\n'
+                                  'repeat_ended=0 capture=11 count=3').replace(
+                                      '207 returned=1', '207 returned=1\nrepeat_ended=0 capture=12 count=5').replace(
+                                      '215 returned=1', '215 returned=1\nrepeat_ended=1 capture=11 count=8')
+        for i in (0, 1):
+            first = f'hwl request id={i}'
+            repeated = repeated.replace(first, f'repeat_settings={i} bytes=247 mute_rejected=1\n' + first, 1)
+        check_sessions(repeated, True, 8, True)
+        for bad in (burst, repeated.replace('mute_rejected=1', 'mute_rejected=0'),
+                    repeated.replace('after=3', 'after=2'), repeated.replace('12 count=5', '12 count=6'),
+                    repeated.replace('11 count=8', '12 count=8'), repeated.replace('repeat_cancel=', 'other=')):
+            with self.assertRaises(ValueError):
+                check_sessions(bad, True, 8, True)
+        with self.assertRaises(ValueError):
+            check_sessions(repeated, True, 8)
         for bad in (text, burst.replace('207 returned', '208 returned'), burst.replace('208', '207'),
                     'source=synthetic\n' + burst, burst.replace('transfer=1 rc=0', 'transfer=1 rc=74', 1)):
             with self.assertRaises(ValueError):
@@ -91,7 +106,7 @@ class CameraHost(unittest.TestCase):
 
     def test_session_and_channel(self):
         with TemporaryDirectory() as tmp:
-            sources = ['vdi/test_session.cpp', 'vdi/test_stream.cpp', 'nv12_test.cpp', 'nv12_sequence_test.cpp', 'queue/test.cpp']
+            sources = ['vdi/test_repeat.cpp', 'vdi/test_session.cpp', 'vdi/test_stream.cpp', 'nv12_test.cpp', 'nv12_sequence_test.cpp', 'queue/test.cpp']
             # Darwin lacks AF_UNIX SOCK_SEQPACKET. Run the transport test
             # against OHOS itself using tools/camera/bridge/test-device.sh.
             if sys.platform.startswith('linux'):

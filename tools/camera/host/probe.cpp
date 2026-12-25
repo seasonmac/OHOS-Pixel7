@@ -90,8 +90,9 @@ int main(int argc, char **argv)
     setbuf(stdout, nullptr);
     alarm(12);
     if (argc == 2 && !strcmp(argv[1], "driver")) return driverProbe();
-    bool burst = argc == 2 && (!strcmp(argv[1], "burst") || !strcmp(argv[1], "synthetic-burst"));
-    bool synthetic = argc == 2 && (!strcmp(argv[1], "synthetic") || !strcmp(argv[1], "synthetic-burst"));
+    bool repeat = argc == 2 && (!strcmp(argv[1], "repeat") || !strcmp(argv[1], "synthetic-repeat"));
+    bool burst = repeat || (argc == 2 && (!strcmp(argv[1], "burst") || !strcmp(argv[1], "synthetic-burst")));
+    bool synthetic = argc == 2 && (!strcmp(argv[1], "synthetic-repeat") || !strcmp(argv[1], "synthetic") || !strcmp(argv[1], "synthetic-burst"));
     if (synthetic) puts("source=synthetic");
     unsigned frames = burst ? panther::previewLimit :
         (synthetic || (argc == 2 && !strcmp(argv[1], "preview")) ? 1u : 0u);
@@ -116,7 +117,7 @@ int main(int argc, char **argv)
         if (id.empty() || host->GetCameraAbility(id, ability) || ability.empty() ||
             host->GetCameraAbility(id, second) || ability != second) return 8;
         if (!validate(id, ability)) return 10;
-        if (bridge && (rc = exercise(host, id, stream, frames, synthetic))) {
+        if (bridge && (rc = exercise(host, id, stream, frames, synthetic, repeat))) {
             printf("exercise failed rc=%d\n", rc);
             return rc;
         }

@@ -148,3 +148,9 @@ GNSS_DIAG=1 GNSS_ADAPTER=1 bash tools/gnss/session.sh "$serial" out/cp2a 25
 ### 接收机错误恢复
 
 gps-client 在 IPC 模式下保留启动失败 15 和无效回调 17，避免在未进入正常等待时被缺少 STOP 的错误 22 覆盖。回调异常终止本轮等待。执行 `python3 -B -m unittest discover -s tests -p test_gnss_adapter.py`，用本机 socketpair 验证 C 客户端与 C++ 适配库的状态序列 3、1、2、4，空星表、错误以及重开。未改已部署的适配库。本轮设备仍在室内，未再次请求位置，室外非空星表及首次有效定位待验。
+
+### 接收机包与已部署 HDI 复查
+
+按[离线包构建步骤](../../tools/gnss/receiver-package.md)生成 out/trio2/receiver-check04。启动 37de4ab3，运行 `bash tools/gnss/check-package.sh "$serial" out/trio2/receiver-check04`，验证 24 个包内 ELF 对应的载荷和 18 项设备端依赖。真机 param 输出包含尾随空格，已适配。系统加载器解析候选库返回 table_size=96，待机值保持 0。见 out/trio2/receiver-check04/check.log。
+
+同机执行 `bash tools/gnss/hdi/run.sh "$serial" out/trio2/hdi-recheck04 --config`，名称列举命中，描述符未命中，远端代理版本 2.0，remote_config_rc=0。详见 out/trio2/hdi-recheck04/hdi.log。此次没有启动接收机。仍需打通已安装宿主与接收机进程的生命周期，并在室外验证搜星和有效定位。

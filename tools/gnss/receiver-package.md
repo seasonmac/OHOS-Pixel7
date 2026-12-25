@@ -32,7 +32,7 @@ python3 -B -m unittest discover -s tests -p 'test_gnss_*.py'
 上述四文件包用于独立诊断。加 `--broker` 时另行生成系统适配库和单次监听器。系统镜像需已有 location_host 与 gnss_interface_service 注册配置。下列命令只离线构建，不修改源镜像。
 
 ```sh
-python3 -B tools/gnss/package_receiver.py --broker out/cp2a ../out/rcp01/candidate/vendor.img out/trio2/receiver-broker02
+python3 -B tools/gnss/package_receiver.py --broker out/cp2a ../out/rcp01/candidate/vendor.img out/trio2/receiver-broker03
 bash tools/gnss/build-broker-check.sh out/trio2/gnss-ipc01
 ```
 
@@ -52,7 +52,7 @@ bash tools/gnss/build-broker-check.sh out/trio2/gnss-ipc01
 
 ## gnss01 的 vendor.img 增量候选
 
-在仓库根目录执行，输出目录须不存在。此构建只写新的 vendor.img，不重打包 super 或操作设备。基线为已包含 GNSS HDI 注册的 gnss01。仅接受上述 receiver-broker02 的清单摘要，输入目录使用包根目录。
+在仓库根目录执行，输出目录须不存在。此构建只写新的 vendor.img，不重打包 super 或操作设备。基线为已包含 GNSS HDI 注册的 gnss01。只接受固定的 receiver-broker02 和 receiver-broker03 清单摘要。输入目录使用包根目录。下面保留旧版候选的复现命令。
 
 ```sh
 export PATH="/usr/local/opt/e2fsprogs/sbin:$PATH"
@@ -62,4 +62,21 @@ python3 -B tools/gnss/hdi/broker_image.py out/trio2/gnss01/vendor.img out/trio2/
 
 脚本在临时副本中通过 debugfs 写入，使用基线最后写入时间固定 ext4 时间戳。写入前后均运行 e2fsck -fn 并对全树做内容、符号链接、权限、属主和安全标签比对。唯一允许的变化是新增 /vendor/bin/panther_gnss 目录及其 5 个文件，替换 /vendor/lib64/vendorGnssAdapter.so。HDF 注册配置与 18 项外部依赖逐个校验。没有新增 init 配置，接收机仍需手动 serve 和有效 HDI start。
 
-本机构建使用 e2fsprogs 1.47.4，两次构建经 cmp 比对一致。vendor.img 的 SHA-256 为 `54ddf4b7c51dd40767b4adaffc397d9201123fab5555e8843b665800d64e3558`。镜像容量保持 268431360 字节，扣除保留块后剩余 89501696 字节，可用 inode 65047 个。详细差异见输出目录中的 broker.json。以上结果仅覆盖离线镜像，不包含刷写、启动和系统回调验收。
+旧版 receiver-broker02 来自 7b61bec。本机构建使用 e2fsprogs 1.47.4，两次构建经 cmp 比对一致。vendor.img 的 SHA-256 为 `54ddf4b7c51dd40767b4adaffc397d9201123fab5555e8843b665800d64e3558`。镜像容量保持 268431360 字节，扣除保留块后剩余 89501696 字节，可用 inode 65047 个。详细差异见输出目录中的 broker.json。以上结果仅覆盖离线镜像，不包含刷写、启动和系统回调验收。
+
+## receiver-broker03 的权限和清理
+
+正式部署时应由 location_host 加载镜像内的代理版适配库。仅在检查工具的挂载命名空间覆盖库不会影响已运行的系统宿主。serve 和 HDI 宿主必须处于同一网络命名空间，抽象 Unix 套接字按该命名空间隔离。serve 需 root 和创建私有挂载、网络命名空间的能力，宿主仍使用 UID 1022，不授予挂载权限。
+
+新版本在实际挂载之前核对私有工作目录权限、FD 9 的调用方 UID 和连接状态。代理会话从私有工作目录调用 gps-client，不再覆盖 /vendor/bin。若任一守护进程未正常启动，会在调用 HAL 前失败。提前退出和正常停止共用清理逻辑，按本次工作目录的完整映射路径检查 PID，发送 TERM 后再次检查，仍存活才发送 KILL。等待两个带超时的启动进程结束后，外层控制脚本才核验待机状态。
+
+```sh
+export PATH="/usr/local/opt/e2fsprogs/sbin:$PATH"
+python3 -B tools/gnss/hdi/broker_image.py out/trio2/gnss01/vendor.img out/trio2/receiver-broker03 out/trio2/gnss-broker-img03
+```
+
+新版离线镜像 SHA-256 为 `c45fa8f172a3082802fadee28f570033b209feab355343da81a0469428b06a50`。其内容与旧版只在 gps.tar 和 SHA256SUMS 发生变化。启动入口、系统适配库及 HDF 配置均保持一致。
+
+## receiver-broker04 真机短时测试
+
+使用 [隔离 HDI 复测步骤](../../docs/validation/gnss.md#37de4ab3-隔离-hdi-真机接收机启停)。check-package.sh 默认不启动接收机，显式 --session 才会启动真实硬件、访问位置并测试停止。该模式将服务实现和接收机代理置于同一私有网络命名空间内，调用方在注册回调前降权，运行期间不会更改系统宿主。新版在退出后按名称释放本次会话的定时锁，缩短等待时间。旧接入包仍可从已归档目录构建对应镜像。

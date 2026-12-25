@@ -179,3 +179,29 @@ python3 -B tools/gnss/hdi/broker_super.py out/trio2/gnss01 ../out/jsvm01/rollbac
 super.img SHA256 为 cfd70adee030ffb30cb7c2aa6f86c2c5f66eb6e5777a8b023d6e720f144101a3。四个逻辑分区回读一致，仅 vendor_a 相对 gnss01 变化。vendor.img 与单独生成的 gnss-broker-img/vendor.img 逐字节一致。构建报告见输出目录 super.json 和 broker.json。
 
 未刷写。没有新增自动启动项。待启动环境稳定后，验证手动 serve、系统 HDI Start、回调、停止和待机恢复。室内空星表不能确定室外接收能力，开阔天空离线冷启动仍待测。
+
+## 37de4ab3 隔离 HDI 真机接收机启停
+
+7.0.0.39、6.1.162。系统应用与常驻 location_host 未切换适配库。使用临时私有挂载和网络环境，系统 GNSS HDI 2.0 实现与代理同进程。仅接收机代理以 root 启动，调用方在 Enable 前降到 UID/GID 1022。只记录回调次数、状态和耗时，不记录坐标或 NMEA。以下 --session 显式启动接收机并短时搜星，省略该参数只校验配置。
+
+```sh
+d=out/trio2/receiver-broker04
+python3 -B tools/gnss/package_receiver.py --broker out/cp2a ../out/rcp01/candidate/vendor.img "$d"
+bash tools/gnss/check-package.sh "$serial" "$d"
+bash tools/gnss/check-package.sh "$serial" "$d" --session
+export PATH="/usr/local/opt/e2fsprogs/sbin:$PATH"
+python3 -B tools/gnss/hdi/broker_super.py out/trio2/gnss01 ../out/jsvm01/rollback/lp.bin "$d" out/trio2/gnss-broker-super04
+```
+
+最初直接传同进程回调对象，EnableGnss 内的 hdi_objcast 期望代理，测试进程触发 SIGTRAP。改由系统 GnssInterfaceProxy 和 liblocation_gnss_stub_2.0.z.so 完成参数及回调转换。保留系统 CFI。此路径仍不覆盖跨进程死亡通知，同进程测试有 AddGnssDeathRecipient 失败日志。离线 RIL 只提供本地接口，没有蜂窝辅助和 NI 接口。
+
+broker03 的 out/trio2/live02/check.log 首次通过完整启停。系统日志 StopGnss 至 DisableGnss 约 22 秒。broker04 仅在本会话独占、守护进程退出、模块无引用、待机引脚和请求均为 0 后释放已知定时锁，保留未知锁的等待检查。两次均释放 LHD 和 GPSD，回调状态按 3、1、2、4 到达，停机后模块引用及待机引脚均为 0，系统适配库摘要及宿主 PID 未变。
+
+| receiver-broker04 记录 | 启动 ms | 停止 ms | 8 秒内星表 | 最多卫星 | 位置回调 |
+|---|---:|---:|---:|---:|---:|
+| first.log | 6974 | 3443 | 7 | 0 | 0 |
+| check.log | 6959 | 3424 | 7 | 0 | 0 |
+
+super.img SHA256 为 c5c1b502f8d91b7111b791bd2029efc1db333fca3a76a3b3514eb32ffc899c22。四分区回读及 SHA256SUMS 通过。未刷写。仍需常驻 HDF、应用定位和室外冷启动验证。
+
+恢复后 out/trio2/hdi-post04/hdi.log 记录系统远端配置返回 0，按名可用，按描述符仍未列出。宿主 PID 897，启动 ID 不变。

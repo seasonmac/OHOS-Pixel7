@@ -23,6 +23,17 @@ cleanup() {
         return 1
     fi
     if test "$(cat "$spi/nstandby")" = 1; then echo 0 >"$spi/nstandby"; fi
+    # Exclusive broker workdir, clean admission, daemons gone, device idle.
+    # Release only our known timed locks. Leave unknown owners to expire.
+    if test "${adapter:-0}" = 2 && test "$(cat "$spi/sspmcureq")" = 0; then
+        for owner in LHD GPSD SUPL; do
+            name=panther_gnss_$owner
+            case " $(cat /sys/power/wake_lock) " in
+                *" $name "*)
+                    if echo "$name" >/sys/power/wake_unlock; then echo "released=$owner"; fi ;;
+            esac
+        done
+    fi
     sleep 1
     for i in $(seq 1 21); do
         grep -q panther_gnss_ /sys/power/wake_lock || break

@@ -30,6 +30,14 @@ cc=("$sdk/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot"
     -Wall -Wextra -Werror -O2 -fno-exceptions -fno-rtti -nostdlib++ -I"$(dirname "$header")")
 "${cc[@]}" -shared -fPIC -fvisibility=hidden -Wl,-z,defs,-soname,vendorGnssAdapter.so \
     "$src/../adapter.cpp" -o "$out/vendorGnssAdapter.so"
+if [[ ${GNSS_SESSION_TEST:-0} == 1 ]]; then
+    cc+=(-DSESSION_TEST -DOHOS_PLATFORM -D__OHOS_USER__ -D__OHOS_STANDARD_SYS__ -D__MUSL__
+        -isystem "$gen/location/gnss" -isystem "$ohos/drivers/hdf_core/adapter/uhdf2/ipc/include"
+        -Wl,-rpath,/system/lib64/platformsdk)
+    "$debugfs" -R "dump /system/lib64/platformsdk/libipc_single.z.so $tmp/libipc_single.z.so" "$img"
+    test "$(shasum -a256 "$tmp/libipc_single.z.so"|cut -d" " -f1)" = 6aeaa57a0cb2e587b31b6252eca924da60e1fd6aeabe140b510fb6ab6b4fe0dd
+    libs+=("$tmp/libipc_single.z.so")
+fi
 "${cc[@]}" -isystem "$gen" -isystem "$hdf/hdi" -isystem "$hdf/osal/uhdf" -isystem "$hdf/core" -isystem "$hdf/utils" \
     -isystem "$ohos/commonlibrary/c_utils/base/include" \
     -isystem "$ohos/foundation/communication/ipc/interfaces/innerkits/ipc_core/include" \

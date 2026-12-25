@@ -58,7 +58,11 @@ static int remote(bool configure)
     return rc ? 14 : 0;
 }
 
-static int local()
+#ifdef SESSION_TEST
+#include "session.h"
+#endif
+
+static int local(bool live = false)
 {
     // Only the temporary process can see the candidate adapter. Verify the
     // loader resolved exactly this table before testing in-memory config.
@@ -85,6 +89,11 @@ static int local()
     GN::GnssConfigPara cfg {};
     cfg.gnssBasic.minInterval = 1000;
     cfg.gnssBasic.gnssMode = GN::GNSS_WORKING_MODE_STANDALONE;
+#ifdef SESSION_TEST
+    if (live) return session(api, cfg);
+#else
+    (void)live;
+#endif
     int rc = api->SetGnssConfigPara(cfg);
     printf("adapter_table=96 local_config_rc=%d\n", rc);
     return rc ? 27 : 0;
@@ -94,6 +103,12 @@ int main(int argc, char **argv)
 {
     if (argc != 2) return 2;
     setbuf(stdout, nullptr);
+#ifdef SESSION_TEST
+    if (!strcmp(argv[1], "session")) {
+        alarm(65);
+        return local(true);
+    }
+#endif
     alarm(8);
     if (!strcmp(argv[1], "remote")) return remote(false);
     if (!strcmp(argv[1], "remote-config")) return remote(true);

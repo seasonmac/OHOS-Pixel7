@@ -13,7 +13,11 @@ else:
     import image
 
 BASE = '859292c4988c5f76e346be1a37254d590245367897591e3147e6a3d142d12598'
-MANIFEST = 'a1e531f3fc9f85aaaa699d6ade6b1d432233e1402607a556b920e94e44b41ee5'
+MANIFESTS = {
+    'a1e531f3fc9f85aaaa699d6ade6b1d432233e1402607a556b920e94e44b41ee5',  # broker02
+    'e0fbc69a5eb7f307d199d6e9207af8b4effdc13c407d0490265f8fcc223bac4b',  # broker03
+    'b471c61a68b4390653519227cc1678c11e646f6d3d140376b9e703b11cd16d54',  # broker04
+}
 DIR = '/vendor/bin/panther_gnss'
 LIB = image.ADAPTER
 FILES = {DIR+'/'+name for name in ('broker', 'receiver', 'session-control.sh', 'gps.tar', 'SHA256SUMS')}
@@ -24,8 +28,10 @@ require = image.require
 
 def expected(package):
     manifest = package/(DIR[1:]+'/SHA256SUMS')
-    require(not manifest.is_symlink() and image.digest(manifest) == MANIFEST, 'unrecognized receiver package')
-    hashes = {DIR+'/SHA256SUMS': MANIFEST}
+    require(not manifest.is_symlink() and manifest.is_file(), 'missing receiver manifest')
+    sha = image.digest(manifest)
+    require(sha in MANIFESTS, 'unrecognized receiver package')
+    hashes = {DIR+'/SHA256SUMS': sha}
     dependencies = {}
     for row in manifest.read_text().splitlines():
         sha, name = row.split()

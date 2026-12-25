@@ -24,12 +24,12 @@ def registered(text):
     return SERVICE in names
 
 
-def inspect_elf(path):
+def inspect_elf(path, *, allow_no_needed=False):
     data = path.read_bytes()
     if data[:6] != b'\x7fELF\x02\x01' or data[18:20] != b'\xb7\x00':
         raise ValueError(f'expected aarch64 ELF64: {path.name}')
     dynamic = subprocess.check_output([SDK/'llvm/bin/llvm-readelf', '--dynamic', path], text=True)
-    if '(NEEDED)' not in dynamic:
+    if '(NEEDED)' not in dynamic and not allow_no_needed:
         raise ValueError('no dynamic dependencies')
     return {
         'sha256': hashlib.sha256(data).hexdigest(),

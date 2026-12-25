@@ -105,3 +105,87 @@ python3 scripts/fth_pps_incremental.py out/p2-meta/images out/p1-rs/stock/lp.bin
 打包清单中 device_tested=false 记录构建时状态。之后已在 A 槽只刷写 super，重启进入 38ec3c97-ca30-4dd7-9e85-dd672cea4b03。out/cp2a/readback.log 中回读 system_a、vendor_a、init_boot_a、boot_a、vbmeta_a，只有 vendor_a 改变且与候选相符。三个模块均为 Live，fth_bound=1，/dev/fth_fd、pps_assert 已出现。HDC、桌面、休眠唤醒、三次 Goodix IRQ 申请释放、相机三摄总线和 24 次缓冲区导入释放通过。NFC 控制器可初始化，仍有已知配置保持问题。未验证手指触摸、息屏解锁和断电冷启动。此镜像未引入 Goodix HAL、TA 或 GNSS 服务，不能据此认定指纹认证或定位已通过。
 
 复核 out/cp2a/boot1/peripherals-hap.log，三个进程均返回 fingerprint=error:12500005。HDF 用户态服务表仍无 fingerprint_auth_interface_service。当前仅验证 Goodix 控制、触摸绑定和[厂商库加载](cp2a-runtime.md)，未启动 Trusty 存储代理或加载指纹可信应用，未读取模板。需核对目标 Trusty 环境和专用存储，完成高亮联动及 OHOS 执行器后再由机主进行录入和认证。
+
+## Trusty 传输和存储设备
+
+out/cp2a/tipc-live/trusty.log 记录只读打开 /dev/trusty-ipc-dev0，向 com.android.trusty.apploader 发起一次 TIPC_IOC_CONNECT。poll 掩码从 0x0c 变为 0x04，关闭后打印 APPLOADER_CONNECTED_CLOSED。对应内核 private/google-modules/trusty/drivers/trusty/trusty-ipc.c 的 tipc_poll 在未连接时额外置 POLLERR。探针不发送应用消息，不连接 storage.proxy，不打开 SCSI 设备。结果仅证明加载器端口可达。
+
+原厂 CP2A 的 vendor/etc/init/hw/init.gs201.rc 定义 storageproxyd，class 为 early_hal，用户和组为 system，传入 /dev/trusty-ipc-dev0、/dev/sg1、/data/vendor/ss 和 ufs。post-fs-data 创建 /data/vendor/ss 和 /mnt/vendor/persist/ss，将 /data/vendor/ss/persist 指向后者，再重启代理。代理支持 UFS RPMB 可靠写操作。仅把数据目录改成临时目录无法保证不写 RPMB。探针运行时未见上述目录、/dev/sg1 和加载器二进制，不应自行填入就绪属性。
+
+目标内核未启用 CONFIG_CHR_DEV_SG。tools/fingerprint/sg_check.py 从本机 6.1.162 原厂 vendor_kernel_boot.img 提取 sg.ko，固定输入与产物摘要，95 项内核导入符号全部通过。out/trio2/sg01/sg.log 记录临时加载后 /dev/sg0 至 sg6 出现，其中 sg1 指向 UFS LUN 49476，模式为 0660，属主和组均为 usb_host。临时测试只检查设备与 sysfs 后卸载，记录 BOUND 和 RESTORED。原厂服务用户 system 的访问能力仍需核实。
+
+```sh
+bash tools/fingerprint/trusty-probe.sh out/cp2a/tipc-offline-repeat
+# 第二个位置参数为 USB 设备序列号，增加仅连接和关闭的测试
+bash tools/fingerprint/trusty-probe.sh out/cp2a/tipc-live-repeat "$serial"
+python3 tools/fingerprint/sg_check.py .build/device-reference/vendor_kernel_boot.img \
+    out/p1-kernel/link02/Module.symvers out/cp2a/sg-repeat.ko
+```
+
+## 原厂版本与离线解包
+
+CP2A 的 android-info.txt 和 FBPK 头均为 cloudripper-17.0-15199429，tzsw 段为 Project: cloudripper, Build: 15179829, Built: 01:29:57 Apr 10 2026。实机上报 cloudripper-17.0-15902555 和 Project: cloudripper, Build: 15729144, Built: 23:32:29 Jun 25 2026。两套版本不同。g7.app 的 TrustyApp 封装标记不能证明兼容性。CP2A 只用于离线分析与 linker64 --list，不启动其存储代理或加载 TA。
+
+CP2A Linux 端依次校验 vendor 和 system 镜像，按 DT_NEEDED 递归收集 vendor、system 和 runtime APEX 内的 ARM64 依赖。本机暂存脚本核对固定清单和各文件摘要，从中仅选两个程序和四个设备缺失的库用于链接器检查。g7.app 留在私有压缩包中，不部署。以下命令不向服务器回写产物。
+
+```sh
+umask 077
+ssh "$builder" 'python3 -B - ~/github/pixel7-ohos-port/recovery/panther-cp2a.260705.006-factory-ed94a24e.zip' \
+    <tools/fingerprint/trusty_inputs.py >out/cp2a/trusty-inputs-repeat.zip
+python3 tools/fingerprint/trusty_stage.py out/cp2a/trusty-inputs-repeat.zip out/cp2a/trusty-offline-repeat
+```
+
+CP3A 使用本地 Python 3.11 或更新版本、e2fsprogs 和 OHOS SDK 23 的 llvm-readelf。脚本检查原厂包摘要、android-info.txt、FBPK 头和 tzsw 范围内的完整构建字符串，随后校验 vendor 产品及 TA 配置。输出包括原厂配置、私有 ELF、g7.app、依赖清单和 SHA256SUMS，不执行其中任何组件。此检查不能证明存储迁移或指纹模板兼容。
+
+```sh
+python3 tools/fingerprint/cp3a_inputs.py out/trio2/panther-cp3a.261005.002.a1-factory-857f0cec.zip out/trio2/cp3a-fp
+(cd out/trio2/cp3a-fp && shasum -a 256 -c SHA256SUMS)
+python3 -m unittest discover -s tests -p 'test_fingerprint*.py'
+```
+
+## 私有进程的启动就绪通知和唤醒锁
+
+CP2A 原厂 storageproxyd（aa0957ab87259faee867af327fc17eb1ad21c7fa7d16850b29e15cdd9efaf3f5）在 0xb420 调用 acquire_wake_lock(1, "ufs_seq_wakelock")，在 0xb7fc 释放同名锁。0xc798、0xc7b4 分别按条件上报 fs_ready_rw 和 fs_ready，经 0xcd78 调用 property_set，值为 "1"。不能按固定到达顺序等待，也不能从一个事件推断另一个。CP3A storageproxyd 的对应调用为 0xb2d0、0xb6ac 和 0xcbf8，已核对两个键、参数 1 与同一锁名。
+
+```sh
+bash tools/fingerprint/build-storage-bridge.sh out/trio2/storage-bridge.so
+# Linux 主机上执行。使用真实进程和套接字，电源节点写入改由测试管道捕获。
+cc -std=c11 -Wall -Wextra -Werror -O2 tests/test_fingerprint_storage.c -o out/test-fingerprint-storage
+timeout 5 out/test-fingerprint-storage
+```
+
+Android NDK 编译的 API 35 ARM64 目标的 storage-bridge.so 导出 property_set、acquire_wake_lock、release_wake_lock 及两个仅处理 IVold 的 ServiceManager 查询函数。仅在已获授权且满足可信存储前提时供 storageproxyd 私有子进程使用。父进程创建两组 AF_UNIX、SOCK_SEQPACKET、SOCK_CLOEXEC 的 socketpair，随后 fork。storageproxyd 子进程继承 fd 198 用于就绪事件，fd 197 用于同步唤醒锁请求和确认。仅在该子进程设置 LD_PRELOAD 指向 storage-bridge.so 的绝对路径，直接 exec 当前目录内的 CP3A linker64。其他进程不继承这两条通道。
+
+- 通过 SO_PEERCRED 核实对端是当前父进程。仅原程序调用两个指定键并写入精确值 1 时向 fd 198 发送对应的单条消息 `ro.vendor.trusty.storage.fs_ready=1` 或 `ro.vendor.trusty.storage.fs_ready_rw=1`。无换行或结尾 NUL。无启动时主动通知，不改全局属性，其他键值、无效描述符或消息发送失败均返回错误。
+- 父进程按数据包长度与内容匹配，分别记录两种事件。超时、子进程退出、截断或不符合预期的消息均应停止后续动作。两个事件仅说明该代理报告的文件系统状态，不证明 TA 可用。
+- 原厂代理用户 system 无权直接写当前 /sys/power/wake_lock 和 wake_unlock。适配库经 fd 197 发送单字节请求，申请为 1，释放为 0。父进程独立线程写入内核接口，成功才回送相同字节。锁名为 panther_ufs_seq_ 加父进程 PID。申请时设 60 秒内核超时，释放时写同名锁。失败向调用方返回错误，避免长期持锁。主机测试覆盖事件顺序、非父进程、非消息套接字、错误键值、丢失描述符、锁超时格式和释放路径。未通过此测试启动存储代理、访问 RPMB 或加载 TA。
+
+
+## CP3A 私有会话复测
+
+从仓库根目录调用 `bash tools/fingerprint/storage-live.sh "$serial" out/trio2 deps`。第三个参数必须明确指定，无默认执行动作。运行前确认 cp3a-fp 已解包。脚本会重新编译 Android 适配库，核验固定的 SHA256SUMS 摘要 f5ba8a8a357c49bc67b2e26bf478a4e2141810cad2df77d82648b343c5aeee55 及每项文件，按两程序的 DT_NEEDED 递归选择 CP3A 依赖和 linker64。设备侧核对 panther、内核、bootloader、Trusty，并复核传输摘要。运行目录属主 root、组 1000，目录与各程序模式 0750，库和 TA 模式 0640。日志位于新建的 storage-模式.随机后缀/live.log。
+
+| 显式模式 | 操作和验收 |
+|---|---|
+| deps | 两程序仅运行 linker64 --list，要求均能解析，libtrusty.so 来自当前私有目录。无 SG 模块、会话程序或 TA 上传。 |
+| storage | 另编译 OHOS 会话程序，临时加载已验证的 sg.ko，核对 sg1 类型、设备号及目标 UFS LUN，运行 ./session storage。要求单行 STORAGE_OK、会话正常退出和 RESTORED。不传 TA。 |
+| app | 在 storage 的基础上另传已校验的 g7.app，执行 ./session app，要求单行 APP_OK、会话正常退出和 RESTORED。 |
+
+storage 与 app 仅限已确认同版本、已授权真实持久化写入的场景。RESTORED 仅指临时 SG 模块和可见挂载检查通过，无法撤销 TEE、RPMB、persist 或 /data 内已写入的状态。APP_OK 不代表指纹录入或认证成功。此流程不操作指纹模板。
+
+
+## CP3A Goodix 用户态依赖
+
+本地 out/trio2/cp3a-fp/report.json 的 bootloader 与 tzsw 版本均与真机相符，包含 51 个 ELF。g7.app 的 SHA-256 为 7c8d2e691a2114971f9db3cd7446b96023064b5e4351c91ccf806b87ecffb7d8。storageproxyd 与 trusty_apploader 的运行依赖共 23 个 ELF，out/trio2/storage-deps.TSybK0qp/live.log 记录两者均通过 --list，依赖来自独立目录。
+
+CP3A 的 fingerprint-goodix.xml 声明 AIDL V3 IFingerprint/default。服务导入 AServiceManager_addService 和 AIBinder_setExtension，libgf_hal.so 导入 AServiceManager_getService、IPowerExt、tipc_connect、tipc_send，fp_utils.so 导入 AServiceManager_isDeclared、AServiceManager_waitForService、Pixel IDisplay 和 ASensorManager。Android 的服务名与 OHOS HDF 发布接口不同。后续需区分 HAL 初始化、服务发现、光感、局部高亮、触摸区域和可信应用通信各阶段，避免把动态装载成功当作认证通过。
+
+独立验证使用 `bash tools/fingerprint/goodix-check.sh "$serial" out/trio2`。同一私有树按 Goodix 入口解析出 45 个 ELF。仅传这些文件及 load-private，排除 g7.app、storageproxyd 和 trusty_apploader。检查相关节点存在性，在 --list 后以无 /dev 的独立根目录和 UID 65534 检查 libgf_hal.so 的 RTLD_NOW 重定位和入口符号归属，不调用 HalContext::init。
+
+## CP3A 真机存储代理与 g7.app
+
+OHOS 没有 Android vold。未适配时代理在 Binder 服务发现阶段等待。私有适配只对 android.system.vold.IVold/default 报告服务缺席，其他服务名立即返回进程错误。代理沿原厂路径自行检查 /proc/mounts。父进程额外检查 /proc/self/mountinfo、userdata 设备号、唯一可写 F2FS 挂载及 checkpoint 状态，在启动和提交应用前各检查一次。未构造监听器、全局属性或就绪事件。
+
+本机真机验证先执行 deps 和 storage，随后按授权执行 app。sg1 为 21:1、类型 30、UFS LUN 49476。进程以 system 身份先报告 fs_ready_rw，再报告 fs_ready。原厂 trusty_apploader 返回 0，出现 APP_OK、SESSION_EXIT_OK、RESTORED。Goodix 独立重定位也通过。代理 SIGTERM 处理器在 CP3A 的 0xe3a0 置停止标志，0xe358 只在已置位时报告终止，0xe394 将负值映射为退出码 1。父进程仅在主动停止并捕获对应 -1 消息时接受该退出码。
+
+测试保留原厂 /data/vendor/ss 目录及 persist 链接，允许 TEE 自主管理持久化存储。临时挂载和 sg 模块已清理。未读取指纹模板。该结果只验证 TA 加载，不能替代录入、匹配或 OHOS 用户认证验证。新下载的 CP3A 压缩包已清理，保留本地经清单校验的组件。

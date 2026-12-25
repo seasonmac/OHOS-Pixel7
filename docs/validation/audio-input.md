@@ -138,3 +138,29 @@ sh tools/audio/routes.sh "$SERIAL" | grep -E 'BUILDIN MIC POWER STATE|EP1 TX Mix
 | 系统集成 | 未刷写，未替换系统库。服务器 Ninja 构建、真实录音、重启后采集、异常中断及并发关闭仍待验证 |
 
 本机 out/p1-mic/candidate3/mock.log、resolve.log。故障注入程序由 SDK 23 clang 使用 `--target=aarch64-linux-ohos --sysroot="$sdk/sysroot" -std=c11 -Wall -Wextra -Werror -Iports/phone/audio/capture tests/fixtures/capture_route.c` 编译，在真机临时目录校验 SHA-256 后运行并删除。候选库 SHA-256 为 `07bda8a6b78dc2207d7a10c06b6de47355e8c45461457c0fb363cbc4bd12ce01`。现场 /vendor/lib64/libaudio_capture_adapter.z.so 仍为 `ee221202eba80a3a3eb5dc546210d257a46b090ae41adf9d901cf519a8b0c5e4`，与 input01 一致。候选的 SONAME 及 NEEDED 库集合与现场版本一致。
+
+## hdr01 双侧扬声器静音路由
+
+2026-12-25，Pixel 7 panther，OpenHarmony 7.0.0.39、6.1.162，启动 e9782723。现场 libaudio_render_adapter.z.so SHA-256 为 `aef89e77c30165fc58c470bd282159e2a4030a176c02756b6f19590d83e4f245`。**静音播放、双侧通路启停和停止后恢复通过。实际发声、声道分离、音量响应与录音未测。**
+
+在没有其他音频流的手机上经 USB 执行。脚本用 SDK 23 编译只读控件工具和全零 48 kHz 双声道 OHAudio renderer。仅 --silent 模式启动播放，并按名称读取六类 DSP 保护状态。默认模式仍只读普通路由。探针不写混音器，不启动采集。播放期间由原系统适配器管理功放。
+
+```sh
+mkdir -p out/p1-speaker
+sh tools/audio/routes.sh "$SERIAL" --silent >out/p1-speaker/retest.log
+python3 tools/audio/speaker.py out/p1-speaker/retest.log
+sh tools/audio/routes.sh "$SERIAL" | grep -E 'AMP Enable =|BUILDIN MIC POWER STATE|EP1 TX Mixer INTERNAL_MIC_TX'
+```
+
+本机 out/p1-speaker/a.log 为未采集保护读数的预试，不计入。b.log 起增加保护读回，c.log 起增加播放前保护条件检查，e.log 用最终脚本自动判定。每轮采样空闲、播放约 1.5 秒及 3.5 秒、停止后等待 6 秒四个阶段，控件逐项读取，非连续监控。
+
+| 日志 | 最后写入帧 | 最后播放位置 | 按首末位置与时间戳估算帧率 Hz | 欠载 |
+|---|---:|---:|---:|---:|
+| b.log | 298686 | 287712 | 48051.4 | 0 |
+| c.log | 298686 | 290592 | 48059.7 | 0 |
+| d.log | 298686 | 290592 | 48047.0 | 0 |
+| e.log | 294228 | 285792 | 48006.9 | 0 |
+
+- EP6 Playback 与 TDM_0_RX 空闲时也为 On。四轮均看到两侧 AMP Enable、DAPM Main AMP 和 SPK 同步经历关、开、开、关。Digital PCM Volume 读数为 0、625、625、0，AMP PCM Gain 保持 17。这些数值仅为当前适配器的回归基线。
+- 两侧 DSP1 Firmware 为 Protection，CSPL_ENABLE 与 CAL_SET_STATUS 为 1。CSPL_ERRORNO、过温、过冲与异常静音读数均为 0。内置麦克风电源、EP1 输入开关与 INTERNAL_MIC_TX 均关闭。
+- idle.log 再次确认双侧关闭。end.log 中 audio_host 900、audio_server 539、hdcd 1071 保持，Wi-Fi 在线、手机休眠，未见临时目录残留。tests.log 记录回归结果。

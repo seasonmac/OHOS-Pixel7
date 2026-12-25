@@ -1,0 +1,19 @@
+        location {
+            hostName = "location_host";
+            priority = 0x32;
+            uid = "location_host";
+            gid = ["location_host"];
+            caps = [];
+            location_gnss_device {
+                device0 {
+                    policy = 0x2;
+                    priority = 0x64;
+                    moduleName = "liblocation_gnss_hdi_driver.z.so";
+                    serviceName = "gnss_interface_service";
+                    preload = 0x0;
+                    permission = 0x1B4;
+                    deviceMatchAttr = "";
+                }
+            }
+            critical = [];
+        }

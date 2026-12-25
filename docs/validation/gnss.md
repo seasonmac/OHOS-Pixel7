@@ -138,3 +138,9 @@ GNSS_DIAG=1 GNSS_ADAPTER=1 bash tools/gnss/session.sh "$serial" out/cp2a 25
 诊断模式将厂商日志优先级提高至 LOG_DEBUG 后，20 秒内确认 rx_engine_loaded 及 rx_me_request。未输出厂商日志正文。19 次星表仍为空，测量引擎加载完成不能作为射频接收正常的证据。
 
 客户端为回调重入增加保护，拒绝在接收线程同步 stop，避免等待自身退出。通道使用原子状态，异常断开时回收描述符与子进程，并处理非主动停止通知。主机断连测试覆盖这些分支。jsvm03 真机在室内复测 10 秒，收到 9 次空星表，中断增加 456，PPS 增量为 0。stop 返回 0，cleanup 完成，待机引脚、请求和引用归零。此次通过启停验证，定位验收仍失败。待设备移至开阔环境再测冷启动。
+
+## gnss01 常驻 HDI 验证
+
+2026-12-25，基于 rcp01 刷写 super，SHA-256 为 094ccf0484874d4fd49be5df7a6aeba7f0c52683922aef427baec239632524eb。保留 A 槽和 userdata。仅变更 vendor 内 HCB、宿主启动配置并安装 vendorGnssAdapter.so。构建与基线校验见[复测步骤](../../tools/gnss/hdi/README.md)。
+
+刷前 `out/trio2/hdi-check/hdi.log` 只有私有实例通过，按名称查找远程服务失败。刷后执行 `bash tools/gnss/hdi/run.sh "$serial" out/trio2/hdi-gnss01-config --config`。启动 745f9a45 与后续临时内核启动 d5a7390f 的 system_a、vendor_a 均与候选一致。两次均为 listed=1、described=0，按接口描述符列举仍未命中。按名称获取的实际远端代理返回 2.0，remote_config_rc=0，宿主进程映射 /vendor/lib64/vendorGnssAdapter.so。第二次记录在 out/trio2/hdi-reboot/hdi.log。未启动定位，nstandby 保持 0。gps-client、lhd、gpsd 及运行目录尚未集成到宿主生命周期，不能通过系统应用定位。

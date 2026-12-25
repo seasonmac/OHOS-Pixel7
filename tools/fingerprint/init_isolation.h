@@ -10,7 +10,7 @@ static int bind_init_file(const char *src, int device)
     struct stat st;
     int n = snprintf(dst, sizeof(dst), "/mnt%s", src);
     if (n <= 0 || (size_t)n >= sizeof(dst)) return -1;
-    if (stat(src,&st)) return !device && errno == ENOENT ? 0 : -1;
+    if (stat(src,&st)) return -1;
     if (device ? !S_ISCHR(st.st_mode) : !S_ISREG(st.st_mode)) return -1;
     int fd = open(dst, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
     if (fd < 0 || close(fd) || mount(src,dst,NULL,MS_BIND,NULL)) return -1;
@@ -43,7 +43,13 @@ static void run_isolated_init(void)
     if (bind_init_file("/dev/null",1) || bind_init_file("/dev/goodix_fp",1) ||
         bind_init_file("/dev/trusty-ipc-dev0",1) || bind_init_file("/dev/dma_heap/system",1))
         _exit(113);
+    // DevCdtInfo reads these five public 32-bit board descriptors. Never
+    // bind the whole chosen/plat directory or expose manufacturing data.
     if (bind_init_file("/sys/firmware/devicetree/base/chosen/plat/platform",0) ||
+        bind_init_file("/sys/firmware/devicetree/base/chosen/plat/product",0) ||
+        bind_init_file("/sys/firmware/devicetree/base/chosen/plat/stage",0) ||
+        bind_init_file("/sys/firmware/devicetree/base/chosen/plat/major",0) ||
+        bind_init_file("/sys/firmware/devicetree/base/chosen/plat/minor",0) ||
         bind_init_file("/sys/devices/platform/exynos-drm/primary-panel/panel_name",0))
         _exit(114);
     const struct rlimit fds = {256,256}, core = {0,0};

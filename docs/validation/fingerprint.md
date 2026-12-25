@@ -209,9 +209,9 @@ bash tools/fingerprint/build-goodix-version.sh out/trio2/cp3a-fp/private out/tri
 
 ## CP3A Goodix HAL 独立初始化探针
 
-`storage-live.sh` 的 `init` 模式仅适用于已加载同版 TA 的设备。传输包不含 g7.app 和 Android 指纹服务。NDK 构建脚本锁定上面的 libgf_hal.so 摘要，检查 Goodix 导入仅有 HalContextExt 的构造、init、析构和 Thread::join。原厂初始化会启动内部事件线程。探针不建立用户会话，不设置回调，不请求采集、枚举、录入或认证。
+`storage-live.sh` 的 `init` 模式仅适用于已加载同版 TA 的设备。传输包不含 g7.app 和 Android 指纹服务。NDK 构建脚本锁定上面的 libgf_hal.so 摘要，检查 Goodix 导入仅有 HalContextExt 的构造、init、析构、Thread::join 和 getDisplayType。原厂初始化会启动内部事件线程。探针不建立用户会话，不设置回调，不请求采集、枚举、录入或认证。
 
-CP3A 的 DataSynchronizer::injectMtCali 路径会尝试读写生产校准分区。为避免触及该分区，客户端进入单独的挂载和网络命名空间，切换到临时根目录，关闭继承的存储连接并降权后再加载原厂库。客户端只能看到只读程序目录、可用时的只读 plat/platform 与 panel_name，以及 null、goodix_fp、trusty-ipc-dev0 和 dma_heap/system。缺少 Binder 节点时，私有适配库只返回服务不可用。没有访问块设备、触摸输入或背光控制的路径。独立的 storageproxyd 保留原有检查和持久化能力，不能保证 TEE 内部没有写入。
+CP3A 的 DataSynchronizer::injectMtCali 路径会尝试读写生产校准分区。为避免触及该分区，客户端进入单独的挂载和网络命名空间，切换到临时根目录，关闭继承的存储连接并降权后再加载原厂库。客户端只能看到只读程序目录、只读板级标识（plat 下的 platform、product、stage、major、minor）与 panel_name，以及 null、goodix_fp、trusty-ipc-dev0 和 dma_heap/system。缺少 Binder 节点时，私有适配库只返回服务不可用。没有访问块设备、触摸输入或背光控制的路径。独立的 storageproxyd 保留原有检查和持久化能力，不能保证 TEE 内部没有写入。
 
 成功要求 `hal_init=0 ready=1`、`hal_released=1`、`HAL_INIT_OK`、`SESSION_EXIT_OK` 和 `RESTORED` 同时成立。ready 检查初始化线程已结束且 Goodix 和 Trusty 各有一个描述符，released 要求析构后两者均归零。前后检查模块引用计数和局部高亮状态均为零。通过仅证明本次客户端初始化及释放成功，不能据此确认校准、TA 主动退出或用户认证可用。
 
@@ -236,8 +236,18 @@ CP3A 的 DataSynchronizer::injectMtCali 路径会尝试读写生产校准分区�
 ## 屏下指纹光斑与局部高亮
 
 - **位置**。原厂 `pantah-stock/private/google-modules/display/samsung/panel/panel-samsung-s6e3fc3-p10.c:146–172,547` 在面板初始化时配置 LHBM 区域。第 163 行给出中心 (0x21C, 0x6B1)，即竖屏 1080×2400 下的 **(540, 1713) px**，尺寸字段 size=0x63。已有 `out/p2-p10/wake1.log:168` 和 `wake2.log:169` 均记录主机发送 `68 21 c6 b1 63`。未确认当前面板实际显示的光斑边界。
-- **尺寸与坐标换算**。上述 size 的十进制值是 99，驱动注释未说明它与像素半径的换算。CP3A 的 GoodixFingerprintEngine::getSensorLocation 从运行时对象读取坐标与半径。应先通过原厂 IFingerprint::getSensorProps 核对公开传感器位置和半径，再核实其与面板高亮区的关系。`FingerprintAuthTypes.idl:225` 的 SaCommandParamEnableSensorIllumination 以屏幕宽高的千分比表示圆心，半径用像素。`base/useriam/fingerprint_auth/services_ex/src/sensor_illumination_task.cpp:195–205` 转换圆心并保留半径。原生竖屏圆心对应 (500, 713.75)‰，整数候选 (500, 714)‰，需核对转换后的像素及旋转映射。
+- **尺寸与坐标换算**。上述 size 的十进制值是 99，驱动注释未说明它与像素半径的换算。CP3A 的 GoodixFingerprintEngine::getSensorLocation 从运行时对象读取坐标与半径。下文给出了 CP3A 的静态几何配置，面板实际光学范围还要独立核对。`FingerprintAuthTypes.idl:225` 的 SaCommandParamEnableSensorIllumination 以屏幕宽高的千分比表示圆心，半径用像素。`base/useriam/fingerprint_auth/services_ex/src/sensor_illumination_task.cpp:195–205` 转换圆心并保留半径。原生竖屏圆心对应 (500, 713.75)‰，整数候选 (500, 714)‰，需核对转换后的像素及旋转映射。
 - **控制顺序**。原厂 `device/google/pantah/device-panther.mk:399–400` 启用 HAL 控制 LHBM。CP3A 的 CustomizedSensor::setSensorUIReady、FingerprintCore::onEnrollDownEvt 和 onAuthDownEvt 都有请求开启的分支，setPointerUp 等有关闭分支。实际分支受配置和事件影响。请求经 `fp_utils.so` 的 DisplayController::SetLhbm 调用 Pixel Display V4 的 setLhbmState(bool)。隔离 init 没有显示 Binder 服务，未验证此链路。OHOS 可复用 RegisterSaCommandCallback、ISaCommandCallback::OnSaCommands 及 `services/src/sensor_illumination_manager.cpp:55–95` 的启用、点亮、熄灭、禁用和断连清理。绘制图层与控制硬件高亮应分别验证，并确保只有一个控制方。
 - **当前面板限制**。同目录 `panel-samsung-drv.c:3508–3552,4859–4864` 要求面板已启用，在可获取 vblank 时等待一个 vblank 再延迟半帧。P10 启用局部高亮受峰值刷新模式限制，判断依据是当前 DRM 模式。即使内部拒绝请求，属性写入也可能返回完整长度。现有 [90 Hz 记录](input01-graphics.md) 中切至 HS90 后物理 TE 仍约 60 Hz，不能按固定 90 Hz 延时推断高亮生效，也不能据此断定面板不支持高亮。
 
 可先独立检查 OHOS 光斑图层的坐标、取消、超时、灭屏和断连后的清理。确认半径和显示控制接口后，再在单独授权的短时显示测试中检查亮屏与实际模式、局部高亮状态、光学位置和恢复。任一条件不满足即停止，保留驱动刷新率限制和超时保护。上述核对没有操作设备或读写面板寄存器。
+
+### CP3A 的 Panther 传感器配置
+
+最初通过的隔离 init 仅挂载了 plat/platform，未检查显示类型。后续版本增加只读 product、stage、major、minor。CP3A 的 fp_utils.so 中 DevCdtInfo 使用大端板级标识。实机已核对 platform=3、product=4、stage=6、major=1、minor=0。libgf_hal.so 的 getDisplayType 在 0x69ad4–0x69ae8 选择 platform=3 且 product=4 的分支，0x69f50 返回类型 7。
+
+静态核对 CustomizedSensorConfigProvider::getConfig 的跳转表，类型 7 进入 0x74a28，从 0x23408 取中心 (540, 1713)，0x74a30 取半径 100 px。0x74b30–0x74b54 以圆心分别加减该半径计算触摸区域边界。该配置与面板中心一致，不能把它与面板 size=0x63 直接等同。
+
+新探针在原有 init 完成后仅追加 getDisplayType 查询。主机 `tools/fingerprint/static_config.py` 在会话清理后校验原厂 ELF 摘要，根据 `live.log` 中实际返回的唯一 `hal_display_type` 解析跳转表及常量，非 Panther 分支报错。结果单独保存为 `static_config.log`。不直接调用 GoodixFingerprintEngine::getSensorLocation，因为它会通过 getConfig 进入可能调用 FpsTouchHandler::Configure 的分支。静态结果不能代替 Android Binder getSensorProps 回包或实测光斑。
+
+在 jsvm03（启动 1b621a10）上复测，原厂板级标识为 platform=3、product=4、stage=6、major=1、minor=0。再次加载 g7.app 后，隔离初始化返回 hal_init=0 ready=1，原厂 getDisplayType 返回 7，析构和恢复检查均通过。主机依据真机返回值从 CP3A 校验过的配置中解析到 static_config display_type=7 x=540 y=1713 radius_px=100。这是所选配置的参数，未验证面板实际光斑。

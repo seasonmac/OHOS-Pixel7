@@ -136,3 +136,6 @@ case "$mode" in
 esac
 expect SESSION_EXIT_OK
 expect RESTORED
+if [[ $mode == init ]]; then
+    python3 tools/fingerprint/static_config.py "$root/cp3a-fp/private/libgf_hal.so" "$work/live.log" |tee "$work/static_config.log"
+fi

@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 namespace goodix {
+int getDisplayType();
 class Thread {
 public:
     bool join();
@@ -64,6 +65,9 @@ int main(int argc, char **)
         int rc = context.init();
         ok = !rc && context.finish && context.finish->join() && handles(1);
         dprintf(3, "hal_init=%d ready=%d\n", rc, static_cast<int>(ok));
+        // Query only the board/panel selector. getSensorLocation would
+        // also configure a touch handler, outside this probe's scope.
+        if (ok) dprintf(3, "hal_display_type=%d\n", goodix::getDisplayType());
         // Normal object release. No explicit remove ioctl or TA shutdown.
     }
     bool released = handles(0);

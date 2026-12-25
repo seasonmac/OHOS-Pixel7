@@ -14,6 +14,7 @@ test "$imports" = "$(cat <<'SYMBOLS'
 _ZN6goodix13HalContextExt4initEv
 _ZN6goodix13HalContextExtC1Ev
 _ZN6goodix13HalContextExtD1Ev
+_ZN6goodix14getDisplayTypeEv
 _ZN6goodix6Thread4joinEv
 SYMBOLS
 )"

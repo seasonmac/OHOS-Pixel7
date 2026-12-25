@@ -82,3 +82,33 @@ DMA signaled exynos 2 6 33100"""
         self.assertEqual(compare_clock(raw, rows)['offset_us'], 8400)
         with self.assertRaisesRegex(ValueError, 'ambiguous'):
             compare_clock(raw, rows[:2])
+
+    def test_commit_fit_requires_independent_scan_evidence(self):
+        from tools.graphics.present.fence_check import commit_clock, compare_clock
+        raw = ''.join(f'DECON_FRAMESTART 0.{x:06d}\n' for x in (1800, 18400, 35000, 51600, 68200, 84800))
+        raw += ''.join(f'ATOMIC_FLUSH 0.{x:06d}\n' for x in (16500, 33000, 50000, 82000))
+        rows = [dict(signal=t) for t in (10000, 26600, 43200, 76400)]
+        with self.assertRaises(ValueError):
+            compare_clock(raw, rows)
+        with self.assertRaisesRegex(ValueError, 'unconfirmed'):
+            commit_clock(raw, rows)
+        raw += 'DONE_US 0.073200\n'
+        fit = commit_clock(raw, rows)
+        self.assertEqual(fit['extra_scans_us'], [68200])
+        self.assertEqual(fit['offset_us'], 8400)
+        for invalid in (raw+'ATOMIC_FLUSH 0.066000\n', raw+'ATOMIC_FLUSH 0.030000\n',
+                        raw+'DONE_US 0.073300\n'):
+            with self.assertRaises(ValueError):
+                commit_clock(invalid, rows)
+
+    def test_slow_request_belongs_to_previous_slot_owner(self):
+        from tools.graphics.present.fence_check import reuse_waits
+        previous = dict(frame=120, seq=7, acquire=200, release_time=50000, flush_time=500,
+                        flush_to_acquire=500, consumer_tid=12, release_tid=13)
+        current = dict(frame=124, seq=7, acquire=25000, release_in_request=True, request_time=26000,
+                       delay_to_release=24000, release_tid=14)
+        row, = reuse_waits([previous, current])
+        self.assertEqual((row['releaser'], row['consumed_before_request_us']), (13, 25000))
+        for bad in [dict(seq=8), dict(release_time=49999), dict(flush_to_acquire=None)]:
+            with self.assertRaises(ValueError):
+                reuse_waits([{**previous, **bad}, current])

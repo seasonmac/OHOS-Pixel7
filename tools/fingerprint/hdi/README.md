@@ -36,3 +36,15 @@ bash tools/fingerprint/run-display.sh "$serial" out/trio2/fp-host-check host
 `fp-host` 在私有挂载命名空间内临时覆盖服务库，仅用于当前进程树。父进程保留挂载和读取板级信息所需的权限。子进程在自己的挂载命名空间中用只读空目录遮住 Android 运行库，清空附加组，切换到 1115:1115，清零并回读进程能力。它用 openat 实际检查目录和已知文件均无法打开，再加载服务。宿主没有 Android 库或设备描述符。双方只通过预先创建的单向 SOCK_SEQPACKET 连接交接一次显示类型。宿主检查 SO_PEERCRED、父进程 PID、消息长度及 EOF，收到非 Panther 类型时拒绝输出。坐标和半径来自同版 CP3A 的静态配置。
 
 运行脚本将独立查询结果与受限宿主的结果比对，检查释放、挂载恢复、库摘要及 Goodix 引用数。只有本地 HDI Bind、执行器列表和 SENSOR_INFO 属性被调用。此测试不启动全局 HDF 宿主、不代表系统 SELinux 域已验证，也不执行用户认证或指纹录入。
+
+## 私有 Binder 跨进程属性验收
+
+```bash
+bash tools/fingerprint/hdi/build-pair.sh out/trio2 out/trio2/fp-pair02
+bash tools/fingerprint/run-display.sh "$serial" out/trio2/fp-pair02 pair
+python3 tools/fingerprint/hdi/check_pair.py out/trio2/fp-pair02/display.log
+```
+
+使用新输出目录。启动器先创建私有挂载命名空间和独立 binderfs，核实新节点与系统 Binder 的设备号不同，才启动两个进程。UID 1115 宿主沿用只读属性交接流程，通过新 Binder 的上下文对象把两个请求转交给已安装的指纹驱动。UID 1000 测试客户端通过系统生成的代理读取版本和执行器列表，随后对返回的远端执行器只请求无模板 ID 的 SENSOR_INFO。控制套接字仅传递就绪和完成通知，属性与死亡通知均走 Binder。
+
+验收脚本核对驱动两次分发、服务返回列表及执行器读取属性时由 IPCSkeleton 报告的调用 UID、PID 与客户端进程一致。还要求两次独立的属性结果相同，驱动释放后客户端收到一次执行器死亡通知，两个进程正常退出，私有挂载已解除。UID 1000 是测试客户端的实际身份，测试没有启动 UserAuth 服务或向全局 HDF 注册。死亡通知只验证远端对象的生命周期，不表示已经接通认证结果回调。

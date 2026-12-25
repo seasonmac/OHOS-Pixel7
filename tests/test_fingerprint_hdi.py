@@ -70,7 +70,7 @@ class HdiPropertyProbe(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)/'bind'
-            subprocess.run(['bash', 'tools/fingerprint/hdi/build-bind.sh', TRIO, work],
+            subprocess.run(['bash', 'tools/fingerprint/hdi/build-pair.sh', TRIO, work],
                            cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
             bootstrap = work/'fp-bind'
             service = work/'panther-service.so'
@@ -118,3 +118,45 @@ class HdiPropertyProbe(unittest.TestCase):
             for name in ('/vendor/lib64/libfingerprint_auth_driver.z.so',
                          '/vendor/lib64/libfingerprint_auth_stub_2.0.z.so'):
                 self.assertIn(name.encode() + b'\0', dispatch.read_bytes())
+
+            # Only the child executables and DSOs may initialize IPC.
+            self.assertEqual(needed(work/'fp-pair'), {'libc.so'})
+            pair_server = elf(work/'panther-pair-dispatch.so', '--dyn-syms')
+            pair_host = elf(work/'panther-pair-host.so', '--dyn-syms')
+            pair_client = elf(work/'fp-client', '--dyn-syms')
+            for symbols in (pair_server, pair_host):
+                self.assertIn('GetCallingUid', symbols)
+                self.assertIn('GetCallingPid', symbols)
+                self.assertNotIn('GetContextObject', symbols)
+                self.assertNotIn('RegisterService', symbols)
+            for name in ('SetContextObject', 'JoinWorkThread', 'ParcelToSbuf'):
+                self.assertIn(name, pair_server)
+            for name in ('GetContextObject', 'GetVersion_', 'GetExecutorList_'):
+                self.assertIn(name, pair_client)
+            for name in ('SetContextObject', 'RegisterService', 'Authenticate', 'Enroll'):
+                self.assertNotIn(name, pair_client)
+            callbacks = subprocess.check_output([TOOLS/'llvm-nm', '-C', '--defined-only',
+                                                 work/'fp-client'], text=True)
+            self.assertIn('Watch::OnRemoteDied', callbacks)
+
+    def test_pair_telemetry_rejects_incomplete_or_contradictory_identity(self):
+        from tools.fingerprint.hdi.check_pair import validate
+        for bad in ('', 'fp_server_pid=52 uid=1115\nfp_client_pid=52 uid=1000 version_rc=0 version=2.0',
+                    'fp_server_pid=52 uid=1115\nfp_client_pid=4 uid=1000 version_rc=0 version=2.0\n'
+                    'fp_property_uid=1115 fp_property_pid=52\nFP_BINDER_PAIR_OK'):
+            with self.assertRaises(ValueError):
+                validate(bad)
+
+    def test_recorded_binder_pair(self):
+        from tools.fingerprint.hdi.check_pair import validate
+        path = TRIO/'fp-pair02/display.log'
+        if not path.is_file():
+            self.skipTest('needs recorded device pair log')
+        log = path.read_text()
+        validate(log)
+        for invalid in (log.replace('fp_property_uid=1000', 'fp_property_uid=1115'),
+                        log.replace('executor_deaths=1', 'executor_deaths=0'),
+                        log + '\nfp_driver_call=0 sender_uid=0 sender_pid=1\n',
+                        log.replace('sensorInfo=', '', 1)):
+            with self.assertRaises(ValueError):
+                validate(invalid)

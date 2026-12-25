@@ -5,7 +5,7 @@ export LC_ALL=C
 serial=${1:?USB serial}
 work=${2:?build-display output directory}
 mode=${3:-display}
-[[ $mode == display || $mode == hdi || $mode == bind || $mode == host ]]
+[[ $mode == display || $mode == hdi || $mode == bind || $mode == host || $mode == pair ]]
 phone() { hdc -t "$serial" shell "$1" |tr -d '\r'; }
 hdc list targets -v |awk -v s="$serial" '$1==s && $2=="USB" && $3=="Connected"{ok=1} END{exit !ok}'
 test "$(phone 'param get ohos.boot.hardware' |tr -d '[:space:]')" = panther
@@ -24,7 +24,7 @@ CHECK
 hash=$(shasum -a256 "$work/storage.tar" |cut -d' ' -f1)
 dir=$(phone 'umask 077; mktemp -d /data/local/tmp/fpdisplay.XXXXXXXX')
 [[ $dir =~ ^/data/local/tmp/fpdisplay\.[a-zA-Z0-9]{8}$ ]]
-trap 'phone "cd $dir && rm -f storage.tar *.so SHA256SUMS linker64 fp-display goodix-display fp-hdi fp-bind fp-host && { test ! -d runtime || { rm -f runtime/*.so runtime/linker64 runtime/goodix-display && rmdir runtime; }; } && cd / && rmdir $dir && echo CLEAN" |grep -qx CLEAN' EXIT
+trap 'phone "cd $dir && rm -f storage.tar *.so SHA256SUMS linker64 fp-display goodix-display fp-hdi fp-bind fp-host fp-client fp-pair && { test ! -d runtime || { rm -f runtime/*.so runtime/linker64 runtime/goodix-display && rmdir runtime; }; } && cd / && rmdir $dir && echo CLEAN" |grep -qx CLEAN' EXIT
 hdc -t "$serial" file send "$work/storage.tar" "$dir/storage.tar"
 extra=
 if [[ $mode == hdi ]]; then
@@ -40,7 +40,7 @@ rc=0
 timeout 10 ./fp-hdi discover || rc=$?
 echo discovery_exit=$rc
 test "$rc" = 0 || test "$rc" = 12'
-elif [[ $mode == bind || $mode == host ]]; then
+elif [[ $mode == bind || $mode == host || $mode == pair ]]; then
     for list in vendor system bind; do
         while read -r expected path; do
             phone "sha256sum $path" </dev/null |grep -Fx "$expected  $path"
@@ -48,13 +48,23 @@ elif [[ $mode == bind || $mode == host ]]; then
     done
     binaries=(fp-bind panther-service.so panther-dispatch.so)
     if [[ $mode == host ]]; then binaries=(fp-host panther-host.so panther-dispatch.so); fi
+    if [[ $mode == pair ]]; then
+        binaries=(fp-host fp-pair fp-client panther-pair-host.so panther-pair-dispatch.so)
+    fi
     for file in "${binaries[@]}"; do
         binary=$(shasum -a256 "$work/$file" |cut -d' ' -f1)
         hdc -t "$serial" file send "$work/$file" "$dir/$file"
         phone "sha256sum $dir/$file" |grep "^$binary "
     done
-    if [[ $mode == host ]]; then
-        extra='mkdir runtime
+    if [[ $mode == host || $mode == pair ]]; then
+        if [[ $mode == pair ]]; then
+            extra='mv panther-pair-host.so panther-host.so
+mv panther-pair-dispatch.so panther-dispatch.so
+chown 0:0 fp-pair fp-client
+chmod 700 fp-pair fp-client
+'
+        fi
+        extra+='mkdir runtime
 mv *.so linker64 goodix-display runtime/
 mv runtime/panther-host.so runtime/panther-dispatch.so .
 chown 0:1000 runtime
@@ -63,18 +73,25 @@ chown 0:1115 . panther-host.so panther-dispatch.so
 chmod 550 panther-host.so panther-dispatch.so
 chown 0:0 fp-host
 chmod 700 fp-host
-bootstrap=./fp-host'
+bootstrap=./fp-host
+argument=bind'
+        if [[ $mode == pair ]]; then
+            extra+='
+bootstrap=./fp-pair
+argument=pair'
+        fi
     else
         extra='chown 0:0 fp-bind panther-service.so panther-dispatch.so
 chmod 700 fp-bind panther-service.so panther-dispatch.so
-bootstrap=./fp-bind'
+bootstrap=./fp-bind
+argument=bind'
     fi
     extra+='
 service=/vendor/lib64/libfingerprint_auth_interface_service_2.0.z.so
 before=$(sha256sum "$service")
 test "$(cat /sys/module/goodixfp/refcnt)" = 0
 rc=0
-timeout -k 1 40 "$bootstrap" bind || rc=$?
+timeout -k 1 55 "$bootstrap" "$argument" || rc=$?
 echo bind_exit=$rc
 test "$before" = "$(sha256sum "$service")"
 test "$(cat /sys/module/goodixfp/refcnt)" = 0
@@ -111,12 +128,12 @@ if [[ $mode == hdi ]]; then
         exit 12
     fi
 fi
-if [[ $mode == host ]]; then
+if [[ $mode == host || $mode == pair ]]; then
     grep -Exq 'runtime_dir_open=-1 dir_errno=(1|13) runtime_file_open=-1 file_errno=(1|2|13) caps=0' "$work/display.log"
     grep -Fxq 'host_uid=1115 host_gid=1115 groups=0 runtime_access=denied' "$work/display.log"
     grep -Fxq 'selector_sent=1 host_status=0' "$work/display.log"
 fi
-if [[ $mode == bind || $mode == host ]]; then
+if [[ $mode == bind || $mode == host || $mode == pair ]]; then
     for marker in 'bind_rc=0 stage=2' 'list_rc=0 stage=3' 'property_rc=0 stage=4' \
         'driver_released=1' 'private_mount_released=1 rc=0' 'FP_BIND_PROPERTY_OK' \
         'bind_exit=0' 'system_unchanged=1'; do
@@ -124,4 +141,7 @@ if [[ $mode == bind || $mode == host ]]; then
     done
     test "$(grep -c '^sensorInfo=' "$work/display.log")" = 2
     test "$(grep '^sensorInfo=' "$work/display.log" |sort -u |wc -l)" -eq 1
+fi
+if [[ $mode == pair ]]; then
+    python3 tools/fingerprint/hdi/check_pair.py "$work/display.log"
 fi

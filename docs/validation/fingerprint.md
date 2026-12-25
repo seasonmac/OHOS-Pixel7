@@ -307,3 +307,7 @@ out/trio2/fp-bind01/{device,display}.log 记录 CP3A Goodix 显示类型 7。仅
 ## 37de4ab3 受限宿主交接
 
 按[宿主验证步骤](../../tools/fingerprint/hdi/README.md)运行，见 out/trio2/fp-host03/{display,device}.log。早期 fp-host01/02 的目录权限预检未能证明隔离，程序在属性交接之前终止。第三版让子进程单独遮盖 Android 运行目录并清空能力，两个 openat 均以 EACCES 失败。UID/GID 1115、附加组 0、能力 0。父进程只传一次真实 Goodix 显示类型 7，子进程自行完成 Bind、GetExecutorList 和 GetProperty，结果均为 0。驱动和挂载均释放，库摘要未变。仅验证独立进程的属性路径，尚未接入系统宿主或可信认证。
+
+## 37de4ab3 私有 Binder 跨进程属性
+
+按[构建和运行说明](../../tools/fingerprint/hdi/README.md)执行 pair 模式。out/trio2/fp-pair02/display.log 中客户端 PID 8281、UID 1000，宿主 PID 8282、UID 1115。实际驱动分发、GetExecutorList 和 GetProperty 观察到同一个客户端 UID/PID。HDI 2.0 返回一个只读执行器，SENSOR_INFO 与原厂显示类型 7 的面板配置匹配。宿主退出后收到一次执行器死亡通知，Binder 节点、挂载和系统库恢复通过。该执行器无 UserAuth 信任身份，未注册到全局 HDF，未调用录入或认证。

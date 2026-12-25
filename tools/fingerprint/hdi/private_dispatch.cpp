@@ -14,6 +14,15 @@
 #include <sys/stat.h>
 #include "cp3a_geometry.h"
 
+#ifdef PANTHER_PAIR
+
+#include <atomic>
+#include <ipc_object_stub.h>
+#include <ipc_skeleton.h>
+#include <pthread.h>
+#include "pair_context.h"
+
+#endif
 namespace {
 namespace fp = OHOS::HDI::FingerprintAuth::V2_0;
 using OHOS::MessageParcel;
@@ -21,13 +30,16 @@ using Object = OHOS::sptr<OHOS::IRemoteObject>;
 using Stage = unsigned (*)();
 constexpr char driver[] = "/vendor/lib64/libfingerprint_auth_driver.z.so";
 constexpr char stub[] = "/vendor/lib64/libfingerprint_auth_stub_2.0.z.so";
-constexpr char proxy[] = "/system/lib64/libfingerprint_auth_proxy_2.0.z.so";
+
 constexpr char getImpl[] = "_ZN4OHOS3HDI15FingerprintAuth4V2_025IFingerprintAuthInterface3GetEb";
+#ifndef PANTHER_PAIR
+constexpr char proxy[] = "/system/lib64/libfingerprint_auth_proxy_2.0.z.so";
 // Static GetProperty_ in the hash-pinned all_in_one_executor_proxy.h.
 using PropertyCall = int32_t (*)(const std::vector<uint64_t> &, const std::vector<int32_t> &, fp::Property &, Object);
 constexpr char getProperty[] = "_ZN4OHOS3HDI15FingerprintAuth4V2_021AllInOneExecutorProxy12GetProperty_"
     "ERKNSt3__h6vectorImNS4_9allocatorImEEEERKNS5_IiNS6_IiEEEERNS2_8PropertyENS_4sptrINS_13IRemoteObjectEEE";
 
+#endif
 bool origin(const void *p, const char *path)
 {
     Dl_info info{};
@@ -36,6 +48,9 @@ bool origin(const void *p, const char *path)
         a.st_dev == b.st_dev && a.st_ino == b.st_ino;
 }
 
+#ifdef PANTHER_PAIR
+#include "pair_server.h"
+#else
 int request(HdfDeviceObject &device, Stage stage)
 {
     if (!device.service || !device.service->Dispatch || stage() != 2) return 24;
@@ -66,6 +81,7 @@ int request(HdfDeviceObject &device, Stage stage)
     std::printf("sensorInfo=%s\n", property.sensorInfo.c_str());
     return 0;
 }
+#endif
 }
 
 extern "C" __attribute__((visibility("default"))) int DispatchPantherProperty(Stage stage)

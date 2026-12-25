@@ -29,7 +29,7 @@ inline bool receive(Packet &p)
     pollfd fd {socketFd, POLLIN, 0};
     return poll(&fd, 1, 22000) == 1 && (fd.revents & POLLIN) &&
         recv(socketFd, &p, sizeof(p), MSG_TRUNC | MSG_DONTWAIT) == sizeof(p) &&
-        p.tag == magic && p.id <= 1 && (p.op == 1 || p.op == 2);
+        p.tag == magic && p.id <= 1 && (p.op == 1 || p.op == 2 || p.op == 3);
 }
 // One in-flight request under the device lock. Never reuse a failed connection.
 inline bool call(unsigned op, unsigned id)
@@ -38,6 +38,21 @@ inline bool call(unsigned op, unsigned id)
     Packet reply {};
     if (sendPacket({magic, op, id, 0}) && receive(reply) && reply.op == op &&
         reply.id == id && reply.status == 1) return true;
+    shutdown(socketFd, SHUT_RDWR);
+    return false;
+}
+// Op 3 selects the single verified CP2A YUV preview profile. A positive
+// response is the HAL buffer limit, never a caller-supplied capacity.
+inline bool configurePreview(unsigned id, uint32_t &maxBuffers)
+{
+    maxBuffers = 0;
+    if (id > 1 || !connected()) return false;
+    Packet reply {};
+    if (sendPacket({magic, 3, id, 0}) && receive(reply) && reply.op == 3 &&
+        reply.id == id && reply.status >= 1 && reply.status <= 8) {
+        maxBuffers = reply.status;
+        return true;
+    }
     shutdown(socketFd, SHUT_RDWR);
     return false;
 }

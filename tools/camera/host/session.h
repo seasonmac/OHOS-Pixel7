@@ -3,6 +3,7 @@
 #include <sys/wait.h>
 #include <sys/prctl.h>
 #include <limits.h>
+#include "stream.h"
 
 struct DeviceEvents final : ICameraDeviceVdiCallback {
     int32_t OnError(VdiErrorType, int32_t) override { ++events; return 0; }
@@ -34,7 +35,7 @@ static pid_t startWorker()
     return pid;
 }
 
-static int exercise(ICameraHostVdi *host, const std::string &id)
+static int exercise(ICameraHostVdi *host, const std::string &id, bool stream)
 {
     OHOS::sptr<ICameraDeviceVdi> device, second;
     OHOS::sptr<ICameraDeviceVdiCallback> cb = new DeviceEvents();
@@ -44,7 +45,13 @@ static int exercise(ICameraHostVdi *host, const std::string &id)
     printf("bridge open=%s rc=%d valid=%d\n", id.c_str(), rc, device != nullptr);
     if (rc || !device) return 41;
     int busy = host->OpenCamera(id, cb, second);
+    OHOS::sptr<IStreamOperatorVdi> op;
+    if (stream && (rc = preview(id, device.GetRefPtr(), op))) return rc;
     int closed = device->Close();
+    if (stream) {
+        std::vector<VdiStreamAttribute> stale;
+        if (op->GetStreamAttributes(stale) != Preview::CAMERA_CLOSED) return 58;
+    }
     int again = device->Close();
     printf("bridge close=%s rc=%d duplicate=%d again=%d\n", id.c_str(), closed, busy, again);
     return busy == -1 && !second && closed == 0 && again == -5 ? 0 : 42;

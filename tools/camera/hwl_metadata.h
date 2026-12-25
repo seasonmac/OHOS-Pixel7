@@ -132,9 +132,17 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
             if (rc || !session) result = 38;
 #ifdef HWL_BRIDGE
             if (!result && (!panther::sendPacket({panther::magic, 1, id, 1}) ||
-                !panther::receive(req) || req.op != 2 || req.id != id || req.status)) result = 83;
-#endif
+                !panther::receive(req) || req.id != id || req.status)) result = 83;
 #ifdef HWL_CONFIGURE
+            if (!result && req.op == 3) {
+                uint32_t limit = 0;
+                result = configure(hal, session, id, &limit);
+                if (!result && (limit > 8 || !panther::sendPacket({panther::magic, 3, id, limit}) ||
+                    !panther::receive(req) || req.id != id || req.status)) result = 86;
+            }
+#endif
+            if (!result && req.op != 2) result = 87;
+#elif defined(HWL_CONFIGURE)
             if (!result) result = configure(hal, session, id);
 #endif
             if (session) {

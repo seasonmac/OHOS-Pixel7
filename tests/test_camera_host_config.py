@@ -26,9 +26,36 @@ class CameraHost(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_sessions(log + '\nhwl request id=0 rc=0 accepted=1\n')
 
+        with self.assertRaises(ValueError):
+            check_sessions(log, stream=True)
+
+    def test_configuration_log_contract(self):
+        # Synthetic parser fixture only. It is never a device result.
+        rows = []
+        for i in (0, 1):
+            rows.extend([f'hwl session begin id={i}', f'hwl session id={i} rc=0 valid=1',
+                         f'bridge open={i} rc=0 valid=1',
+                         f'hwl configure begin id={i} stream=0 format=35 size=640x480',
+                         f'hwl configure id={i} rc=0 single=1',
+                         f'hwl configured id={i} stream=0 format=35 max=8 producer=131072 consumer=0',
+                         f'bridge configured={i} stream=1 size=640x480 max=8 released=1',
+                         f'hwl session released id={i}', f'hwl device released id={i} result=0',
+                         f'bridge close={i} rc=0 duplicate=-1 again=-5'])
+        rows.extend(['bridge worker_reaped=1', 'callbacks=replaced released=2 unsolicited=0',
+                     'VDI_OK version=1 cameras=2 closed=1'])
+        text = '\n'.join(rows)
+        check_sessions(text, stream=True)
+        for corrupt in ('max=8 released=1', 'bridge configured=0', 'format=35', 'rc=0 single=1'):
+            with self.subTest(field=corrupt), self.assertRaises(ValueError):
+                check_sessions(text.replace(corrupt, 'invalid', 1), stream=True)
+        with self.assertRaises(ValueError):
+            check_sessions(text.replace('max=8 released', 'max=3 released'), stream=True)
+        with self.assertRaises(ValueError):
+            check_sessions(text)
+
     def test_session_and_channel(self):
         with TemporaryDirectory() as tmp:
-            sources = ['vdi/test_session.cpp']
+            sources = ['vdi/test_session.cpp', 'vdi/test_stream.cpp']
             # Darwin lacks AF_UNIX SOCK_SEQPACKET. Run the transport test
             # against OHOS itself using tools/camera/bridge/test-device.sh.
             if sys.platform.startswith('linux'):

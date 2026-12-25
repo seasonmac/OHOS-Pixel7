@@ -80,7 +80,9 @@ if [ -f ../probe ]; then
     mv ../libpanther_camera_vdi.z.so .
     chmod 644 libpanther_camera_vdi.z.so
     unset LD_LIBRARY_PATH
-    ../probe session 2>&1 &
+    action=session
+    if [ "${bridge_config:-0}" = 1 ]; then action=stream; fi
+    ../probe "$action" 2>&1 &
 else
     LD_LIBRARY_PATH=/vendor/panther /vendor/panther/linker64 "$PWD/../hwl" $mode 2>&1 &
 fi

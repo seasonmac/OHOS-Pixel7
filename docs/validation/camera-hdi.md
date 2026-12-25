@@ -204,3 +204,11 @@ python3 -B tools/camera/bridge/check.py out/cp2a/hwl.log
 实测日志 out/trio2/session01.log。两路均先拒绝无回调和无效 ID，原厂打开成功后 VDI 返回 0 和有效设备。持有期间重复打开返回 CAMERA_BUSY（-1），Close 返回 0，再次关闭为 CAMERA_CLOSED（-5）。工作进程已回收，两份宿主回调均释放，未产生帧请求。24 个 LWIS 节点恢复空闲，固件路径恢复。本次只允许一个活动会话，未实现流操作、设备参数和采集结果回调。进程间只传输命令和状态，不传图像。
 
 通信故障测试使用 `bash tools/camera/bridge/test-linux.sh "$OHOS_BUILD_HOST"`，只传输通道头和测试源码，在服务器临时目录编译，结束清理。Linux 上已验证正常应答，拒绝错误操作码、相机 ID、协议标记、失败状态、断开和超长报文。Mac 不支持该 Unix 域套接字类型。手机可用 `bash tools/camera/bridge/test-device.sh "$serial" out/trio2/session-test` 单独验证通信，无须加载相机模块。
+
+### 预览配置候选（尚未通过真机端到端验证）
+
+在上节 HWL_BRIDGE=1 的命令上增加 HWL_CONFIGURE=1 和 HWL_NO_RECTIFACE=1，保留原有会话、分配器和私有 Binder 环境。先以 --check 替代序列号，离线检查构建。必须使用新编译的 VDI 和宿主探针。仅在可正常重启清理临时模块的开发机上运行。手机启动槽未标记成功时不要依赖反复重启清理模块。
+
+VDI 只接受 NORMAL、空模式设置、单路 640×480 YUV、非隧道且无缓冲队列的 PREVIEW。探针用流 ID 1，CP2A 侧对应原厂流 0。CommitStreams 发送命令 3，工作进程在实际 ConfigureStreams 返回唯一匹配流后才传回最大缓冲数，OHOS GetStreamAttributes 与该值必须相同。单次打开只允许一次实际配置尝试，ReleaseStreams 释放逻辑流，关闭设备时销毁物理管线。未实现图像队列、Capture 和连续预览。HWL_BRIDGE 与 HWL_FRAME 不能同时使用。
+
+候选已交叉编译，离线检查通过。Linux 通道测试新增错误操作码、错误相机 ID、零与越界缓冲区上限检查。日志校验要求双路 HAL 配置返回、VDI 返回上限一致、释放和工作进程回收。旧版仅打开与关闭的 session01.log 不满足本轮判据。主机并发单元测试及日志解析样例均不能证明手机配流成功。

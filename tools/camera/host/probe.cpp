@@ -68,7 +68,8 @@ int main(int argc, char **argv)
     setbuf(stdout, nullptr);
     alarm(12);
     if (argc == 2 && !strcmp(argv[1], "driver")) return driverProbe();
-    bool bridge = argc == 2 && !strcmp(argv[1], "session");
+    bool stream = argc == 2 && !strcmp(argv[1], "stream");
+    bool bridge = stream || (argc == 2 && !strcmp(argv[1], "session"));
     if (bridge) alarm(40);
     pid_t worker = bridge ? startWorker() : 0;
     if (worker < 0) return 35;
@@ -88,7 +89,7 @@ int main(int argc, char **argv)
         if (id.empty() || host->GetCameraAbility(id, ability) || ability.empty() ||
             host->GetCameraAbility(id, second) || ability != second) return 8;
         if (!validate(id, ability)) return 10;
-        if (bridge && (rc = exercise(host, id))) return rc;
+        if (bridge && (rc = exercise(host, id, stream))) return rc;
         printf("id=%s tags=5 ability_bytes=%zu\n", id.c_str(), ability.size());
     }
     std::vector<uint8_t> invalid;

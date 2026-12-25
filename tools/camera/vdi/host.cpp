@@ -73,7 +73,7 @@ bool CheckSensors()
     return status == Sensors::Present;
 }
 
-panther::Session<sptr<ICameraDeviceVdiCallback>> session(panther::call);
+panther::Session<sptr<ICameraDeviceVdiCallback>, sptr<IStreamOperatorVdiCallback>> session(panther::call);
 
 int32_t Status(panther::Result result)
 {
@@ -86,6 +86,83 @@ int32_t Status(panther::Result result)
     }
 }
 
+using panther::Preview;
+using panther::Result;
+static_assert(OHOS_CAMERA_FORMAT_YCBCR_420_888 == 2 && PREVIEW == 0 && ENCODE_TYPE_NULL == 0);
+
+class Stream final : public IStreamOperatorVdi {
+public:
+    explicit Stream(uint64_t token) : token_(token) {}
+
+    int32_t IsStreamsSupported(VdiOperationMode mode, const std::vector<uint8_t> &settings,
+        const std::vector<VdiStreamInfo> &infos, VdiStreamSupportType &type) override
+    {
+        type = NOT_SUPPORTED;
+        return Status(session.WithPreview(token_, [&](Preview &, unsigned) {
+            if (mode == NORMAL && settings.empty() && infos.size() == 1 && Preview::Supports(infos[0])) {
+                type = RE_CONFIGURED_REQUIRED;
+            }
+            return Result::Ok;
+        }));
+    }
+
+    int32_t CreateStreams(const std::vector<VdiStreamInfo> &infos) override
+    {
+        return Status(session.WithPreview(token_, [&](Preview &preview, unsigned) {
+            if (infos.size() != 1 || !Preview::Supports(infos[0])) return Result::Invalid;
+            return preview.Create(infos[0].streamId_);
+        }));
+    }
+
+    int32_t ReleaseStreams(const std::vector<int32_t> &ids) override
+    {
+        return Status(session.WithPreview(token_, [&](Preview &preview, unsigned) {
+            return ids.size() == 1 ? preview.Release(ids[0]) : Result::Invalid;
+        }));
+    }
+
+    int32_t CommitStreams(VdiOperationMode mode, const std::vector<uint8_t> &settings) override
+    {
+        return Status(session.WithPreview(token_, [&](Preview &preview, unsigned camera) {
+            if (mode != NORMAL || !settings.empty()) return Result::Invalid;
+            return preview.Commit(camera, panther::configurePreview);
+        }));
+    }
+
+    int32_t GetStreamAttributes(std::vector<VdiStreamAttribute> &out) override
+    {
+        out.clear();
+        return Status(session.WithPreview(token_, [&](Preview &preview, unsigned) {
+            VdiStreamAttribute attr{};
+            auto rc = preview.Attributes(attr.streamId_, attr.producerBufferCount_);
+            if (rc == Result::Ok) {
+                attr.width_ = 640;
+                attr.height_ = 480;
+                attr.overrideFormat_ = OHOS_CAMERA_FORMAT_YCBCR_420_888;
+                out.push_back(attr);
+            }
+            return rc;
+        }));
+    }
+
+    int32_t AttachBufferQueue(int32_t, const sptr<BufferProducerSequenceable> &) override
+    {
+        return METHOD_NOT_SUPPORTED;
+    }
+    int32_t DetachBufferQueue(int32_t) override { return METHOD_NOT_SUPPORTED; }
+    int32_t Capture(int32_t, const VdiCaptureInfo &, bool) override { return METHOD_NOT_SUPPORTED; }
+    int32_t CancelCapture(int32_t) override { return METHOD_NOT_SUPPORTED; }
+    int32_t ChangeToOfflineStream(const std::vector<int32_t> &, const sptr<IStreamOperatorVdiCallback> &,
+        sptr<IOfflineStreamOperatorVdi> &offline) override
+    {
+        offline = nullptr;
+        return METHOD_NOT_SUPPORTED;
+    }
+
+private:
+    const uint64_t token_;
+};
+
 class Device final : public ICameraDeviceVdi {
 public:
     ~Device() override { Close(); }
@@ -97,11 +174,16 @@ public:
 
     int32_t Close() override { return Status(session.Close(token_)); }
 
-    int32_t GetStreamOperator(const sptr<IStreamOperatorVdiCallback> &,
+    int32_t GetStreamOperator(const sptr<IStreamOperatorVdiCallback> &cb,
         sptr<IStreamOperatorVdi> &op) override
     {
-        op = nullptr;
-        return METHOD_NOT_SUPPORTED;
+        if (!cb) return INVALID_ARGUMENT;
+        if (op) return CAMERA_BUSY;
+        sptr<Stream> stream = new (std::nothrow) Stream(token_);
+        if (!stream) return INSUFFICIENT_RESOURCES;
+        auto result = session.Bind(token_, cb);
+        if (result == Result::Ok) op = stream;
+        return Status(result);
     }
 
     int32_t UpdateSettings(const std::vector<uint8_t> &) override { return METHOD_NOT_SUPPORTED; }

@@ -37,7 +37,7 @@ static_assert(sizeof(PixelStream) == 80 && offsetof(PixelStream, usage) == 24 &&
 static_assert(sizeof(PixelConfig) == 56 && offsetof(PixelConfig, counter) == 40);
 static_assert(sizeof(PixelHalStream) == 80 && offsetof(PixelHalStream, max_buffers) == 24);
 
-static int configure(void *hal, void *session, unsigned camera)
+static int configure(void *hal, void *session, unsigned camera, uint32_t *limit = nullptr)
 {
     // Borrow one contiguous input range. Retain the vendor-owned response
     // until _exit instead of freeing its nested vectors via another runtime.
@@ -83,6 +83,7 @@ static int configure(void *hal, void *session, unsigned camera)
                  camera, s.id, s.format, s.max_buffers, static_cast<unsigned long long>(s.producer),
                  static_cast<unsigned long long>(s.consumer));
     if (s.id != stream.id || !s.max_buffers || s.format != stream.format) return 45;
+    if (limit) *limit = s.max_buffers;
 #ifdef HWL_FRAME
     return frame(hal, session, camera, s.producer | s.consumer | stream.usage, s.managed, s.max_buffers);
 #else

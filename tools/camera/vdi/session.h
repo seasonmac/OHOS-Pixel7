@@ -7,9 +7,63 @@
 namespace panther {
 enum class Result { Ok, Invalid, Busy, Closed, Failed };
 
+// CP2A owns a single HWL pipeline until device close. A logical release
+// drops the stream ID but cannot reconfigure that same pipeline.
+class Preview {
+public:
+    template<class Info>
+    static bool Supports(const Info &info)
+    {
+        return info.streamId_ >= 0 && info.width_ == 640 && info.height_ == 480 &&
+            info.format_ == 2 && info.dataspace_ == 0 && info.intent_ == 0 &&
+            !info.tunneledMode_ && !info.bufferQueue_ && info.minFrameDuration_ == 0 &&
+            info.encodeType_ == 0;
+    }
+
+    Result Create(int32_t id)
+    {
+        if (id < 0) return Result::Invalid;
+        if (id_ >= 0 || attempted_) return Result::Busy;
+        id_ = id;
+        return Result::Ok;
+    }
+
+    Result Commit(unsigned camera, bool (*configure)(unsigned, uint32_t &))
+    {
+        if (id_ < 0) return Result::Invalid;
+        if (attempted_) return Result::Busy;
+        attempted_ = true;
+        uint32_t count = 0;
+        if (!configure(camera, count) || !count || count > INT32_MAX) return Result::Failed;
+        buffers_ = static_cast<int32_t>(count);
+        return Result::Ok;
+    }
+
+    Result Attributes(int32_t &id, int32_t &buffers) const
+    {
+        if (buffers_ == 0) return Result::Invalid;
+        id = id_;
+        buffers = buffers_;
+        return Result::Ok;
+    }
+
+    Result Release(int32_t id)
+    {
+        if (id < 0 || id != id_) return Result::Invalid;
+        id_ = -1;
+        buffers_ = 0;
+        return Result::Ok;
+    }
+
+private:
+    int32_t id_ = -1;
+    int32_t buffers_ = 0;
+    bool attempted_ = false;
+};
+
 // One worker socket, one in-flight transaction and at most one active device.
 // A generation token prevents stale device destructors from closing a new owner.
-template<class Callback>
+template<class Callback, class StreamCallback = Callback>
 class Session {
 public:
     using Request = bool (*)(unsigned, unsigned);
@@ -36,6 +90,24 @@ public:
         return Result::Ok;
     }
 
+    Result Bind(uint64_t token, const StreamCallback &callback)
+    {
+        if (!callback) return Result::Invalid;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!active_ || token != generation_) return Result::Closed;
+        if (stream_) return Result::Busy;
+        stream_ = callback;
+        return Result::Ok;
+    }
+
+    template<class Action>
+    Result WithPreview(uint64_t token, Action action)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!active_ || token != generation_ || !stream_) return Result::Closed;
+        return action(preview_, id_);
+    }
+
     Result Close(uint64_t token)
     {
         return token ? Finish(token) : Result::Closed;
@@ -50,6 +122,7 @@ private:
     Result Finish(uint64_t token)
     {
         Callback previous;
+        StreamCallback previousStream;
         std::lock_guard<std::mutex> lock(mutex_);
         if (token && (!active_ || token != generation_)) {
             return Result::Closed;
@@ -60,6 +133,8 @@ private:
         // The worker tears down on socket shutdown. Never retry a failed
         // transaction on a potentially desynchronized channel.
         bool ok = request_(2, id_);
+        preview_ = {};
+        std::swap(previousStream, stream_);
         std::swap(previous, active_); // release callback after unlocking
         return ok ? Result::Ok : Result::Failed;
     }
@@ -69,5 +144,7 @@ private:
     uint64_t generation_ = 0;
     unsigned id_ = 0;
     Callback active_;
+    StreamCallback stream_;
+    Preview preview_;
 };
 } // namespace panther

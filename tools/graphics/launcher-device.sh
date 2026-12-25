@@ -79,7 +79,12 @@ if test "$hz" = 60; then
     "$dir/mode" 60
     sleep 1
 fi
-hidumper -s RenderService -a screen |grep -F "activeMode: 1080x2400, refreshRate=$hz"
+tries=0
+until hidumper -s RenderService -a screen |grep -F "activeMode: 1080x2400, refreshRate=$hz"; do
+    tries=$((tries+1))
+    test "$tries" -lt 5 && test "$(pidof render_service)" = "$rs" || exit 1
+    sleep 0.5
+done
 focus() {
  w=$(hidumper -s WindowManagerService -a '-a'|grep -E '^EntryView |^Focus window:')
  echo "$w"

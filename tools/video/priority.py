@@ -6,7 +6,7 @@ import re
 
 from .check import check_image, require
 from ..graphics.present.check import stats
-from ..graphics.present.pacing import check_priority
+from ..graphics.present.pacing import check_mask, check_priority
 
 
 def panel(raw):
@@ -28,8 +28,12 @@ def inspect(path, priority):
     boot, = re.findall(r'^[0-9a-f-]{36}$', log, re.M)
     pid_codec, = re.findall(r'^pid=(\d+) codec=(\d+)$', log, re.M)
     pid, codec = pid_codec
-    rs, = re.findall(r'^PRIORITY (\d+) ', log, re.M)
-    sender = check_priority(log, rs, priority)
+    if priority in ('ff', '3f'):
+        rs, = re.findall(r'^RS (\d+)$', log, re.M)
+        threads = check_mask(log, priority, 'capture=start', 'capture=end')
+    else:
+        rs, = re.findall(r'^PRIORITY (\d+) ', log, re.M)
+        threads = (check_priority(log, rs, priority),)
     require('released' in (path/'release.log').read_text().splitlines(), 'decoder still active')
     require('playback failed' not in log and log.count('capture=') == 2, 'playback')
     frames = []
@@ -48,16 +52,19 @@ def inspect(path, priority):
     rate = (b['irq']-a['irq'])/elapsed
     require(28 <= rate <= 32, 'interrupt rate')
     gaps, hz = panel(log)
-    return dict(ids=[boot, rs, sender, codec], priority=priority, frames=frames, irq_hz=rate,
+    return dict(ids=[boot, rs, *threads, codec], **({"mask" if priority in ("ff","3f") else "priority": priority}), frames=frames, irq_hz=rate,
                 te_hz=hz, gaps=gaps, display=stats(gaps))
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
-    root = parser.parse_args().root
-    runs = [inspect(root/f'{i}-{prio}', prio) for i,prio in enumerate((120,110,110,120),1)]
+    parser.add_argument('--mask', action='store_true')
+    args = parser.parse_args()
+    root = args.root
+    a,b = ('ff','3f') if args.mask else (120,110)
+    runs = [inspect(root/f'{i}-{prio}', prio) for i,prio in enumerate((a,b,b,a),1)]
     require(len({tuple(run['ids']) for run in runs}) == 1, 'boot or services changed')
-    groups = {p: stats([g for r in runs if r['priority'] == p for g in r['gaps']]) for p in (120,110)}
+    groups = {p: stats([g for r in runs if r['mask' if args.mask else 'priority'] == p for g in r['gaps']]) for p in (a,b)}
     (root/'summary.json').write_text(json.dumps(dict(runs=runs, groups=groups), indent=2)+'\n')
     print(groups)

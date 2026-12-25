@@ -16,7 +16,10 @@ case ${SENDER_NICE_AB:-0} in
     1) [[ $trace == 3 ]] || exit 2; runs="a90 b90 c90" ;;
     *) exit 2 ;;
 esac
-if [[ ${LAUNCHER_PRIORITY:-0} == 1 ]]; then
+if [[ ${LAUNCHER_MASK:-0} == 1 ]]; then
+    [[ $trace == 0 && ${LAUNCHER_PRIORITY:-0} == 0 ]] || exit 2
+    runs="a90 n90 m90 c90"
+elif [[ ${LAUNCHER_PRIORITY:-0} == 1 ]]; then
     [[ $trace == 0 ]] || exit 2
     runs="a90 n90 m90 c90"
 fi
@@ -33,7 +36,17 @@ phone "chmod 700 $dir/mode && sha256sum $dir/mode"|grep -q "^$hash "
 for run in $runs; do
     prefix=''
     suffix=''
-    if [[ ${LAUNCHER_PRIORITY:-0} == 1 ]]; then
+    if [[ ${LAUNCHER_MASK:-0} == 1 ]]; then
+        target_mask=ff
+        if [[ $run == n90 || $run == m90 ]]; then target_mask=3f; fi
+        prefix="set -eu
+target_mask=$target_mask
+$(cat tools/graphics/present/affinity-device.sh)
+("
+        suffix=")
+check_masks || exit 1
+echo MASK_END \$host \$target_mask \$threads"
+    elif [[ ${LAUNCHER_PRIORITY:-0} == 1 ]]; then
         target_prio=120
         if [[ $run == n90 || $run == m90 ]]; then target_prio=110; fi
         prefix="set -eu
@@ -55,6 +68,9 @@ $(cat tools/graphics/launcher-device.sh)
 $suffix" >"$out/$run.log"
     if [[ ${LAUNCHER_PRIORITY:-0} == 1 ]]; then
         grep -q '^PRIORITY_RESTORED ' "$out/$run.log"
+    fi
+    if [[ ${LAUNCHER_MASK:-0} == 1 ]]; then
+        grep -q '^MASK_RESTORED ' "$out/$run.log"
     fi
     if [[ $trace != 0 ]]; then
         grep -qx TRACECLOSED "$out/$run.log"

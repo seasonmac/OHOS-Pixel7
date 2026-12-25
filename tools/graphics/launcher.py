@@ -132,7 +132,19 @@ def parse(text, mode):
 
 
 if __name__ == '__main__':
-    if sys.argv[2:] == ['--priority']:
+    if sys.argv[2:] == ['--mask']:
+        if __package__:
+            from .present.pacing import check_mask
+        else:
+            from present.pacing import check_mask
+        rows = []
+        for run, target in [('a90','ff'), ('n90','3f'), ('m90','3f'), ('c90','ff')]:
+            text = (Path(sys.argv[1])/(run+'.log')).read_text()
+            ipc = check_mask(text, target, 'ROUND 1 ', 'DONE\n')
+            boot, = re.findall(r'^[0-9a-f-]{36}$', text, re.M)
+            rows.append(dict(**parse(text[text.index(boot):], 90), mask=target, ipc=ipc))
+        require(len({r['ipc'] for r in rows}) == 1, 'composer IPC changed')
+    elif sys.argv[2:] == ['--priority']:
         rows = []
         senders = set()
         for run, target in [('a90',120), ('n90',110), ('m90',110), ('c90',120)]:

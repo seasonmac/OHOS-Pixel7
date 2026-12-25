@@ -109,7 +109,7 @@ def check_priority(raw, rs, target):
     return start[1]
 
 
-def check_mask(raw, target):
+def check_mask(raw, target, start='SAMPLE ', finish='SAMPLE '):
     def marker(name):
         match, = re.findall(r'^'+name+r' (\d+) (ff|3f) ((?:\d+ )*\d+)$', raw, re.M)
         host, mask, tasks = match
@@ -120,7 +120,7 @@ def check_mask(raw, target):
     host, mask, tids = marker('MASK')
     need(mask == target and marker('MASK_END') == (host, mask, tids) and
          marker('MASK_RESTORED') == (host, 'ff', tids), 'mask or IPC identity')
-    need(raw.index('MASK ') < raw.index('SAMPLE ') < raw.rindex('SAMPLE ') <
+    need(raw.index('MASK ') < raw.index(start) < raw.rindex(finish) <
          raw.index('MASK_END ') < raw.index('MASK_RESTORED '), 'mask window')
     return (host, *tids)
 

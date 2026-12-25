@@ -35,3 +35,27 @@ python3 "$src/pacing.py" out/p2-release/mask2 --mask-reverse --panel
 | 反 | 唤醒 | 32.25 → 30.02 | 55 → 32 | 33.23 → 33.15 | 51/475 → 34/474 | 52、80 → 76、82 | 234440–234724 |
 
 16 次均完成，末帧灰阶和 HLG 载荷校验通过，TE 60.22–60.24 Hz。合计应用长间隔从 238/1904（12.5%）降到 147/1904（7.7%），显示长间隔从 234/1894（12.4%）降到 136/1907（7.1%）。两种顺序均有改善，显示 P95 仍接近两个刷新周期。该结果仅覆盖四图像 Vulkan HLG 负载，不推断其他 HAP 收益。退出后各轮均校验恢复 ff。未修改系统默认值。
+
+## 桌面和视频对照
+
+同一启动、同六个线程。按 ff、3f、3f、ff 顺序，分别允许 CPU 0–7 和 0–5。每组结束恢复 ff，前后检查线程集合。使用已有 out/p1-live/mode 和签名静音 1080p30 AVC DevProbe，HAP SHA-256 为 `8826edffe4be4a015510b567ffd814b10e5f935d7ffb60ff052d48e1c0381b18`。在仓库根目录用新输出目录复测。
+
+```sh
+LAUNCHER_MASK=1 bash tools/graphics/launcher.sh "$serial" out/p2-release/desk-mask2
+python3 tools/graphics/launcher.py out/p2-release/desk-mask2 --mask >out/p2-release/desk-mask2/summary.json
+VIDEO_MASK=1 bash tools/video/priority.sh "$serial" "$hap" out/p2-release/video-mask1
+python3 -m tools.video.priority out/p2-release/video-mask1 --mask
+```
+
+desk-mask1 在滑动前未确认目标模式，退出并恢复，不计入数据。desk-mask2 增加有限次重读，每组六次滑动，亮度 2521。系统 90 Hz 档，面板 TE 60.23 Hz，未验证 90 Hz 实际输出。长间隔阈值取实测周期的 1.5 倍。
+
+| 掩码 | DPU 长间隔 | DPU P95 ms | 合成 P95 ms | 桌面 RSS KiB |
+|---|---|---|---|---|
+| ff | 8/237 | 16.999 | 16.934 | 283568–284884 |
+| 3f | 2/244 | 16.748 | 16.758 | 283560–285400 |
+| 3f | 2/244 | 16.798 | 16.772 | 284156–284944 |
+| ff | 6/241 | 16.867 | 16.890 | 282452–285208 |
+
+桌面长间隔从 14/478（2.93%）降到 4/488（0.82%）。视频四轮均从 2 秒推进到 13 秒，两次截图色块不同，MFC 解码中断 29.98–30.07 Hz，TE 60.22 Hz，应用 RSS 193940–194480 KiB。视频显示间隔超过 50 ms 的次数从 4/578 降到 0/580，中位 33.211 → 33.214 ms，P95 49.794 → 49.746 ms。各轮 render.log、截图和 release.log 在 video-mask1 的分组目录。已确认解码实例归零、测试包卸载、线程恢复。
+
+视频 P95 基本不变，少量短片样本不足以判定持续播放收益。静音片不验音画同步。维持默认调度，实际应用和重启后表现待测。

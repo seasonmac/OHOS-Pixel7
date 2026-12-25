@@ -94,6 +94,10 @@ class PresentSubmitTest(unittest.TestCase):
         log = ('MASK 913 3f 11 12\nSAMPLE 1\nSAMPLE 2\nMASK_END 913 3f 11 12\n'
                'MASK_RESTORED 913 ff 11 12\n')
         self.assertEqual(check_mask(log, '3f'), ('913','11','12'))
+        video = log.replace('SAMPLE 1', 'capture=start').replace('SAMPLE 2', 'capture=end')
+        self.assertEqual(check_mask(video, '3f', 'capture=start', 'capture=end'), ('913','11','12'))
+        with self.assertRaises(ValueError):
+            check_mask(video.replace('capture=end', '') + 'capture=end', '3f', 'capture=start', 'capture=end')
         for bad in (log.replace('ff', '3f'), log.replace('913', '914', 1),
                     log.replace('11 12', '11 11'), log.replace('11 12', '11 13', 1),
                     log.replace('SAMPLE 2', 'dropped')):

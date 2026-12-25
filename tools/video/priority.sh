@@ -20,7 +20,19 @@ cleanup() {
     grep -q 'uninstall bundle successfully' "$out/remove.log"
 }
 trap cleanup EXIT
-for trial in 1-120 2-110 3-110 4-120; do
+trials="1-120 2-110 3-110 4-120"
+guard=priority
+finish='priority_is $target_prio || exit 1
+echo PRIORITY_END $target_prio'
+restored=PRIORITY_RESTORED
+if [[ ${VIDEO_MASK:-0} == 1 ]]; then
+    trials="1-ff 2-3f 3-3f 4-ff"
+    guard=affinity
+    finish='check_masks || exit 1
+echo MASK_END $host $target_mask $threads'
+    restored=MASK_RESTORED
+fi
+for trial in $trials; do
     d="$out/$trial"
     mkdir "$d"
     phone 'power-shell wakeup; sleep 1; aa start -b org.panther.devprobe -a EntryAbility --ps probe video; sleep 2'
@@ -31,16 +43,17 @@ for trial in 1-120 2-110 3-110 4-120; do
         phone "cd $dir || exit 1
 set -eu
 target_prio=${trial#*-}
+target_mask=${trial#*-}
+echo RS \$(pidof render_service)
 panel=1
 floor=202000
-$(cat tools/graphics/present/priority-device.sh)
+$(cat "tools/graphics/present/$guard-device.sh")
 $(cat tools/video/sample.sh)
 sample start
 $(cat tools/graphics/present/gpu-sample.sh)
 sample end
-priority_is \$target_prio || exit 1
-echo PRIORITY_END \$target_prio" >"$d/render.log"
-        grep -q '^PRIORITY_RESTORED ' "$d/render.log"
+$finish" >"$d/render.log"
+        grep -q "^$restored " "$d/render.log"
         for f in start end; do
             hdc -t "$serial" file recv "$dir/$f.jpeg" "$d/$f.jpeg" >/dev/null
         done

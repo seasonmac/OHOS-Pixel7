@@ -42,10 +42,18 @@
         done
         echo 1 > "$inst/tracing_on"
         echo RSCHED "$rs" "$tid"
+        if test -x "$qdir/sampler"; then
+            "$qdir/sampler" "$rs" "$tid" > "$qdir/profile" &
+            sampler=$!
+        fi
     fi
     hitrace --trace_clock mono -b 16384 -t 9 graphic sync 2>&1 | "$qdir/filter" "$rs"
     if test -n "$inst"; then
         echo 0 > "$inst/tracing_on"
+        if test -n "${sampler:-}"; then
+            wait "$sampler" || { echo "sampler failed $?"; exit 1; }
+            cat "$qdir/profile"
+        fi
         test "$(cat /proc/$rs/task/$tid/comm)" = RSUniRenderThre
         grep -q '\[mono\]' "$inst/trace_clock"
         sed -nE '

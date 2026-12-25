@@ -16,11 +16,16 @@ mkdir "$out"
 sdk=${OHOS_NATIVE_HOME:-"$HOME/Library/OpenHarmony/Sdk/23/native"}
 src=tools/graphics/present
 "$sdk/llvm/bin/clang" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" -O2 -Wall -Werror "$src/queue_trace.c" -o "$out/filter"
+if [[ ${RENDER_PROFILE:-0} == 1 ]]; then
+    [[ ${RENDER_SCHED:-0} == 1 ]] || exit 2
+    phone 'sha256sum /system/lib/ld-musl-aarch64.so.1 /system/lib64/libskia_canvaskit.z.so' >"$out/libraries.sha256"
+    "$sdk/llvm/bin/clang" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" -O2 -Wall -Werror "$src/render_sample.c" -o "$out/sampler"
+fi
 dir=$(phone 'umask 077; mktemp -d /data/local/tmp/queuetrace.XXXXXXXX'|tr -d '\r')
 [[ "$dir" =~ ^/data/local/tmp/queuetrace\.[a-zA-Z0-9]{8}$ ]]
 installed=0
 cleanup() {
-    phone "cd $dir && { unlink filter; test ! -f filtered || unlink filtered; cd /; rmdir $dir; }"
+    phone "cd $dir && { unlink filter; test ! -f sampler || unlink sampler; test ! -f profile || unlink profile; test ! -f filtered || unlink filtered; cd /; rmdir $dir; }"
     if [[ $installed == 1 ]]; then
         phone 'aa force-stop org.panther.devprobe; power-shell suspend'
         hdc -t "$serial" uninstall org.panther.devprobe |tee "$out/remove.log"
@@ -30,6 +35,10 @@ cleanup() {
 trap cleanup EXIT
 hdc -t "$serial" file send "$out/filter" "$dir/filter"
 phone "chmod 700 $dir/filter && sha256sum $dir/filter" |grep -F "$(LC_ALL=C shasum -a256 "$out/filter"|cut -d' ' -f1)"
+if [[ ${RENDER_PROFILE:-0} == 1 ]]; then
+    hdc -t "$serial" file send "$out/sampler" "$dir/sampler"
+    phone "chmod 700 $dir/sampler && sha256sum $dir/sampler" |grep -F "$(LC_ALL=C shasum -a256 "$out/sampler"|cut -d' ' -f1)"
+fi
 LC_ALL=C shasum -a256 "$hap" >"$out/hap.sha256"
 hdc -t "$serial" install "$hap" |tee "$out/install.log"
 grep -q 'install bundle successfully' "$out/install.log"

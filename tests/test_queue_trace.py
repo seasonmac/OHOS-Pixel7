@@ -136,3 +136,21 @@ RSW 190 7 R 12"""
                         raw.replace('RWK 180 12', '').replace('7 7', '6 6')]:
             with self.assertRaises(ValueError):
                 parse(invalid, 8)
+
+
+class RendererProfileTest(unittest.TestCase):
+    def test_only_count_matching_pc_and_caller_in_window(self):
+        from tools.graphics.present.render_profile import samples
+        raw = """RPROFILE 8 12
+RPC 50 ld-musl-aarch64.so.1 9d930 libskia_canvaskit.z.so 2b4280
+RPC 101 ld-musl-aarch64.so.1 9d930 libskia_canvaskit.z.so 2b4280
+RPC 102 ld-musl-aarch64.so.1 9d918 libskia_canvaskit.z.so 403a0c
+RPC 103 ld-musl-aarch64.so.1 9d9fc libskia_canvaskit.z.so 403a0c
+RPC 104 ld-musl-aarch64.so.1 9d918 other.so 403a0c
+RPC 150 unknown 0 unknown 0
+RPROFILE_END
+DevPace: window=100,110"""
+        self.assertEqual(samples(raw, 8, 12), dict(upload=1, raster=1, other=1, other_copy=1))
+        for bad in [raw.replace('RPROFILE_END', ''), raw.replace('150', '109'), raw.replace('8 12','8 13')]:
+            with self.assertRaises(ValueError):
+                samples(bad, 8, 12)

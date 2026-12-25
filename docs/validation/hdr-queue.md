@@ -130,3 +130,22 @@ python3 -m tools.graphics.present.render_sched "$d" >"$d/sched.json"
 | 10 位 SDR 慢请求入口到旧缓冲区释放入口 | 65 | 14.362（77.63%） | 0.424（1.86%） | 3.986（20.51%） |
 
 RGBA8 无超过 10 ms 的取图。10 位共 66 次，65 次在请求内按队列、序号和时间唯一匹配到 1210 的释放入口。第 2 轮第 148 帧取图 11.955 ms，RequestBuffer 仅 16 µs，无对应释放，单列在 other。就绪排队时间只占小部分，下一步拆分渲染线程上执行的合成操作。调度记录不能确定具体函数，也不能证明 CPU 时间全部用于当前缓冲区。
+
+### SDR 渲染线程用户态采样
+
+2026-12-25，hdr01 e9782723，沿用上节签名包与跟踪前置条件。仅采样 RSUniRenderThre，用户态任务时钟周期 1 ms，9 秒，CLOCK_MONOTONIC。记录执行位置和链接寄存器对应的库名及文件偏移，不采集栈内容。只统计 DevPace 的两个 VSync 段所在窗口。先导 pc1 仅有执行位置，正式 pc2 有调用位置。采样有开销，样本数不能换算为复制次数、数据量或精确帧耗时。
+
+```bash
+d=out/p2-release/pc2
+RENDER_PROFILE=1 RENDER_SCHED=1 bash tools/graphics/present/queue.sh "$serial" "$signed" "$d" swipe-37 swipe-64 swipe-64 swipe-37
+python3 -m tools.graphics.present.render_profile "$d"
+```
+
+真机系统 libc 和 Skia 的 SHA-256 见 pc2/libraries.sha256，分析器校验两者。服务器 out/panther/packages/phone/system/lib/ld-musl-aarch64.so.1 的 memcpy 与 memmove 共用地址，memcpy 的文件偏移范围 [0x9d7c0,0x9d9fc)。Skia 匹配 out/panther/diag162.ahotwpad/libskia_canvaskit.z.so，未剥离版本同 Build ID e1dc490da4d693cab9379ea9b397f69c。可执行段虚址减文件偏移为 0x1000。LR 文件偏移 0x2b4280、0x403a0c 加 0x1000 减 4 后，用 llvm-addr2line -f -C -i 解析调用点 0x2b527c、0x404a08。
+
+| 格式 | 窗口内样本 | GrVkGpu::uploadTexDataOptimal 经 SkRectMemcpy | MakeRasterCopyPriv 经 SkData::MakeWithCopy | 其他复制 |
+|---|---:|---:|---:|---:|
+| RGBA8 | 1236 | 0 | 0 | 7 |
+| 10 位 SDR | 2959 | 830 | 737 | 6 |
+
+10 位两处共 1567 个样本（52.96%），分别在 GrVkGpu.cpp:1065、SkImage_RasterFactories.cpp:172。performance/panther/native-vk/rs/video.h 的 DrawPantherTexture 只接受 RGBA、RGBX、BGRA、BGRX 8888，10 位走位图回退，与采样吻合。下一步需验证 A2B10G10R10 DMA-BUF 的直接采样及 Skia 色彩类型，保持保护内容、生产者和释放栅栏及导入失败回退。此轮未改变渲染实现。测试包已卸载，跟踪恢复 local 和关闭状态，HDC、渲染进程未变。

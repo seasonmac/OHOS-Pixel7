@@ -19,7 +19,12 @@ while read -r flag; do
     if [[ -d $dir ]]; then flags+=(-isystem "$dir"); fi
 done < <(sed -n 's/^include_dirs = //p' "$ninja" | tr ' ' '\n')
 libs=()
-for lib in chipset-sdk/libmetadata.z.so chipset-sdk-sp/libc++.so chipset-sdk-sp/libutils.z.so; do
+preview_libs=()
+if [[ ${HWL_PREVIEW:-0} == 1 ]]; then
+    flags+=(-DHWL_PREVIEW)
+    preview_libs+=(chipset-sdk-sp/libsurface.z.so chipset-sdk/libbuffer_producer_sequenceable_1.0.z.so)
+fi
+for lib in ${preview_libs[@]+"${preview_libs[@]}"} chipset-sdk/libmetadata.z.so chipset-sdk-sp/libc++.so chipset-sdk-sp/libutils.z.so; do
     path="$tmp/${lib##*/}"
     "$debugfs" -R "dump /system/lib64/$lib $path" "$img"
     libs+=("$path")

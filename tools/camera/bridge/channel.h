@@ -29,7 +29,7 @@ inline bool receive(Packet &p)
     pollfd fd {socketFd, POLLIN, 0};
     return poll(&fd, 1, 22000) == 1 && (fd.revents & POLLIN) &&
         recv(socketFd, &p, sizeof(p), MSG_TRUNC | MSG_DONTWAIT) == sizeof(p) &&
-        p.tag == magic && p.id <= 1 && (p.op == 1 || p.op == 2 || p.op == 3);
+        p.tag == magic && p.id <= 1 && (p.op == 1 || p.op == 2 || p.op == 3 || p.op == 4);
 }
 // One in-flight request under the device lock. Never reuse a failed connection.
 inline bool call(unsigned op, unsigned id)

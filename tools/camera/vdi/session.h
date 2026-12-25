@@ -108,6 +108,14 @@ public:
         return action(preview_, id_);
     }
 
+    template<class Action>
+    Result WithCapture(uint64_t token, Action action)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!active_ || token != generation_ || !stream_) return Result::Closed;
+        return action(preview_, id_, stream_);
+    }
+
     Result Close(uint64_t token)
     {
         return token ? Finish(token) : Result::Closed;

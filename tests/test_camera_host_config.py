@@ -53,9 +53,30 @@ class CameraHost(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_sessions(text)
 
+        with self.assertRaises(ValueError):
+            check_sessions(text, True, True)
+        for i in (0, 1):
+            marker = f'bridge configured={i}'
+            text = text.replace(marker, f'hwl request id={i} rc=0 accepted=1\n'
+                                f'hwl frame id={i} count=1 timestamp_ns={100+i} ready=1 error=0 flush=0\n'
+                                f'bridge transfer={i} rc=0\n'
+                                f'bridge queued={i} count=1 timestamp_ns={100+i} returned=1\n' + marker)
+        check_sessions(text, True, True)
+        for args in ((False, True), (True, False)):
+            with self.assertRaises(ValueError):
+                check_sessions(text, *args)
+        for bad in ('100 ready', '100 returned', 'returned=1', 'bridge transfer=1', 'accepted=1'):
+            with self.subTest(field=bad), self.assertRaises(ValueError):
+                check_sessions(text.replace(bad, 'invalid', 1), True, True)
+        for ts in ('0', '99', '100', str(2**63)):
+            with self.assertRaises(ValueError):
+                check_sessions(text.replace('timestamp_ns=101', 'timestamp_ns=' + ts), True, True)
+        with self.assertRaises(ValueError):
+            check_sessions(text + '\nbridge transfer=1 rc=0', True, True)
+
     def test_session_and_channel(self):
         with TemporaryDirectory() as tmp:
-            sources = ['vdi/test_session.cpp', 'vdi/test_stream.cpp']
+            sources = ['vdi/test_session.cpp', 'vdi/test_stream.cpp', 'nv12_test.cpp', 'queue/test.cpp']
             # Darwin lacks AF_UNIX SOCK_SEQPACKET. Run the transport test
             # against OHOS itself using tools/camera/bridge/test-device.sh.
             if sys.platform.startswith('linux'):

@@ -16,6 +16,10 @@
 #include "v1_0/icamera_host_vdi.h"
 #include "metadata_utils.h"
 #include "camera_device_ability_items.h"
+#ifdef HWL_PREVIEW
+#include "../bridge/preview.h"
+#include "../queue/preview_queue.h"
+#endif
 
 namespace OHOS::VDI::Camera::V1_0 {
 namespace {
@@ -117,6 +121,9 @@ public:
     int32_t ReleaseStreams(const std::vector<int32_t> &ids) override
     {
         return Status(session.WithPreview(token_, [&](Preview &preview, unsigned) {
+#ifdef HWL_PREVIEW
+            if (queue_.Attached()) return Result::Busy;
+#endif
             return ids.size() == 1 ? preview.Release(ids[0]) : Result::Invalid;
         }));
     }
@@ -145,12 +152,16 @@ public:
         }));
     }
 
+#ifdef HWL_PREVIEW
+#include "capture.inc"
+#else
     int32_t AttachBufferQueue(int32_t, const sptr<BufferProducerSequenceable> &) override
     {
         return METHOD_NOT_SUPPORTED;
     }
     int32_t DetachBufferQueue(int32_t) override { return METHOD_NOT_SUPPORTED; }
     int32_t Capture(int32_t, const VdiCaptureInfo &, bool) override { return METHOD_NOT_SUPPORTED; }
+#endif
     int32_t CancelCapture(int32_t) override { return METHOD_NOT_SUPPORTED; }
     int32_t ChangeToOfflineStream(const std::vector<int32_t> &, const sptr<IStreamOperatorVdiCallback> &,
         sptr<IOfflineStreamOperatorVdi> &offline) override

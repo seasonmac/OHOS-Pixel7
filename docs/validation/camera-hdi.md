@@ -209,6 +209,26 @@ python3 -B tools/camera/bridge/check.py out/cp2a/hwl.log
 
 在上节 HWL_BRIDGE=1 的命令上增加 HWL_CONFIGURE=1 和 HWL_NO_RECTIFACE=1，保留原有会话、分配器和私有 Binder 环境。先以 --check 替代序列号，离线检查构建。必须使用新编译的 VDI 和宿主探针。仅在可正常重启清理临时模块的开发机上运行。手机启动槽未标记成功时不要依赖反复重启清理模块。
 
-VDI 只接受 NORMAL、空模式设置、单路 640×480 YUV、非隧道且无缓冲队列的 PREVIEW。探针用流 ID 1，CP2A 侧对应原厂流 0。CommitStreams 发送命令 3，工作进程在实际 ConfigureStreams 返回唯一匹配流后才传回最大缓冲数，OHOS GetStreamAttributes 与该值必须相同。单次打开只允许一次实际配置尝试，ReleaseStreams 释放逻辑流，关闭设备时销毁物理管线。未实现图像队列、Capture 和连续预览。HWL_BRIDGE 与 HWL_FRAME 不能同时使用。
+VDI 只接受 NORMAL、空模式设置、单路 640×480 YUV、非隧道且无缓冲队列的 PREVIEW。探针用流 ID 1，CP2A 侧对应原厂流 0。CommitStreams 发送命令 3，工作进程在实际 ConfigureStreams 返回唯一匹配流后才传回最大缓冲数，OHOS GetStreamAttributes 与该值必须相同。单次打开只允许一次实际配置尝试，ReleaseStreams 释放逻辑流，关闭设备时销毁物理管线。此模式只做配流，单帧验证需额外启用下节开关。HWL_BRIDGE 与 HWL_FRAME 不能同时使用。
 
 候选已交叉编译，离线检查通过。Linux 通道测试新增错误操作码、错误相机 ID、零与越界缓冲区上限检查。日志校验要求双路 HAL 配置返回、VDI 返回上限一致、释放和工作进程回收。旧版仅打开与关闭的 session01.log 不满足本轮判据。主机并发单元测试及日志解析样例均不能证明手机配流成功。
+
+### 单帧送入 OHOS Surface
+
+在 Pixel 7 启动 37de4ab3 上验证。下列命令不访问相机硬件。ref 是 fetch.sh 提取的同版本头文件目录，camera-config01 来自前述配置构建。
+
+```sh
+ref=out/trio2/driver-ref
+d=out/trio2/vdi-preview
+mkdir -p "$d"
+bash tools/camera/queue/build.sh "$ref" out/trio2/queue
+bash tools/camera/queue/run.sh "$serial" out/trio2/queue
+HWL_PREVIEW=1 bash tools/camera/vdi/build.sh "$ref" "$d"
+HWL_PREVIEW=1 bash tools/camera/host/build.sh "$ref" "$d"
+cp out/trio2/camera-config01/camera_host_config.hcb "$d/"
+HWL_PREVIEW=1 bash tools/camera/host/run.sh "$serial" "$d"
+```
+
+- out/trio2/queue/queue.log 记录 8 帧合成图样通过 YUV 打包、密封 memfd、SCM_RIGHTS、Surface 逐行比对及释放，时间戳匹配，子进程已回收。
+- out/trio2/vdi-preview/host01.log 与 host.log 记录两轮 source=synthetic。ID 0 和 1 均完成打开、流配置、挂接、单帧采集、回调时间戳比对、释放和关闭。系统驱动分发正常，camera_service PID 保持不变。首次失败时 RequestBuffer 返回 50002000，私有挂载遮住 libmapper_service_1.3.z.so。只读保留原 passthrough 目录后 UID 3028 无额外组即可通过。
+- 原厂联测需把本次 probe 和 libpanther_camera_vdi.z.so 放入 out/cp2a/bridge，上一节配流命令再加 HWL_PREVIEW=1 和 HWL_COMPILER=1。仅离线 --check 已通过。命令 4 要求原厂返回的缓冲区全部归还且 fence 就绪，按实际输出 ID 读取三平面，转换为 NV12。每路只做一次非重复请求，像素只经内存传递。验收必须同时满足原厂帧记录、队列归还和快门时间戳一致。合成测试不能替代原厂联测或 CameraKit 上屏。

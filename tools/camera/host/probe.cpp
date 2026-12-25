@@ -52,7 +52,16 @@ constexpr char path[] = "/vendor/lib64/libpanther_camera_vdi.z.so";
 static int isolate()
 {
     if (unshare(CLONE_NEWNS) || mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr)) return 1;
+    // Keep the stock Surface mapper visible across the private VDI mount.
+    constexpr char passthrough[] = "/vendor/lib64/passthrough";
+    int original = open(passthrough, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    if (original < 0) return 15;
     if (mount("tmpfs", "/vendor/lib64", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755,size=1m")) return 2;
+    char source[64];
+    snprintf(source, sizeof(source), "/proc/self/fd/%d", original);
+    if (mkdir(passthrough, 0755) || mount(source, passthrough, nullptr, MS_BIND, nullptr) ||
+        mount(nullptr, passthrough, nullptr, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV, nullptr) ||
+        close(original)) return 16;
     int fd = open(path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
     if (fd < 0 || close(fd) || mount(name, path, nullptr, MS_BIND, nullptr) ||
         mount(nullptr, path, nullptr, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV, nullptr)) return 3;
@@ -68,10 +77,13 @@ int main(int argc, char **argv)
     setbuf(stdout, nullptr);
     alarm(12);
     if (argc == 2 && !strcmp(argv[1], "driver")) return driverProbe();
-    bool stream = argc == 2 && !strcmp(argv[1], "stream");
+    bool synthetic = argc == 2 && !strcmp(argv[1], "synthetic");
+    if (synthetic) puts("source=synthetic");
+    bool capture = synthetic || (argc == 2 && !strcmp(argv[1], "preview"));
+    bool stream = capture || (argc == 2 && !strcmp(argv[1], "stream"));
     bool bridge = stream || (argc == 2 && !strcmp(argv[1], "session"));
-    if (bridge) alarm(40);
-    pid_t worker = bridge ? startWorker() : 0;
+    if (bridge) alarm(50);
+    pid_t worker = bridge ? startWorker(synthetic) : 0;
     if (worker < 0) return 35;
     int rc = isolate();
     if (rc) { perror("isolate"); return rc; }
@@ -89,7 +101,10 @@ int main(int argc, char **argv)
         if (id.empty() || host->GetCameraAbility(id, ability) || ability.empty() ||
             host->GetCameraAbility(id, second) || ability != second) return 8;
         if (!validate(id, ability)) return 10;
-        if (bridge && (rc = exercise(host, id, stream))) return rc;
+        if (bridge && (rc = exercise(host, id, stream, capture))) {
+            printf("exercise failed rc=%d\n", rc);
+            return rc;
+        }
         printf("id=%s tags=5 ability_bytes=%zu\n", id.c_str(), ability.size());
     }
     std::vector<uint8_t> invalid;

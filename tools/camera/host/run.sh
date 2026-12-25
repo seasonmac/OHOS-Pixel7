@@ -4,6 +4,8 @@ export LC_ALL=C
 serial=${1:?USB serial}
 out=${2:?private probe directory}
 vdi=libpanther_camera_vdi.z.so
+mode=
+if [[ ${HWL_PREVIEW:-0} == 1 ]]; then mode=synthetic; fi
 phone(){ hdc -t "$serial" shell "$1" | tr -d '\r'; }
 hdc list targets -v |awk -v s="$serial" '$1==s && $2=="USB" && $3=="Connected"{ok=1} END{exit !ok}'
 test "$(phone 'param get ohos.boot.hardware' |tr -d '[:space:]')" = panther
@@ -25,7 +27,7 @@ unset LD_LIBRARY_PATH LD_PRELOAD
 before=\$(pidof camera_service)
 cat /proc/sys/kernel/random/boot_id
 test ! -e /vendor/lib64/$vdi
-timeout -k 1 15 ./probe
+timeout -k 1 15 ./probe $mode
 LD_LIBRARY_PATH=/vendor/lib64:/system/lib64/chipset-sdk-sp:/system/lib64/chipset-sdk:/system/lib64/platformsdk timeout -k 1 15 ./probe driver
 test ! -e /vendor/lib64/$vdi
 test \"\$before\" = \"\$(pidof camera_service)\"
@@ -34,3 +36,11 @@ grep -qx 'DRIVER_OK cameras=2 released=1' "$out/host.log"
 grep -qx 'callbacks=replaced released=2 unsolicited=0' "$out/host.log"
 grep -qx 'VDI_OK version=1 cameras=2 closed=1' "$out/host.log"
 grep -qx CLEAN "$out/host.log"
+if [[ $mode == synthetic ]]; then
+    grep -qx 'source=synthetic' "$out/host.log"
+    grep -qx 'bridge worker_reaped=1' "$out/host.log"
+    for id in 0 1; do
+        grep -qx "bridge queued=$id count=1 timestamp_ns=100000000$id returned=1" "$out/host.log"
+        grep -qx "bridge configured=$id stream=1 size=640x480 max=4 released=1" "$out/host.log"
+    done
+fi

@@ -23,7 +23,7 @@ if [[ ${HWL_CONFIGURE:-0} == 1 ]]; then
     extra=("$(dirname "$0")/hwl_power.cpp" "$dir/../stage/android.hardware.power-V1-ndk.so"
            "$dir/../stage/pixel-power-ext-V1-ndk.so")
 fi
-if [[ ${HWL_FRAME:-0} == 1 ]]; then
+if [[ ${HWL_FRAME:-0} == 1 || ${HWL_PREVIEW:-0} == 1 ]]; then
     extra+=("$(dirname "$0")/hwl_frame.cpp")
 fi
 "$bin/aarch64-linux-android35-clang++" -std=c++17 -Wall -Wextra -Werror -O2 -fno-exceptions -fno-rtti \

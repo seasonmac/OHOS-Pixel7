@@ -136,9 +136,25 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
 #ifdef HWL_CONFIGURE
             if (!result && req.op == 3) {
                 uint32_t limit = 0;
+#ifdef HWL_PREVIEW
+                PreviewRequest preview;
+                result = configure(hal, session, id, &limit, &preview);
+#else
                 result = configure(hal, session, id, &limit);
+#endif
                 if (!result && (limit > 8 || !panther::sendPacket({panther::magic, 3, id, limit}) ||
                     !panther::receive(req) || req.id != id || req.status)) result = 86;
+#ifdef HWL_PREVIEW
+                if (!result && req.op == 4) {
+                    bool sent = panther::producePreview(id, [&](int fd, uint64_t *timestamp) {
+                        int status = preview.capture(hal, session, id, preview.usage, preview.managed,
+                                                     limit, fd, timestamp);
+                        std::fprintf(stderr, "bridge transfer=%u rc=%d\n", id, status);
+                        return status == 0;
+                    });
+                    if (!sent || !panther::receive(req) || req.id != id || req.status) result = 88;
+                }
+#endif
             }
 #endif
             if (!result && req.op != 2) result = 87;
@@ -147,7 +163,7 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
 #endif
             if (session) {
                 destroy_session(session);
-#ifdef HWL_FRAME
+#if defined(HWL_FRAME) || defined(HWL_PREVIEW)
                 void *plugin = dlopen("/vendor/panther/hwl-allocator.so", RTLD_NOW | RTLD_NOLOAD);
                 auto finish = plugin ? reinterpret_cast<void (*)()>(dlsym(plugin, "camera_finish")) : nullptr;
                 if (finish) finish();

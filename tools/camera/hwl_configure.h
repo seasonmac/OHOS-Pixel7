@@ -37,7 +37,21 @@ static_assert(sizeof(PixelStream) == 80 && offsetof(PixelStream, usage) == 24 &&
 static_assert(sizeof(PixelConfig) == 56 && offsetof(PixelConfig, counter) == 40);
 static_assert(sizeof(PixelHalStream) == 80 && offsetof(PixelHalStream, max_buffers) == 24);
 
-static int configure(void *hal, void *session, unsigned camera, uint32_t *limit = nullptr)
+#ifdef HWL_PREVIEW
+#include "bridge/preview.h"
+struct PreviewRequest {
+    using Capture = int (*)(void *, void *, unsigned, uint64_t, bool, unsigned, int, uint64_t *);
+    Capture capture = nullptr;
+    uint64_t usage = 0;
+    bool managed = false;
+};
+#endif
+
+static int configure(void *hal, void *session, unsigned camera, uint32_t *limit = nullptr
+#ifdef HWL_PREVIEW
+    , PreviewRequest *request = nullptr
+#endif
+)
 {
     // Borrow one contiguous input range. Retain the vendor-owned response
     // until _exit instead of freeing its nested vectors via another runtime.
@@ -48,14 +62,20 @@ static int configure(void *hal, void *session, unsigned camera, uint32_t *limit 
     auto apply = reinterpret_cast<Configure>(dlsym(hal,
         "_ZN7android17google_camera_hal19CameraDeviceSession16ConfigureStreamsERKNS0_19StreamConfigurationEbPNS0_22ConfigureStreamsReturnE"));
     if (!apply) return 43;
-#ifdef HWL_FRAME
+#if defined(HWL_FRAME) || defined(HWL_PREVIEW)
     void *plugin = dlopen("/vendor/panther/hwl-allocator.so", RTLD_NOW | RTLD_NOLOAD);
     if (!plugin) return 72;
     using Attach = int (*)(void *, void *);
-    using Frame = int (*)(void *, void *, unsigned, uint64_t, bool, unsigned);
     auto attach = reinterpret_cast<Attach>(dlsym(plugin, "camera_callbacks"));
+#ifdef HWL_PREVIEW
+    if (!request || !attach) return 73;
+    request->capture = reinterpret_cast<PreviewRequest::Capture>(dlsym(plugin, "camera_preview"));
+    if (!request->capture) return 73;
+#else
+    using Frame = int (*)(void *, void *, unsigned, uint64_t, bool, unsigned);
     auto frame = reinterpret_cast<Frame>(dlsym(plugin, "camera_frame"));
     if (!attach || !frame) return 73;
+#endif
     int status = attach(hal, session);
     if (status) return status;
 #endif
@@ -84,6 +104,10 @@ static int configure(void *hal, void *session, unsigned camera, uint32_t *limit 
                  static_cast<unsigned long long>(s.consumer));
     if (s.id != stream.id || !s.max_buffers || s.format != stream.format) return 45;
     if (limit) *limit = s.max_buffers;
+#ifdef HWL_PREVIEW
+    request->usage = s.producer | s.consumer | stream.usage;
+    request->managed = s.managed;
+#endif
 #ifdef HWL_FRAME
     return frame(hal, session, camera, s.producer | s.consumer | stream.usage, s.managed, s.max_buffers);
 #else

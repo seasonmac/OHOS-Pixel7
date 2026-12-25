@@ -1,4 +1,4 @@
-// CP2A arm64 single preview request. No pixel mapping or storage.
+// CP2A arm64 single request. Only camera_preview maps the result into a sealed-size memfd.
 #include <__config_site>
 #undef _LIBCPP_ABI_NAMESPACE
 #define _LIBCPP_ABI_NAMESPACE __1
@@ -13,6 +13,8 @@
 #include <unordered_map>
 #include <vector>
 #include <dlfcn.h>
+#include <sys/mman.h>
+#include "nv12_fd.h"
 
 namespace {
 struct Fence { int version, fds, ints, fd; };
@@ -68,7 +70,8 @@ struct Callbacks {
 static_assert(sizeof(Callbacks) == 7 * 48 && sizeof(Request) == 136 && sizeof(Result) == 96);
 static_assert(sizeof(Buffer) == 48 && sizeof(Notice) == 56 && sizeof(Granted) == 40);
 struct State {
-    std::atomic<bool> error{false}, ready{false};
+    std::atomic<bool> error{false}, ready{false}, started{false};
+    std::atomic<unsigned> output{0};
     std::atomic<unsigned> available{0}, issued{0}, returned_mask{0};
     std::atomic<uint64_t> timestamp{0};
     static constexpr unsigned limit = 8;
@@ -80,16 +83,21 @@ struct State {
     bool reclaim(const Buffer &buffer) {
         if (buffer.stream != 0 || !buffer.id || buffer.id > issued || buffer.id > limit) return false;
         unsigned bit = 1u << (buffer.id - 1);
-        if (returned_mask.fetch_or(bit) & bit) return false;
-        if (!buffer.release) return true;
-        if (buffer.release->fds != 1 || buffer.release->ints != 0) return false;
-        pollfd fd{buffer.release->fd, POLLIN, 0};
-        return fd.fd >= 0 && poll(&fd, 1, 850) == 1 && (fd.revents & POLLIN);
+        if (buffer.release) {
+            if (buffer.release->fds != 1 || buffer.release->ints != 0) return false;
+            pollfd fd{buffer.release->fd, POLLIN, 0};
+            if (fd.fd < 0 || poll(&fd, 1, 850) != 1 || fd.revents != POLLIN) return false;
+        }
+        return !(returned_mask.fetch_or(bit) & bit);
     }
     void returned(const Result *result) {
         if (!result || result->frame != 1) { error = true; return; }
         for (const auto &out : result->outputs) {
-            if (out.status || !reclaim(out) || ready.exchange(true)) error = true;
+            if (!reclaim(out) || out.status || output.exchange(static_cast<unsigned>(out.id))) {
+                error = true;
+            } else {
+                ready = true;
+            }
         }
     }
     void notified(const Notice &n) {
@@ -160,7 +168,8 @@ extern "C" void camera_finish()
     state.reset();
 }
 
-extern "C" int camera_frame(void *hal, void *session, unsigned id, uint64_t usage, bool managed, unsigned maximum)
+static int capture(void *hal, void *session, unsigned id, uint64_t usage, bool managed, unsigned maximum,
+    uint8_t *destination, uint64_t *timestamp)
 {
     using Defaults = int (*)(void *, int, Meta *);
     using Submit = int (*)(void *, const std::vector<Request> &, uint32_t *);
@@ -178,6 +187,7 @@ extern "C" int camera_frame(void *hal, void *session, unsigned id, uint64_t usag
     auto allocate = reinterpret_cast<Allocate>(dlsym(native, "AHardwareBuffer_allocate"));
     auto handle = reinterpret_cast<Handle>(dlsym(native, "AHardwareBuffer_getNativeHandle"));
     auto s = state;
+    if (s->started.exchange(true)) return 74;
     s->release = reinterpret_cast<decltype(s->release)>(dlsym(native, "AHardwareBuffer_release"));
     if (!allocate || !handle || !s->release || (usage & AHARDWAREBUFFER_USAGE_PROTECTED_CONTENT)) return 67;
     AHardwareBuffer_Desc desc{};
@@ -213,11 +223,50 @@ extern "C" int camera_frame(void *hal, void *session, unsigned id, uint64_t usag
         for (int i = 0; i < 250 && !s->error && !(s->timestamp && s->ready); ++i) usleep(10000);
     }
     int flushed = flush(session);
+    if (destination && !rc && accepted == 1 && !flushed) {
+        for (int i = 0; i < 100 && !s->error && s->returned_mask != (1u << s->issued) - 1; ++i) usleep(10000);
+    }
     std::fprintf(stderr, "hwl pool id=%u capacity=%u issued=%u returned_mask=%u\n", id, count,
                  s->issued.load(), s->returned_mask.load());
     bool ok = !rc && accepted == 1 && !flushed && !s->error && s->timestamp && s->ready;
     std::fprintf(stderr, "hwl frame id=%u count=%d timestamp_ns=%llu ready=%d error=%d flush=%d\n",
                  id, ok, static_cast<unsigned long long>(s->timestamp.load()), s->ready.load(),
                  s->error.load(), flushed);
-    return ok ? 0 : 71;
+    if (!ok) return 71;
+    if (!destination) return 0;
+    const unsigned result = s->output.load();
+    const unsigned issued = s->issued.load();
+    if (!result || result > issued || issued > count || s->returned_mask != (1u << issued) - 1) return 75;
+    auto lock = reinterpret_cast<decltype(&AHardwareBuffer_lockPlanes)>(dlsym(native, "AHardwareBuffer_lockPlanes"));
+    auto unlock = reinterpret_cast<decltype(&AHardwareBuffer_unlock)>(dlsym(native, "AHardwareBuffer_unlock"));
+    auto *buffer = s->memory[result - 1];
+    AHardwareBuffer_Planes planes{};
+    if (!lock || !unlock || !buffer ||
+        lock(buffer, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, nullptr, &planes) != 0) return 76;
+    bool copied = nv12::pack(planes, destination, nv12::size);
+    // A null fence requests synchronous unlock.
+    if (unlock(buffer, nullptr) || !copied || s->error) return 77;
+    *timestamp = s->timestamp.load();
+    return 0;
+}
+
+extern "C" int camera_frame(void *hal, void *session, unsigned id, uint64_t usage, bool managed, unsigned maximum)
+{
+    return capture(hal, session, id, usage, managed, maximum, nullptr, nullptr);
+}
+
+extern "C" int camera_preview(void *hal, void *session, unsigned id, uint64_t usage, bool managed,
+    unsigned maximum, int fd, uint64_t *timestamp)
+{
+    if (!timestamp) return 78;
+    *timestamp = 0;
+    if (!hal || !session || id > 1 || !nv12::validTarget(fd)) return 78;
+    void *map = mmap(nullptr, nv12::size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (map == MAP_FAILED) return 79;
+    uint64_t shutter = 0;
+    int rc = capture(hal, session, id, usage, managed, maximum, static_cast<uint8_t *>(map), &shutter);
+    if (rc) memset(map, 0, nv12::size);
+    if (munmap(map, nv12::size)) return 79;
+    if (!rc) *timestamp = shutter;
+    return rc;
 }

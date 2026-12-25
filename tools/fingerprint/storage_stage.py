@@ -42,9 +42,11 @@ def select(files, mode):
         raise ValueError('TA mismatch')
     blobs = {}
     roots = (GOODIX, 'linker64') if mode == 'goodix' else (*START, 'linker64')
+    if mode == 'display':
+        roots = ('libgf_hal.so', 'linker64')
     if mode in ('version', 'init'):
         roots += ('libgf_hal.so',)
-    groups = ('storage', 'goodix') if mode in ('goodix', 'version', 'init') else ('storage',)
+    groups = ('storage', 'goodix') if mode in ('goodix', 'version', 'init', 'display') else ('storage',)
     pending = list(roots)
     while pending:
         name = pending.pop()
@@ -68,7 +70,10 @@ def select(files, mode):
 
 def pack(root, work, mode):
     blobs = select(verify(root), mode)
-    if mode == 'goodix':
+    if mode == 'display':
+        for name in ('fp-display', 'goodix-display'):
+            blobs[name] = (work/name).read_bytes()
+    elif mode == 'goodix':
         blobs['load-private'] = (work/'load-private').read_bytes()
     else:
         blobs['storage-bridge.so'] = (work/'storage-bridge.so').read_bytes()
@@ -94,5 +99,5 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
     parser.add_argument('work', type=Path)
-    parser.add_argument('mode', choices=('deps', 'storage', 'app', 'goodix', 'version', 'init'))
+    parser.add_argument('mode', choices=('deps', 'storage', 'app', 'goodix', 'version', 'init', 'display'))
     pack(**vars(parser.parse_args()))

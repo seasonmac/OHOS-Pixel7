@@ -19,7 +19,7 @@ static int bind_init_file(const char *src, int device)
     return 0;
 }
 
-static void run_isolated_init(void)
+static void run_isolated_client(int display_only)
 {
     alarm(25);
     // A new tmpfs hides the parent's private persist mount. Expose no block
@@ -40,8 +40,9 @@ static void run_isolated_init(void)
     if (mount(".","/mnt/bin",NULL,MS_BIND,NULL) ||
         mount(NULL,"/mnt/bin",NULL,MS_BIND|MS_REMOUNT|MS_RDONLY|MS_NODEV|MS_NOSUID,NULL))
         _exit(112);
-    if (bind_init_file("/dev/null",1) || bind_init_file("/dev/goodix_fp",1) ||
-        bind_init_file("/dev/trusty-ipc-dev0",1) || bind_init_file("/dev/dma_heap/system",1))
+    if (bind_init_file("/dev/null",1)) _exit(113);
+    if (!display_only && (bind_init_file("/dev/goodix_fp",1) ||
+        bind_init_file("/dev/trusty-ipc-dev0",1) || bind_init_file("/dev/dma_heap/system",1)))
         _exit(113);
     // DevCdtInfo reads these five public 32-bit board descriptors. Never
     // bind the whole chosen/plat directory or expose manufacturing data.
@@ -64,10 +65,15 @@ static void run_isolated_init(void)
     if (nullfd < 4 || dup2(nullfd,0) < 0 || dup2(nullfd,1) < 0 ||
         dup2(nullfd,2) < 0 || close(nullfd)) _exit(117);
     gid_t extra[] = {0};
-    if (setgroups(1,extra) || setgid(1000) || setuid(1000) ||
+    if (setgroups(display_only ? 0 : 1,extra) || setgid(1000) || setuid(1000) ||
         prctl(PR_SET_PDEATHSIG,SIGTERM) || getppid() == 1) _exit(118);
-    char *const args[] = {"/bin/linker64", "/bin/goodix-init", NULL};
-    char *const env[] = {"LD_LIBRARY_PATH=/bin", "LD_PRELOAD=/bin/absent-binder.so", NULL};
+    char *const args[] = {"/bin/linker64", display_only ? "/bin/goodix-display" : "/bin/goodix-init", NULL};
+    char *const env[] = {"LD_LIBRARY_PATH=/bin", display_only ? NULL : "LD_PRELOAD=/bin/absent-binder.so", NULL};
     execve(args[0],args,env);
     _exit(119);
+}
+
+static inline void run_isolated_init(void)
+{
+    run_isolated_client(0);
 }

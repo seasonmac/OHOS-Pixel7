@@ -251,3 +251,15 @@ CP3A 的 DataSynchronizer::injectMtCali 路径会尝试读写生产校准分区�
 新探针在原有 init 完成后仅追加 getDisplayType 查询。主机 `tools/fingerprint/static_config.py` 在会话清理后校验原厂 ELF 摘要，根据 `live.log` 中实际返回的唯一 `hal_display_type` 解析跳转表及常量，非 Panther 分支报错。结果单独保存为 `static_config.log`。不直接调用 GoodixFingerprintEngine::getSensorLocation，因为它会通过 getConfig 进入可能调用 FpsTouchHandler::Configure 的分支。静态结果不能代替 Android Binder getSensorProps 回包或实测光斑。
 
 在 jsvm03（启动 1b621a10）上复测，原厂板级标识为 platform=3、product=4、stage=6、major=1、minor=0。再次加载 g7.app 后，隔离初始化返回 hal_init=0 ready=1，原厂 getDisplayType 返回 7，析构和恢复检查均通过。主机依据真机返回值从 CP3A 校验过的配置中解析到 static_config display_type=7 x=540 y=1713 radius_px=100。这是所选配置的参数，未验证面板实际光斑。
+
+### OHOS 独立读取 Goodix 显示类型
+
+`bash tools/fingerprint/build-display.sh out/trio2 out/trio2/display-work` 仅在主机构建，需要 CP3A 提取目录及本次 OHOS 构建生成的 `v2_0/fingerprint_auth_types.h`。可通过 FP_HDI_GEN 指定包含 v2_0 的目录。脚本核对两者的摘要，输出到新目录。归档沿用 `storage.tar` 文件名，内容仅包含 fp-display、goodix-display、原厂 linker64 和 libgf_hal.so 的依赖闭包及清单，不含 g7.app、存储代理、Android 指纹服务和内核模块。
+
+OHOS 父进程 fp-display 在私有目录中启动一次性隔离子进程。子进程只能访问只读库目录、板级标识、面板名和 /dev/null，唯一导入的 Goodix 方法是 getDisplayType。父进程要求子进程正常退出，并通过私有 SOCK_SEQPACKET 套接字恰好收到一个 32 位选择器。仅当选择器与已核对的 Panther 分支匹配时才使用从同版 ELF 提取的静态几何配置。进程不会初始化芯片或启动 TA。
+
+- `drivers/interface/fingerprint_auth/v2_0/FingerprintAuthTypes.idl` 定义 SENSOR_INFO=5，输出为 Property.sensorInfo 字符串。`base/useriam/fingerprint_auth/services/src/fingerprint_auth_all_in_one_executor_hdi.cpp:269,386` 与 `user_auth_framework/frameworks/native/executors/src/framework/framework_executor_callback.cpp:60–62` 将它映射到 ATTR_SENSOR_INFO。
+- `applications/standard/auth_widget/entry/src/main/ets/common/vm/Constants.ts:141` 定义 FingerPosition。`common/components/FullScreen.ets:155–159,179–180,198,765` 接受 UNDER_SCREEN_SENSOR，解析 JSON 字符串并用位置千分比计算显示位置。原生竖屏下保留数值 500、713.75 和半径 100 px，区别于照明命令所用的整数千分比。尚未验证小组件实际布局。
+- `tools/fingerprint/display_property.h` 使用真实生成的 HDI 类型，仅允许单独请求 SENSOR_INFO，不接收用户或模板参数。未调用 `user_auth_framework/services/ipc/src/user_auth_service.cpp:397–402` 的 GetPropertyHelper，因为该入口即使只请求 SENSOR_INFO 也尝试获取用户模板标识。本次没有注册执行器，不能据此认定系统认证服务已可用。
+
+jsvm03 的独立读取已在真机通过。隔离子进程返回 hal_display_type=7，OHOS 父进程生成 UNDER_SCREEN_SENSOR，横纵坐标千分比 500.0、713.75，半径 100 px。退出后 goodixfp 引用为 0，临时目录已清除。此路径不打开指纹设备，也不加载可信应用。

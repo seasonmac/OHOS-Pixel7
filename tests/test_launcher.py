@@ -1,3 +1,5 @@
+from pathlib import Path
+import subprocess
 import unittest
 
 from tools.graphics.launcher import intervals, parse, summary
@@ -17,6 +19,17 @@ def fixture():
 
 
 class LauncherTest(unittest.TestCase):
+    def test_fresh_boot_event_filter(self):
+        source = (Path(__file__).resolve().parents[1] / 'tools/graphics/launcher-device.sh').read_text()
+        script = source.split("sed -nE 's/^< ", 1)[1].split("' ", 1)[0]
+        sample = ('<   206.432914>         TE_INTERRUPT\tte cnt(8854)\n'
+                  '<    17.123456>  PREPARE_FB private-payload\n'
+                  '< 12345.456789>  DECON_FRAMEDONE\n'
+                  '<  1234.678901>  PLANE_UPDATE private-payload\n')
+        rows = subprocess.check_output(['sed', '-nE', 's/^< ' + script], input=sample, text=True)
+        self.assertEqual(rows.splitlines(), ['< 206.432914>         TE_INTERRUPT\tte cnt(8854)',
+                                             '< 17.123456>  PREPARE_FB', '< 12345.456789>  DECON_FRAMEDONE'])
+
     def test_window_deduplication(self):
         values = [0, 550000, 550000, 1250000, 1300000]
         self.assertEqual(intervals(reversed(values), 0), [700000])

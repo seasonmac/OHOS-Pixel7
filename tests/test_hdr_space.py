@@ -13,9 +13,12 @@ class HdrSpaceTest(unittest.TestCase):
         base = ['extensions space=1 metadata=1', 'metadata called',
                 'frame=0 space=1000104010 expected=4 native=30 rc=0',
                 'frame=480 space=1000104010 expected=4 native=30 rc=0']
-        last = 'last fmt=34 space=30 colorRc=0 type=0 typeRc=0 bytes=32 staticRc=0'
+        last = 'last fmt=34 space=30 colorRc=0 type=0 typeRc=0 bytes=48 staticRc=0 match=1'
         self.assertEqual(metadata(base+[last], 'hlg', False), (True, True))
         self.assertEqual(metadata(base+[last.replace('type=0', 'type=1')], 'hlg', False), (True, False))
+        for bad in (last.replace('bytes=48', 'bytes=32'), last.replace(' match=1', ''),
+                    last.replace('match=1', 'match=0')):
+            self.assertEqual(metadata(base+[bad], 'hlg', False), (True, False))
         missing = 'last fmt=34 space=0 colorRc=50002000 type=-1 typeRc=50002000 bytes=0 staticRc=50002000'
         self.assertEqual(metadata(base+[missing], 'hlg', False), (False, False))
         with self.assertRaises(ValueError):

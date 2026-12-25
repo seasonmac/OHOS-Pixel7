@@ -6,9 +6,9 @@ from statistics import median
 import subprocess
 
 if __package__:
-    from .check import need, resume, times, wake_states
+    from .check import need, resume, stats, times, wake_states
 else:
-    from check import need, resume, times, wake_states
+    from check import need, resume, stats, times, wake_states
 
 # VkColorSpaceKHR, OH_NativeBuffer_ColorSpace full and display aliases, metadata type.
 SPACES = {'sdr': (0, 11, 25, None), 'pq': (1000104008, 5, 31, 1), 'hlg': (1000104010, 4, 30, 0)}
@@ -26,13 +26,13 @@ def metadata(lines, mode, wake):
         need(line in [f'frame={frame} space={vk} expected={full} native={x} rc=0'
                       for x in (full, display)], 'window color space')
     last, = [line for line in lines if line.startswith('last ')]
-    result = re.fullmatch(r'last fmt=34 space=(\d+) colorRc=(\d+) type=(-?\d+) typeRc=(\d+) bytes=(\d+) staticRc=(\d+)', last)
+    result = re.fullmatch(r'last fmt=34 space=(\d+) colorRc=(\d+) type=(-?\d+) typeRc=(\d+) bytes=(\d+) staticRc=(\d+)(?: match=([01]))?', last)
     need(result, 'no final 10-bit buffer')
-    space, color_rc, typ, type_rc, size, static_rc = map(int, result.groups())
+    space, color_rc, typ, type_rc, size, static_rc = map(int, result.groups("0")[:6])
     color_ok = color_rc == 0 and space in (full, display)
     if kind is None:
         return color_ok, None
-    return color_ok, type_rc == static_rc == 0 and typ == kind and size > 0
+    return color_ok, type_rc == static_rc == 0 and typ == kind and size == 48 and result[7] == "1"
 
 
 def inspect(path, mode, wake):
@@ -40,10 +40,15 @@ def inspect(path, mode, wake):
     pid, = re.findall(r'^pid=(\d+)$', raw, re.M)
     if wake:
         wake_states(raw)
-        timeline, _ = resume(raw, 64)
+        timeline, restored = resume(raw, 64)
     else:
-        timeline = raw
-    times(timeline, 64)
+        timeline, restored = raw, None
+    _, first, groups = times(timeline, 64)
+    rss, = re.findall(r'^VmRSS:\s+(\d+) kB$', raw, re.M)
+    vsync = stats(groups[1])
+    print(path.name, 'render_first_us', first, 'resume_show_to_first_ms', restored,
+          'rss_kib', rss, 'vsync_p95_us', vsync['p95_us'],
+          'over_25ms', f"{vsync['long_25ms']}/{vsync['n']}")
     logs = re.findall(r'^\S+\s+\S+\s+' + pid + r'\s+\d+ I A01200/DevHDR: (.+)$', raw, re.M)
     caps, = [s for s in logs if s.startswith('display formats=')]
     color, hdr = metadata(logs, mode, wake)

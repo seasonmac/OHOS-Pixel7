@@ -24,7 +24,13 @@ if [[ "$mode" != steady ]]; then
     interrupt='sleep '"$delay"'
 p=$(pidof org.panther.devprobe)
 test -n "$p" || exit 1
-hilog -x -P "$p" -T DevLife |grep -q "frame=121" || exit 1
+tries=0
+until hilog -x -P "$p" -T DevLife |grep -q "frame=121$"; do
+    tries=$((tries+1))
+    test "$tries" -le 12 && test "$(pidof org.panther.devprobe)" = "$p" || exit 1
+    sleep 0.2
+done
+if hilog -x -P "$p" -T DevPresent |grep -q "presented=480"; then exit 1; fi
 w=$(hidumper -s WindowManagerService -a "-a")
 id=$(echo "$w" |grep -E "^devprobe0 +0 +$p " |sed -E "s/^devprobe0 +0 +[0-9]+ +([0-9]+) .*/\\1/")
 test -n "$id" && echo "$w"|grep -qx "Focus window: $id" || exit 1
@@ -50,7 +56,14 @@ aa start -b org.panther.devprobe -a EntryAbility --ps probe present'
 fi
 phone 'aa force-stop org.panther.devprobe; power-shell wakeup; sleep 1; cat /proc/sys/kernel/random/boot_id; aa start -b org.panther.devprobe -a EntryAbility --ps probe present --ps pixelFormat '"$format$space"'
 '"$interrupt"'
-sleep 9; p=$(pidof org.panther.devprobe); echo pid=$p; test -n "$p" || exit 1; grep VmRSS /proc/$p/status; hilog -x -P "$p" -T DevPresent,DevProbe,DevLife,DevFormat,DevHDR' > "$out/render.log"
+sleep 9; p=$(pidof org.panther.devprobe); echo pid=$p; test -n "$p" || exit 1
+tries=0
+until hilog -x -P "$p" -T DevPresent |grep -q "presented=480"; do
+    tries=$((tries+1))
+    test "$tries" -le 12 && test "$(pidof org.panther.devprobe)" = "$p" || exit 1
+    sleep 0.25
+done
+grep VmRSS /proc/$p/status; hilog -x -P "$p" -T DevPresent,DevProbe,DevLife,DevFormat,DevHDR' > "$out/render.log"
 tail -4 "$out/render.log"
 if [[ "$mode" == wake ]]; then
     test "$(grep -c 'Current State: AWAKE' "$out/render.log")" = 2

@@ -107,7 +107,9 @@ for i in 1 2 3 4 5 6; do
         sleep 0.20
         # Keep only event names, timestamps and TE counters. PREPARE_FB has
         # buffer identifiers in its payload, which must stay on the device.
-        sed -nE '/^< [0-9.]+> +TE_INTERRUPT/p
+        # Kernel timestamps are space-padded on freshly booted devices.
+        sed -nE 's/^< +([0-9]+[.][0-9]{6}>)/< \1/
+            /^< [0-9.]+> +TE_INTERRUPT/p
             s/^(< [0-9.]+> +)(PREPARE_FB|ATOMIC_COMMIT|ATOMIC_BEGIN|ATOMIC_FLUSH|DECON_FRAMESTART|DECON_FRAMEDONE|DSIM_FRAMEDONE).*/\1\2/p' \
             "$d/event" |tail -320
     done

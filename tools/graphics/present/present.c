@@ -31,9 +31,16 @@ void logLastBuffer(OHNativeWindow *window);
 #define NEED(x) CHECK(!(x))
 #define S(x) .sType = VK_STRUCTURE_TYPE_##x
 #define LIMIT 16
+#if QUEUE_PROBE
+int inspectFrame(unsigned frame);
+static int queueResult;
+#else
 static pthread_t thread;
+#endif
 static atomic_bool stop;
+#if !QUEUE_PROBE
 static bool running;
+#endif
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t finished = PTHREAD_COND_INITIALIZER;
 static sem_t tick;
@@ -314,8 +321,10 @@ static void *render(void *unused) {
   CHECK(vkCreateFence(d, &fc, NULL, &fence));
   CHECK(sem_init(&tick, 0, 0));
   initialized = true;
+#if !QUEUE_PROBE
   vs = OH_NativeVSync_Create("DevPresent", 10);
   NEED(vs);
+#endif
 #if AV_CLOCK
   CHECK(prepareClock(&audio));
 #endif
@@ -446,6 +455,14 @@ static void *render(void *unused) {
       OH_LOG_Print(LOG_APP, LOG_INFO, 0x1200, "DevLife", "frame=%{public}u", j + 1);
     CHECK(vkWaitForFences(d, 1, &fence, VK_TRUE, 2000000000ULL));
     CHECK(vkResetFences(d, 1, &fence));
+#if QUEUE_PROBE
+    CHECK(vkQueueWaitIdle(queue));
+    CHECK(inspectFrame(j));
+    if (j == 31) {
+      queueResult = 0;
+      goto done;
+    }
+#endif
   }
   CHECK(vkQueueWaitIdle(queue));
 #if HDR_PROBE
@@ -521,6 +538,19 @@ done:
   return NULL;
 }
 
+#if QUEUE_PROBE
+int presentQueue(OHNativeWindow *window, int hlg) {
+  target.window = window;
+  target.width = 1080;
+  target.height = 2292;
+  target.format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+  target.space = hlg ? VK_COLOR_SPACE_HDR10_HLG_EXT : VK_COLOR_SPACE_HDR10_ST2084_EXT;
+  target.ramp = 1;
+  queueResult = 1;
+  render(NULL);
+  return queueResult;
+}
+#else
 static void destroy(OH_NativeXComponent *c, void *w) {
   (void)c;
   (void)w;
@@ -605,3 +635,4 @@ static napi_module module = {
 __attribute__((constructor)) static void registerModule(void) {
   napi_module_register(&module);
 }
+#endif

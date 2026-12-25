@@ -4,6 +4,7 @@
 #include <native_window/external_window.h>
 #include <cstring>
 #include <unistd.h>
+#include "hdr_payload.h"
 
 extern "C" void logLastBuffer(OHNativeWindow *window)
 {
@@ -31,10 +32,12 @@ extern "C" void logLastBuffer(OHNativeWindow *window)
         data = nullptr;
         size = 0;
         int staticRc = OH_NativeBuffer_GetMetadataValue(buffer, OH_HDR_STATIC_METADATA, &size, &data);
+        bool matches = !staticRc && data && size == sizeof(payload) &&
+            !std::memcmp(data, &payload, sizeof(payload));
         delete[] data;
         OH_LOG_Print(LOG_APP, LOG_INFO, 0x1200, "DevHDR",
-            "last fmt=%{public}d space=%{public}d colorRc=%{public}d type=%{public}d typeRc=%{public}d bytes=%{public}d staticRc=%{public}d",
-            cfg.format, space, colorRc, type, typeRc, size, staticRc);
+            "last fmt=%{public}d space=%{public}d colorRc=%{public}d type=%{public}d typeRc=%{public}d bytes=%{public}d staticRc=%{public}d match=%{public}d",
+            cfg.format, space, colorRc, type, typeRc, size, staticRc, matches);
     }
     if (last) OH_NativeWindow_NativeObjectUnreference(last);
 }

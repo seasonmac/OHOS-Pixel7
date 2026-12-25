@@ -239,3 +239,22 @@ bash tools/video/wake.sh "$serial" out/video-wake-repeat
 python3 tools/video/check_wake.py out/video-wake-repeat
 hdc -t "$serial" uninstall org.panther.devprobe
 ```
+
+### hevc01 离线增量镜像
+
+2026-12-25，以 bus01 为基线，复用已在实际 ArkUI 上屏通过的 cfi4 库。仅替换 /system/lib64/libfcodec.z.so，未集成其他待测候选。保留属主 0:0、模式 0644 和 system_lib_file 标签。这里使用已编译产物，脚本要求原库与候选分别精确匹配 bbd61bf5 和 51e30e07 开头的完整 SHA-256。更换构建产物需要重新验证。
+
+```bash
+export PATH="/usr/local/opt/e2fsprogs/sbin:/usr/local/opt/e2fsprogs/bin:$PATH"
+python3 scripts/hevc_incremental.py out/p1-peripherals/bus01 out/p1-rs/stock/lp.bin \
+    out/p1-kernel/link02 out/p2-fcodec/cfi4/libfcodec.z.so out/p2-fcodec/hevc01
+```
+
+输出需使用新目录。构建检查源镜像、内核与含相机、指纹、GNSS、NFC 在内的驱动，执行文件系统检查，回读 sparse super 内各逻辑分区并对照分区镜像。独立重算 6 份输出 SHA-256 均与 SHA256SUMS 相同，再次从 system.img 提取库得到 51e30e076379508a4ab2a6b377cacb3de0bbcd4aab9c0661c2cec2006f6b6cb1。
+
+| 文件 | SHA-256 |
+|---|---|
+| system.img | 98d77ce6f49f4bfcf86f731fdd3aec34be8834a93d71ea10ad136d913ac132cd |
+| super.img | 20bd82f4e380db9ff58d1ea896ec872a426685dda8057b6dd471322fc83c6618 |
+
+vendor、init_boot、system_dlkm、vendor_dlkm 与 bus01 的哈希均相同。产物位于本机 out/p2-fcodec/hevc01，hevc.json 记录 device_tested=false。未刷写，尚需验证启动、HDC、重启前后服务可见库、ArkUI HEVC 及 AVC 播放。

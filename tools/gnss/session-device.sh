@@ -24,7 +24,7 @@ spi=/sys/bus/spi/devices/spi5.0
 priority=LOG_ERROR
 if test "$diag" = 1; then
     echo GNSS_DIAG=1
-    priority=LOG_INFO
+    priority=LOG_DEBUG
     phase=before
     receiver_snapshot
 fi

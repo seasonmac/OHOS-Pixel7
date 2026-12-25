@@ -134,3 +134,5 @@ GNSS_DIAG=1 GNSS_ADAPTER=1 bash tools/gnss/session.sh "$serial" out/cp2a 25
 正式路径测试使用 installed 版本。runner 在私有挂载命名空间内将工作目录绑定至 /vendor/bin/panther_gnss，进程退出后真机系统目录不变。60 秒实测收到 59 次空星表，中断增量 935，未定位。另一次无硬件检查先通过系统 getter 加载库，再与绝对路径打开的接口表对比，得到 adapter_loader=system table_size=96。测试环境是否有开阔天空尚未确认。量产路径还需要将厂商库和工作进程纳入镜像，为服务接入启动、停止和故障回收。
 
 后续 15 秒诊断在无预加载的系统 getter 路径上复测，收到 14 次空星表，中断增加 464。固定事件确认 gpsd 选择主机测量引擎，向芯片发出 ASIC、时钟、LNA、射频模式与类型设置请求，lhd 报告 PPS 引脚复用。请求不代表射频配置生效，当前不能区分环境遮挡、射频问题及引擎参数差异。诊断过滤器丢弃原始日志参数。
+
+诊断模式将厂商日志优先级提高至 LOG_DEBUG 后，20 秒内确认 rx_engine_loaded 及 rx_me_request。未输出厂商日志正文。19 次星表仍为空，测量引擎加载完成不能作为射频接收正常的证据。

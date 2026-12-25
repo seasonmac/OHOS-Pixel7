@@ -1,5 +1,17 @@
 # Pixel 7 外设状态与 ST21NFC 驱动
 
+## fth-pps01 真机阶段结果
+
+2026-12-25，OpenHarmony 7.0.0.39，6.1.162。以下为隔离环境下的实测，尚未将厂商用户态组件装入常驻系统。
+
+| 功能 | 真机已验证 | 应用验收和阻塞 |
+|---|---|---|
+| [指纹](fingerprint.md) | CP3A 对应 Trusty，存储服务两种就绪通知、g7.app 加载、Goodix 版本 V26.02.01.86、HAL 初始化与释放均成功 | 未录入或认证。需打通 Android HardwareAuthToken 与 OHOS 可信执行器两侧的原厂接口 |
+| [相机](camera-hdi.md) | CP2A、独立 Binder 环境、Mali、Janeiro、GXP，原厂 HAL 创建后摄 0 和前摄 1，读取 134 和 110 组输出配置，释放成功 | 未向系统相机 HDI 注册，未验证预览、拍照或录像 |
+| [GNSS](gnss.md) | CP2A 正式固件握手、OHOS 厂商表解析、启动、回调及恢复待机均通过 | 60 秒收到 59 次空星表，0 次有效定位。未验证开阔天空条件，无蜂窝辅助 |
+
+## fence01 历史基线
+
 2026-12-25，panther，OpenHarmony 7.0.0.39，6.1.162，fence01，启动 bde5e630。原始记录在本机 out/p1-peripherals。普通 debug HAP 使用 SDK 23，只声明 ACCESS_BIOMETRIC 和 GET_NETWORK_INFO。未请求定位、指纹录入、读卡、通信或修改无线电状态。三次独立冷启动返回值一致。测试后卸载 HAP 并恢复息屏。
 
 | 项目 | 系统声明和 API 结果 | 底层与后续验证 |

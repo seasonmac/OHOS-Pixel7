@@ -60,3 +60,32 @@ class HwlTest(unittest.TestCase):
         for old in ('binder=private', 'manager=absent', 'protocol=8', 'bound=0'):
             with self.assertRaises(ValueError):
                 check(log.replace(old, 'wrong'), True, True, True)
+
+    def test_mali_ids(self):
+        log = LOG.replace('hwl isolated uid=65534 binder=absent configs=0',
+                          'hwl lwis idle=24 bound=24\n'
+                          'hwl binderfs private=1 protocol=8 manager=absent\n'
+                          'hwl mali private=1 node=10:105 access=rw\n'
+                          'hwl isolated uid=65534 binder=private configs=1').replace(
+                              'RESTORED', 'hwl lwis idle=24 bound=0\nRESTORED').replace(
+                              'hwl exit=0', 'hwl ids rc=0 count=2\nhwl id index=0 value=0\n'
+                              'hwl id index=1 value=1\nhwl exit=0')
+        check(log, True, True, True, True)
+        for old, new in [('rc=0', 'rc=1'), ('count=2', 'count=0'), ('count=2', 'count=1'),
+                         ('value=1', 'value=0'), ('index=0', 'index=1'), ('node=10:105', 'missing'),
+                         ('value=1', 'value=4294967296'), ('value=0', 'value=-1')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                check(log.replace(old, new), True, True, True, True)
+        full = log.replace('hwl lwis idle=24 bound=24',
+                           'hwl Janeiro bound\nhwl GXP bound\nhwl lwis idle=24 bound=24\n'
+                           'hwl edgetpu class=janeiro private=1 dev=490:0\n'
+                           'hwl gxp class=gxp private=1 dev=489:0').replace(
+                               'hwl create begin', 'hwl create begin\nhwl path open errno=0 /dev/gxp\n'
+                               'hwl property persist.vendor.camera.segmenter.enable_dsp=false\n'
+                               'Rectiface creates CL segmenter.').replace(
+                                   'RESTORED', 'hwl firmware path restored\nREBOOT_REQUIRED')
+        check(full, True, True, True, True, True, True, True)
+        for missing in ('GXP bound', 'class=gxp', 'errno=0', 'enable_dsp=false',
+                        'CL segmenter.', 'firmware path restored', 'REBOOT_REQUIRED', 'value=1'):
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                check(full.replace(missing, 'absent'), True, True, True, True, True, True, True)

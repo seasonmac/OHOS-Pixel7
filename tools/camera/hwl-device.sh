@@ -26,13 +26,37 @@ if test -f ../offline-sensor.so; then
     cp ../offline-sensor.so vendor/panther/
 fi
 chmod 755 . vendor vendor/panther
+if test -f ../hwl-edge.tar; then
+    tar xf ../hwl-edge.tar
+    test -f vendor/panther/libgxp.so
+    test -f vendor/panther/libedgetpu_util.so
+fi
 chmod 644 vendor/panther/*.so
+if [ "$mode" = --mali ] || [ "$mode" = --janeiro ]; then
+    test "$(cat /sys/class/misc/mali0/dev)" = 10:105
+    sha256sum vendor/panther/libGLES_mali.so | grep '^4bb1d10720a01cdd6f3a623a7b8dbe7506cc34e0ace80cd35d56430f268a80d4 '
+    ln -s libGLES_mali.so vendor/panther/libOpenCL.so
+    mkdir -p vendor/lib64/egl system/lib64
+    chmod 755 vendor/lib64 vendor/lib64/egl system system/lib64
+    ln -s ../../panther/libGLES_mali.so vendor/lib64/egl/libGLES_mali.so
+    for lib in libEGL.so libGLESv2.so libGLESv1_CM.so; do
+        if [ -f "vendor/panther/$lib" ]; then
+            ln -s "../../vendor/panther/$lib" "system/lib64/$lib"
+        fi
+    done
+fi
 chmod 700 ../hwl
 if [ -n "$mode" ]; then
     test -d /sys/module/lwis
     sha256sum /vendor/modules/lwis.ko | grep '^82ba03bfcef4a31aa2c13f2451f16962af79c784254cd856c02b952c985b7735 '
     test "$(ls -1 /sys/class/lwis | wc -l)" -eq 24
     test "$(ls -1 /dev/lwis-* | wc -l)" -eq 24
+fi
+if [ "$mode" = --janeiro ]; then
+    . ../janeiro-device.sh
+    if [ -f ../gxp-device.sh ]; then
+        . ../gxp-device.sh
+    fi
 fi
 rc=0
 LD_LIBRARY_PATH=/vendor/panther /vendor/panther/linker64 "$PWD/../hwl" $mode 2>&1 &
@@ -50,4 +74,10 @@ if [ -n "$mode" ]; then
     test -z "$(ls -A dev)"
 fi
 test "$before" = "$(state)"
-echo RESTORED
+if [ "$mode" = --janeiro ]; then
+    restore_fw
+    trap - EXIT HUP INT TERM
+    echo REBOOT_REQUIRED
+else
+    echo RESTORED
+fi

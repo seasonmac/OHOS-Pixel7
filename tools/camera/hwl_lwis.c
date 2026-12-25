@@ -106,3 +106,71 @@ int check_binder(void)
     fprintf(stderr, "hwl binderfs private=1 protocol=%d manager=absent\n", version.protocol_version);
     return 0;
 }
+
+// Run only inside the already-private LWIS namespace. Preserve host permissions.
+int private_mali(gid_t *group)
+{
+    struct stat st, bound;
+    if (lstat("/dev/mali0", &st) || !S_ISCHR(st.st_mode) || st.st_rdev != makedev(10, 105) ||
+        (st.st_mode & 07777) != 0660 || st.st_gid == 0) return -1;
+    int fd = open("dev/mali0", O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+    if (fd < 0 || close(fd) || mount("/dev/mali0", "dev/mali0", NULL, MS_BIND, NULL) ||
+        lstat("dev/mali0", &bound) || st.st_rdev != bound.st_rdev ||
+        st.st_ino != bound.st_ino || st.st_gid != bound.st_gid) return -1;
+    *group = st.st_gid;
+    return 0;
+}
+
+// Bind only the ordinary interface already created by this platform driver.
+// OHOS may lack Android's ueventd alias, so derive the device number from
+// the registered class entry. The node exists only on our private tmpfs.
+static int accelerator_node(const char *class_dir, const char *platform, const char *target)
+{
+    struct stat device, parent, node;
+    char path[128];
+    snprintf(path, sizeof(path), "%s/device", class_dir);
+    if (stat(path, &device) || stat(platform, &parent) ||
+        device.st_ino != parent.st_ino || device.st_dev != parent.st_dev) return -1;
+    unsigned maj, min;
+    snprintf(path, sizeof(path), "%s/dev", class_dir);
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    int count = fscanf(f, "%u:%u", &maj, &min);
+    if (fclose(f) || count != 2 || !maj) return -1;
+    dev_t number = makedev(maj, min);
+    if (mknod(target, S_IFCHR | 0660, number) ||
+        chmod(target, 0660) || lstat(target, &node) ||
+        !S_ISCHR(node.st_mode) || node.st_rdev != number) return -1;
+    fprintf(stderr, "hwl %s class=%s private=1 dev=%u:%u\n", target + 4,
+            strrchr(class_dir, '/') + 1, maj, min);
+    return 0;
+}
+
+int private_janeiro(void)
+{
+    if (accelerator_node("/sys/class/edgetpu/janeiro", "/sys/bus/platform/devices/1ce00000.janeiro",
+                         "dev/edgetpu")) return -1;
+    if (!access("../gxp-device.sh", F_OK))
+        return accelerator_node("/sys/class/gxp/gxp", "/sys/bus/platform/devices/25c00000.gxp", "dev/gxp");
+    return 0;
+}
+
+// DarwiNN uses system and Aion may use system-uncached. Mount only those
+// two ordinary character devices, never the host heap directory.
+int private_heaps(gid_t *group)
+{
+    const char *paths[] = {"/dev/dma_heap/system", "/dev/dma_heap/system-uncached"};
+    if (mkdir("dev/dma_heap", 0755)) return -1;
+    for (unsigned i = 0; i < 2; ++i) {
+        struct stat st, bound;
+        const char *path = paths[i], *target = path + 1;
+        if (lstat(path, &st) || !S_ISCHR(st.st_mode) || st.st_rdev != makedev(248, 9+i) ||
+            st.st_uid || (st.st_mode & 07777) != 0660 || (!i && st.st_gid)) return -1;
+        int fd = open(target, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+        if (fd < 0 || close(fd) || mount(path, target, NULL, MS_BIND, NULL) ||
+            lstat(target, &bound) || st.st_rdev != bound.st_rdev || st.st_ino != bound.st_ino ||
+            st.st_gid != bound.st_gid) return -1;
+        if (i) *group = st.st_gid;
+    }
+    return 0;
+}

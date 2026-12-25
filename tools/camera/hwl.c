@@ -19,11 +19,66 @@ static void report(const struct __android_log_message *msg)
             msg->tag ? msg->tag : "", msg->message ? msg->message : "");
 }
 
+// Android libbase uses find/read_callback for EGL. Only this process
+// receives the CP2A vendor.img ro.hardware.egl value. No property writes.
+static const char egl_key[] = "ro.hardware.egl";
+static const char egl_driver[] = "mali";
+static const prop_info *const egl_info = (const prop_info *)egl_key;
+
+const prop_info *__system_property_find(const char *name)
+{
+    if (!strcmp(name, egl_key)) return egl_info;
+    __typeof__(&__system_property_find) next = dlsym(RTLD_NEXT, "__system_property_find");
+    if (!next || next == __system_property_find) _exit(26);
+    return next(name);
+}
+
+void __system_property_read_callback(const prop_info *prop,
+    void (*callback)(void *, const char *, const char *, uint32_t), void *cookie)
+{
+    if (prop == egl_info) {
+        fprintf(stderr, "hwl bionic ro.hardware.egl=mali\n");
+        callback(cookie, egl_key, egl_driver, 4u << 24);
+        return;
+    }
+    __typeof__(&__system_property_read_callback) next = dlsym(RTLD_NEXT, "__system_property_read_callback");
+    if (!next || next == __system_property_read_callback) _exit(27);
+    next(prop, callback, cookie);
+}
+
+// CP2A DarwiNN reads the platform through Bionic directly (0x224aa0).
+// Match Lyric's boot-verified property. Leave all other libc values intact.
+int __system_property_get(const char *key, char *out)
+{
+    if (!strcmp(key, egl_key)) return (int)strlcpy(out, egl_driver, PROP_VALUE_MAX);
+    if (!strcmp(key, "ro.board.platform")) {
+        fprintf(stderr, "hwl bionic ro.board.platform=gs201\n");
+        return (int)strlcpy(out, "gs201", PROP_VALUE_MAX);
+    }
+    __typeof__(&__system_property_get) next = dlsym(RTLD_NEXT, "__system_property_get");
+    if (!next || next == __system_property_get) _exit(25);
+    return next(key, out);
+}
+
 // CP2A liblyric_base.so SystemPropertyProxy calls libcutils property_get.
 // Values are local to this executable. No property service is started.
 int property_get(const char *key, char *out, const char *fallback)
 {
     static const struct { const char *name; const char *value; } props[] = {
+        // The existing sensor host owns USF. Disable the optional spectral
+        // path via Lyric's own flag (CP2A liblyric_hwl.so 0xb4a3d4).
+        {"vendor.camera.debug.enable_spectral", "false"},
+#ifdef HWL_CL_SEGMENTER
+        {"persist.vendor.camera.segmenter.enable_dsp", "false"},
+#endif
+#ifdef HWL_SHIP_GRAPH
+        {"persist.vendor.camera.segmenter.use_ship_graph", "true"},
+#endif
+#ifdef HWL_NO_RECTIFACE
+        // Optional perspective correction only. Keep the default DSP path
+        // intact outside the explicit provider-enumeration comparison.
+        {"vendor.camera.debug.bypass_rectiface", "true"},
+#endif
         // Values checked in /proc/bootconfig before entering the chroot.
         {"ro.board.platform", "gs201"},
         {"ro.hardware", "panther"},
@@ -68,30 +123,49 @@ static void abort_message(const char *reason)
 
 #ifdef WITH_LWIS
 int lwis_check(int bind_nodes);
+int private_mali(gid_t *group);
+int private_janeiro(void);
+int private_heaps(gid_t *group);
 int private_binder(void);
 int check_binder(void);
 #endif
 
+int capture_cmdline(void);
+int enumerate_hwl(void *provider, void *expected_base);
+int collect_factory_stack(void);
+int start_factory_sampler(void);
 int hwl_private_binder;
 
 int main(int argc, char **argv)
 {
     alarm(15);
-    gid_t gid = 65534;
+    gid_t gid = 65534, groups[2] = {0};
 #ifdef WITH_LWIS
     if (argc == 2 && !strcmp(argv[1], "--check-lwis")) _exit(lwis_check(0));
-    hwl_private_binder = argc == 2 && !strcmp(argv[1], "--binderfs");
+    int janeiro = argc == 2 && !strcmp(argv[1], "--janeiro");
+    int mali = janeiro || (argc == 2 && !strcmp(argv[1], "--mali"));
+    hwl_private_binder = mali || (argc == 2 && !strcmp(argv[1], "--binderfs"));
     if (argc != 2 || (!hwl_private_binder && strcmp(argv[1], "--lwis")) || lwis_check(1)) _exit(12);
     if (hwl_private_binder && private_binder()) {
         perror("private binderfs");
         _exit(13);
+    }
+    if (mali && private_mali(&groups[0])) {
+        perror("private mali");
+        _exit(21);
+    }
+    if (janeiro && (private_janeiro() || private_heaps(&groups[1]))) {
+        perror("private Janeiro");
+        _exit(24);
     }
     gid = 0;
 #else
     (void)argv;
     if (argc != 1) _exit(2);
 #endif
-    if (chroot(".") || chdir("/") || setgroups(0, NULL) || setgid(gid) || setuid(65534) ||
+    if (groups[0] && capture_cmdline()) _exit(23);
+    if (hwl_private_binder && collect_factory_stack()) _exit(16);
+    if (chroot(".") || chdir("/") || setgroups(groups[1] ? 2 : !!groups[0], groups) || setgid(gid) || setuid(65534) ||
         getuid() != 65534 || getgid() != gid ||
         (gid && (!access("/dev", F_OK) || errno != ENOENT)) ||
         (!hwl_private_binder && (!access("/dev/binder", F_OK) || errno != ENOENT)) ||
@@ -107,6 +181,15 @@ int main(int argc, char **argv)
         _exit(14);
     }
 #endif
+    if (groups[1]) {
+        if (access("/dev/dma_heap/system", R_OK | W_OK) ||
+            access("/dev/dma_heap/system-uncached", R_OK | W_OK)) _exit(28);
+        fprintf(stderr, "hwl heaps system=248:9 system-uncached=248:10\n");
+    }
+    if (groups[0]) {
+        if (access("/dev/mali0", R_OK | W_OK) || access("/vendor/panther/libOpenCL.so", R_OK)) _exit(22);
+        fprintf(stderr, "hwl mali private=1 node=10:105 access=rw\n");
+    }
     __android_log_set_logger(report);
     __android_log_set_aborter(abort_message);
     __android_log_set_minimum_priority(ANDROID_LOG_INFO);
@@ -125,8 +208,10 @@ int main(int argc, char **argv)
     // CameraProvider::CreateHwl at 0x305ec calls with no arguments
     // and takes ownership of the raw pointer returned in x0.
     fprintf(stderr, "hwl create begin\n");
-    int created = create() != NULL;
+    if (hwl_private_binder && start_factory_sampler()) _exit(17);
+    void *provider = create();
+    int created = provider != NULL;
     fprintf(stderr, "hwl create returned nonnull=%d\n", created);
-    // End this private process instead of invoking unverified vtable slots.
-    _exit(created ? 0 : 7);
+    if (!provider) _exit(7);
+    _exit(enumerate_hwl(provider, info.dli_fbase));
 }

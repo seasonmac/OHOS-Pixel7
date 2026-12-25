@@ -6,14 +6,18 @@ d=${2:?private archive directory}
 ndk=${ANDROID_NDK_HOME:-"$HOME/Library/Android/sdk/ndk/30.0.16248370"}
 extra=()
 mode=
-if [[ $# -gt 2 && ( $3 == --lwis || $3 == --binderfs ) ]]; then
+if [[ $# -gt 2 && ( $3 == --lwis || $3 == --binderfs || $3 == --mali ) ]]; then
     inc=${LWIS_INCLUDE:-out/p1-camera}
     LC_ALL=C shasum -a256 "$inc/lwis_commands.h" | grep '^bea220cdbfbf5aa62220b35378ef0c2b5f1ce34ad06334f100e7bdd255aa6fe3 '
     extra=(-DWITH_LWIS -I"$inc" tools/camera/hwl_lwis.c)
     mode=$3
 fi
+if [[ ${HWL_METADATA:-0} == 1 ]]; then extra+=(-DHWL_METADATA); fi
+if [[ ${HWL_CL_SEGMENTER:-0} == 1 ]]; then extra+=(-DHWL_CL_SEGMENTER); fi
+if [[ ${HWL_SHIP_GRAPH:-0} == 1 ]]; then extra+=(-DHWL_SHIP_GRAPH); fi
+if [[ ${HWL_NO_RECTIFACE:-0} == 1 ]]; then extra+=(-DHWL_NO_RECTIFACE); fi
 host=${NDK_HOST_TAG:-darwin-x86_64}
-"$ndk/toolchains/llvm/prebuilt/$host/bin/aarch64-linux-android35-clang" -O2 -Wall -Wextra -Werror -Wl,--export-dynamic -s tools/camera/hwl.c tools/camera/hwl_trace.c ${extra[@]+"${extra[@]}"} -ldl -llog -o "$d/hwl"
+"$ndk/toolchains/llvm/prebuilt/$host/bin/aarch64-linux-android35-clang" -O2 -Wall -Wextra -Werror -Wl,--export-dynamic -s tools/camera/hwl.c tools/camera/hwl_trace.c tools/camera/hwl_stack.c tools/camera/hwl_ids.cpp ${extra[@]+"${extra[@]}"} -ldl -llog -o "$d/hwl"
 python3 - "$d/runtime.tar" <<'CHECK'
 import hashlib, sys, tarfile
 from pathlib import Path
@@ -38,9 +42,32 @@ if [[ $# -gt 2 ]]; then
     LC_ALL=C shasum -a256 "$d/hwl-config.tar" | grep '^bd2d8cb07772e39bfbcb34f6ea3b33a30489e8b4935be72177444086f54a589c '
     files+=(hwl-config.tar)
 fi
-if [[ $mode == --binderfs && ${HWL_LOCAL_SENSOR:-0} = 1 ]]; then
+if [[ ( $mode == --binderfs || $mode == --mali ) && ${HWL_LOCAL_SENSOR:-0} = 1 ]]; then
     bash tools/gnss/build-offline-sensor.sh "$d" "${VENDOR_IMG:-out/p2-meta/images/vendor.img}" >"$d/build-camera-sensor.log"
     files+=(offline-sensor.so)
+fi
+if [[ $mode == --mali && ${HWL_EDGE_RUNTIME:-0} = 1 ]]; then
+    LC_ALL=C shasum -a256 "$d/hwl-edge.tar" | grep '^0b52a8d1c01195e7309c5f3745d4816c3380747f89682767d0682a29141169d4 '
+    files+=(hwl-edge.tar)
+fi
+if [[ ${HWL_JANEIRO:-0} == 1 ]]; then
+    [[ $mode == --mali && ${HWL_EDGE_RUNTIME:-0} == 1 && ${HWL_LOCAL_SENSOR:-0} == 1 ]]
+    PATH="/usr/local/opt/e2fsprogs/sbin:$PATH" python3 tools/camera/janeiro_check.py \
+        "$d/janeiro" out/p2-meta/images out/p1-kernel/link02/Module.symvers
+    cp tools/camera/janeiro-device.sh "$d/"
+    files+=(janeiro/janeiro.ko janeiro/edgetpu-janeiro.fw janeiro-device.sh)
+    mode=--janeiro
+fi
+reuse=${HWL_REUSE_BOOT:-}
+if [[ -n "$reuse" ]]; then
+    [[ $mode == --janeiro && $reuse =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]
+fi
+if [[ ${HWL_GXP:-0} == 1 ]]; then
+    [[ $mode == --janeiro ]]
+    PATH="/usr/local/opt/e2fsprogs/sbin:$PATH" python3 tools/camera/gxp_check.py \
+        "$d" out/p2-meta/images out/p1-kernel/link02/Module.symvers
+    cp tools/camera/gxp-device.sh "$d/"
+    files+=(gxp/gxp.ko gxp/gxp_fw_core{0,1,2,3} gxp-device.sh)
 fi
 if [[ $serial == --check ]]; then exit 0; fi
 phone() { hdc -t "$serial" shell "$1"; }
@@ -52,9 +79,11 @@ dir=$(phone 'umask 077; mktemp -d /data/local/tmp/cp2a.XXXXXXXX'|tr -d '\r')
 trap 'phone "rm -rf $dir"' EXIT
 for f in "${files[@]}"; do
     hash=$(LC_ALL=C shasum -a256 "$d/$f"|cut -d' ' -f1)
-    hdc -t "$serial" file send "$d/$f" "$dir/$f"
-    phone "sha256sum $dir/$f"|grep "^$hash "
+    hdc -t "$serial" file send "$d/$f" "$dir/${f##*/}"
+    phone "sha256sum $dir/${f##*/}"|grep "^$hash "
 done
-phone "mode=$mode; cd $dir && mkdir work && cd work && tar xf ../runtime.tar || exit 1; $(cat tools/camera/hwl-device.sh)" |
+phone "mode=$mode; reuse=$reuse; cd $dir && mkdir work && cd work && tar xf ../runtime.tar || exit 1; $(cat tools/camera/hwl-device.sh)" |
     tr -d '\r' | tee "$d/hwl.log"
-python3 tools/camera/hwl.py "$d/hwl.log" "${3:-}"
+python3 tools/camera/hwl.py "$d/hwl.log" "${mode:-${3:-}}" \
+    "$([[ ${HWL_GXP:-0} == 1 ]] && echo --gxp || echo '')" \
+    "$([[ ${HWL_CL_SEGMENTER:-0} == 1 ]] && echo --cl || echo '')"

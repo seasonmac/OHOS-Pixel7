@@ -60,3 +60,18 @@ python3 -m unittest discover -s tests -p 'test_camera*.py'
 [CP2A 复测](cp2a-runtime.md)对原厂库调用 CreateCameraProviderHwl。确认 bootconfig 的 platform=gs201、hw.soc.rev=2、hardware=panther、revision=MP1.0，在探针内提供这些属性和原厂构建类型 user。载入 52 个经筛选的 APEX 配置文件。仅配置时首先缺 /dev/lwis-dpm。--lwis 在新挂载和网络命名空间内把真机 24 个 LWIS 节点映射进隔离目录，退出时复核节点空闲。驱动通过后原厂库要求 /dev/binder。
 
 --binderfs 使用独立 Binder 实例，未连接宿主服务管理器，服务缺失返回不可用。out/cp2a/hwl10.log 中已出现 LWIS 事件线程，35 秒仍未返回非空 provider。当前版本超时为 15 秒。加 HWL_LOCAL_SENSOR=1 后进程内传感器接口返回空列表，不产生样本。out/cp2a/hwl.log 仍有 com.google.pixel.camera.services.binder.IServiceBinder/default 多次查询、RebindLoop 线程等待，最终 exit=142。尚未证明这是唯一阻塞点。两轮结束后均为 idle=24 bound=0，系统服务与启动 ID 未变。此步骤未启流，未拍照。后续需定位主线程等待条件及 Pixel 服务的实现和配置，取得实际 provider 后再接入相机 HDI。
+
+## CP2A 原厂 HWL 真机枚举
+
+在 fth-pps01 工程机的独立挂载空间内，CP2A 的 CreateCameraProviderHwl 首次成功返回，GetCameraIdList 返回 0、两个不同 ID 0 与 1。进程退出码为 0。24 个 LWIS 节点全部恢复空闲，固件路径恢复到原值。此步骤未向 OHOS Camera HDI 注册设备。
+
+- 真实加载 Janeiro 和 GXP，分别核验 261、295 项 CRC。内核确认 Janeiro 生产固件版本 1.0 895567958。仅开放普通 DMA-BUF 堆、Mali、相机和两个计算设备，不使用人脸认证专用设备。
+- 独立 binderfs 没有 Android 服务管理器。Edge TPU 原厂编译服务缺失时，默认分割器在 xeno_dsp_segmenter.cc:623 退出。单独关闭 Rectiface 仍失败。通过 Lyric 的 persist.vendor.camera.segmenter.enable_dsp=false 在探针进程内选用 OpenCL 后成功枚举。人像模型仍有图编译错误，光谱路径关闭，不能据此验收成像质量。
+- 使用原厂 CP2A 压缩包，在有 debugfs 的构建机运行 janeiro_extract.py。输出 tar 中 janeiro.ko、edgetpu-janeiro.fw 放入工作目录的 janeiro 子目录，gxp.ko 与四个 gxp_fw_core 文件放入 gxp 子目录。hwl_edge.py 的标准输出保存为 hwl-edge.tar。所有厂商二进制均留在私有工作区。
+
+```bash
+HWL_CL_SEGMENTER=1 HWL_GXP=1 HWL_JANEIRO=1 HWL_EDGE_RUNTIME=1 HWL_LOCAL_SENSOR=1 \
+  bash tools/camera/hwl.sh "$serial" out/cp2a --mali
+```
+
+本命令要求设备空闲并会临时加载模块。已加载同一组模块时，使用已核验的启动 ID 设置 HWL_REUSE_BOOT，脚本还会核验内核模块身份。Janeiro 注册的温控回调没有配对注销路径，结束后通过普通重启清理两个模块，不做热卸载。检查启动 ID 变化、两个模块消失、固件路径恢复，确认 HDC、桌面与相机服务重新运行。

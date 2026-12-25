@@ -214,3 +214,28 @@ python3 tools/video/check.py --stream HEVC "$d/hevc3"
 **挂载与恢复记录**。首次在 shell 视图临时挂载后新服务仍读取原库，哈希检查触发回退，见 mount3.log。第二次在编解码服务所在挂载命名空间对单个文件做 bind，预设 300 秒回退，重启服务后核对新进程实际路径。测试结束主动解除挂载并重启服务，核对哈希和挂载记录，确认硬解实例归零、临时目录和本次安装的包均已移除，恢复息屏。media_service PID 968 不变。未修改系统分区。对照检查 libav_codec_service.z.so，服务器包与手机文件的可执行段逐字节相同，四个 PT_LOAD 段覆盖范围内只有节表偏移和 GNU build ID 共 17 字节不同，完整文件仍有调试数据等差异。
 
 本次只验证短时无声 SDR 测试片，中断频率不能推算实际呈现帧率。未验收正式服务器镜像、重启持久性、长播、音画同步、Main10、HDR 或 OHBili 的 HEVC 通路。
+
+### 锁屏暂停与前台续播
+
+2026-12-25，bus01，OpenHarmony 7.0.0.39，内核 6.1.162，同一启动 6ad134d8。原系统库已恢复，用本文开头的 24 秒无声 H.264 测试包复测。上一节 HEVC 试验中唤醒后的焦点窗口 3 在同次启动中确认为 ScreenLockWindow。DevProbe 的 onPageHide 请求暂停，onPageShow 在已有进度时请求续播。唤醒后焦点仍在锁屏窗口期间保持暂停符合该页面的设计。没有证据表明解码器卡死。
+
+五轮均由电源服务确认 SLEEP，之后另开一次 HDC shell 再次确认 SLEEP，调用唤醒，3 秒后确认 AWAKE。三个采样点均为锁屏窗口 3 获焦、播放器最近事件 paused、MFC-0 中断计数相同。每次唤醒后通过 wlan0 查询当前网关并收到一次应答。显式拉回原 Ability 后，同一应用 PID 12887、窗口 182 获焦，编解码服务 12847 持有 /dev/video6，内核报告 H264。Wi-Fi 服务 PID 939、carrier_changes 0 全程不变。
+
+| 轮次 | 息屏前进度 s | 拉回前台后两次进度 s | 两次截图 | 恢复后 MFC-0 中断/秒 |
+|---|---:|---|---|---:|
+| 1 | 3 | 6、10 | 绿、蓝 | 30.09 |
+| 2 | 11 | 14、18 | 黄、品红 | 30.22 |
+| 3 | 19 | 21、2 | 青、红，跨循环 | 32.30 |
+| 4 | 2 | 5、9 | 绿、蓝 | 29.78 |
+| 5 | 10 | 12、17 | 黄、品红 | 29.65 |
+
+测试结束强停测试应用，1 秒检查时硬解实例为零且服务已关闭视频设备。卸载测试包并确认息屏。记录在本机 out/p2-fcodec/wake1，包含 run.log 和 10 张仅限获焦测试窗口的截图。该对照只覆盖显式拉回前台，不覆盖人工解锁、系统深睡、网络持续传输或 HEVC 五轮循环。中断频率不代表显示帧率。
+
+复测前确认没有同名应用，按本文开头步骤安装带视频的 DevProbe，保持未启动、手机息屏、已有 Wi-Fi 连接且网关响应 ping。运行以下命令，采集脚本遇到焦点异常将停止，退出时结束测试应用并恢复息屏。
+
+```bash
+bash tools/wifi/build.sh
+bash tools/video/wake.sh "$serial" out/video-wake-repeat
+python3 tools/video/check_wake.py out/video-wake-repeat
+hdc -t "$serial" uninstall org.panther.devprobe
+```

@@ -19,6 +19,14 @@ def phase(rgb):
     return matches[0]
 
 
+def check_image(image, pos):
+    pixel = subprocess.check_output(['ffmpeg','-v','error','-i',image,
+        '-vf','crop=48:48:120:1180,scale=1:1:flags=area','-pix_fmt','rgb24','-f','rawvideo','-'])
+    color = phase(pixel)
+    require(color in ((pos//4) % 6, ((pos+1)//4) % 6) or (pos == 24 and color == 5), f'color mismatch at {pos}: {color}')
+    return color
+
+
 def check(path, stream='H264'):
     require(stream in ('HEVC', 'H264'), 'unsupported MFC stream')
     log = (path/'run.log').read_text()
@@ -36,10 +44,7 @@ def check(path, stream='H264'):
         rss = int(lines[2].split()[1])
         require(re.search(rf'\s{codec}\s+\d+ I .*PantherMFC decoded \d+ 1920x1080', block), 'decoder')
         pos = int(re.search(rf'\s{pid}\s+\d+ I .*DevVideo: position=(\d+)', block)[1])
-        pixel = subprocess.check_output(['ffmpeg','-v','error','-i',path/f'{i}.jpeg',
-            '-vf','crop=48:48:120:1180,scale=1:1:flags=area','-pix_fmt','rgb24','-f','rawvideo','-'])
-        color = phase(pixel)
-        require(color in ((pos//4) % 6, ((pos+1)//4) % 6) or (pos == 24 and color == 5), f'color mismatch at {pos}: {color}')
+        color = check_image(path/f'{i}.jpeg', pos)
         rows.append((uptime, irq, rss, pos, color))
     validate(rows, log)
     return rows

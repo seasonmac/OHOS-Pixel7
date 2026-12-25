@@ -94,6 +94,11 @@ class WifiPhasesTest(unittest.TestCase):
 '''
         awake = radio.replace('27.3 dhd_stop', active+'27.3 dhd_stop')
         awake = awake.replace('28.2 WLC', '27.8 wl_run_escan\n27.9 SCAN COMPLETE\n28.2 WLC')
+        extra = awake.replace('27.3 dhd_stop', '27.28 wl_run_escan\n27.3 dhd_stop')
+        with self.assertRaises(ValueError):
+            stages(LOG, extra)
+        extra = extra.replace('27.6 dhd', '27.35 wl_notify_escan_complete\n27.6 dhd')
+        self.assertEqual(stages(LOG, extra)['second_scan_to_stop_ms'], 20)
         self.assertEqual(stages(LOG, awake)['escan_ms'], {
             'open_to_run': 1300, 'run_to_complete': 2300, 'complete_to_stop': 100})
         for bad in [awake.replace('27.2 SCAN COMPLETE', '27.2 ESCAN ABORTED'),
@@ -122,3 +127,24 @@ class WifiPhasesTest(unittest.TestCase):
                          ('active=1', 'active=0'), ('50.2', '50.9')]:
             with self.subTest(old=old), self.assertRaises(ValueError):
                 wake(raw.replace(old, new, 1))
+
+
+class AppReconnectTest(unittest.TestCase):
+    def test_foreground_reply(self):
+        from tools.wifi.check_app import measure
+        app = """pid=10
+x 10 10 I A01200/DevNet: wifi=1 epoch=1 t=15000
+x 10 10 I A01200/DevNet: keep=true
+x 10 10 I A01200/DevNet: reply epoch=1 attempt=1 start=15000 end=15500 status=200 dns=100
+x 10 10 I A01200/DevNet: wifi=0 epoch=2 t=21000
+x 10 10 I A01200/DevNet: wifi=1 epoch=3 t=30500
+x 10 10 I A01200/DevNet: reply epoch=3 attempt=1 start=30502 end=31000 status=200 dns=101
+devprobe0 0 10 12 1
+Focus window: 12
+"""
+        self.assertEqual(measure(LOG, app, 3)['https_ms'], 7500)
+        for old, new in [('epoch=3', 'epoch=1'), ('30502', '30400'), ('wifi=0', 'hidden'),
+                         ('21000', '18000'), ('attempt=1', 'attempt=2'), ('200 dns', '500 dns'),
+                         ('window: 12', 'window: 11'), ('keep=true', 'query error')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                measure(LOG, app.replace(old, new), 3)

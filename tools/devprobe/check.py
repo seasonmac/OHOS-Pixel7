@@ -11,6 +11,8 @@ BUNDLE = 'org.panther.devprobe'
 def check(path):
     expected = (['ohos.permission.ACCESS_BLUETOOTH'] if os.environ.get('WITH_BLE') == '1'
                 else ['ohos.permission.GYROSCOPE', 'ohos.permission.VIBRATE'])
+    if os.environ.get('WITH_NETWORK') == '1':
+        expected = ['ohos.permission.INTERNET', 'ohos.permission.GET_NETWORK_INFO']
     if os.environ.get('WITH_MIC') == '1':
         expected = ['ohos.permission.MICROPHONE']
     if os.environ.get('PERIPHERAL_STATUS') == '1':

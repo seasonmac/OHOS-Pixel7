@@ -52,6 +52,12 @@ def stages(raw, radio):
     done = initial('SCAN COMPLETE')
     reported = initial('wl_notify_escan_complete')
     if runs or done or reported:
+        # A second scan can start just before stop, with notification during teardown.
+        teardown = [(t, name) for t, name in events if stops[0] < t < opens[1]
+                    and name in ('wl_run_escan', 'SCAN COMPLETE', 'wl_notify_escan_complete', 'ESCAN ABORTED')]
+        if (len(runs) == 2 and len(reported) == 1 and reported[0] < runs[1]
+                and [name for _, name in teardown] == ['wl_notify_escan_complete']):
+            row['second_scan_to_stop_ms'] = round(1000*(stops[0]-runs.pop()))
         if (len(runs) != 1 or len(done) != 1 or len(reported) != 1 or
                 not runs[0] < done[0] <= reported[0] or initial('ESCAN ABORTED')):
             raise ValueError('incomplete or ambiguous initial escan')

@@ -191,3 +191,24 @@ python3 -m unittest discover -s tests -p test_rs10.py
 | 本地 libpanther_vk.so，两次构建逐字节相同 | 3621f825e96f043338f746343a9a3f69d9eb1c3bc67da6af9adf7100abaa9737 |
 
 SDK 23 llvm-readelf -d 和 llvm-nm -D 对比结果保存在 out/p2-rs10 下的 .deps、.imports、.exports 文件。两库 SONAME、NEEDED 和原导出均保留。Vulkan 仅新增 pantherSample1010102，显式保留 startSkia 可见性。渲染库仅新增 MetadataHelper::GetColorSpaceType 引用，已在真机 RenderService 映射的 /system/lib64/chipset-sdk-sp/libsurface.z.so 核实同名符号。主机桩测试覆盖新旧库和异常分支。仍待真机确认分支命中、画面、栅栏与帧时间。
+
+## 10 位交换链离屏导入与颜色分流
+
+同一台 hdr01、同一启动。使用 SDK 23，沿用上节 Vulkan 候选。第三个路径参数为本地保留目录结构的 OpenHarmony 产品头文件树，包含 out/panther/rsOwner.Hdm4lPrl/rs/rs_base_render_engine.ninja 及其头文件依赖。第四个路径还需 out/panther/commonlibrary/c_utils/libutils.z.so。着色器使用 out/p2-present 下已有的 vert.inc、frag.inc。
+
+```bash
+bash tools/graphics/present/rs10_queue.sh "$serial" out/p2-rs10/repeat \
+  out/p2-rs10/tree out/p2-fcodec/ohos out/p2-gan10 out/p2-rs10/check/libpanther_vk.so
+```
+
+真机独立进程通过 Vulkan 交换链写入 NativeImage，等待队列空闲后获取缓冲区，执行同进程 IPC Parcel 写入和读回。探针从 video.h 提取 PantherLinearSdr10 原函数，用真实 SurfaceBuffer 和 MetadataHelper 测试，目标色域设为 sRGB。dladdr 核实 pantherSample1010102 来自临时目录的候选库。每轮三种色域各 32 帧，usage 0x308、行跨度 4352 字节，结果如下。
+
+| 输入 | 色彩值 | Parcel 后键 | 两轮直接导入命中 | 像素验证 |
+|---|---|---|---|---|
+| sRGB | 0x230201 | 1 | 64/64 | 全帧 RGB 最大误差 0，alpha 均为 255 |
+| PQ | 0x240404 | 1、3、4 | 0/64 | 仅验证排除 |
+| HLG | 0x240504 | 1、3、4 | 0/64 | 仅验证排除 |
+
+sRGB 每帧用候选库导入至 Skia，绘制并同步读回 1080×2292 RGBA8，逐像素检查五条灰阶及第 30 帧变化的矩形。日志在 out/p2-rs10/parcel.log 和 repeat/run.log，探针 SHA-256 为 d2889bb04bf6be9f691212869d08668db3de26c35ee6fef19ac376f2d2f39fe4。另有未序列化的预检 run1.log，其键列表还包含 12。临时目录已清理，系统两库哈希不变，RenderService 1038、HDC 1071 未重启，内核日志未见 GPU reset。
+
+本项未加载候选 RenderService，未覆盖跨进程异步栅栏、实际输出色域选择、HDR 回退绘制、桌面上屏及帧时间收益。

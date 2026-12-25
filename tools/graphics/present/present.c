@@ -596,7 +596,8 @@ int presentQueue(OHNativeWindow *window, int hlg) {
   target.width = 1080;
   target.height = 2292;
   target.format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
-  target.space = hlg ? VK_COLOR_SPACE_HDR10_HLG_EXT : VK_COLOR_SPACE_HDR10_ST2084_EXT;
+  target.space = hlg < 0 ? VK_COLOR_SPACE_SRGB_NONLINEAR_KHR :
+      (hlg ? VK_COLOR_SPACE_HDR10_HLG_EXT : VK_COLOR_SPACE_HDR10_ST2084_EXT);
   target.ramp = 1;
   queueResult = 1;
   render(NULL);

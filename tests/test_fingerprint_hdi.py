@@ -160,3 +160,45 @@ class HdiPropertyProbe(unittest.TestCase):
                         log.replace('sensorInfo=', '', 1)):
             with self.assertRaises(ValueError):
                 validate(invalid)
+
+    def test_iam_public_version_calls_only(self):
+        for item in (TOOLS/'clang++', Path(os.getenv('DEBUGFS', '/usr/local/opt/e2fsprogs/sbin/debugfs')),
+                     Path(os.getenv('FP_OHOS_HEADERS', ROOT/'out/p1-preset/live/ohos')),
+                     Path(os.getenv('FP_HDI_GEN', TRIO/'reference/out/panther/gen/drivers/interface/fingerprint_auth')),
+                     Path(os.getenv('SYSTEM_IMG', ROOT/'out/p2-meta/images/system.img'))):
+            if not item.exists():
+                self.skipTest(f'needs local build input {item.name}')
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)/'iam'
+            subprocess.run(['bash', 'tools/fingerprint/hdi/build-iam.sh', TRIO, work],
+                           cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+            imports = subprocess.check_output([TOOLS/'llvm-nm', '-DC', '--undefined-only',
+                                               work/'fp-iam'], text=True)
+            self.assertIn('IServiceManager::Get()', imports)
+            methods = re.findall(r'::(\w+AuthInterfaceProxy)::(\w+)\(', imports)
+            self.assertCountEqual(methods, [(name+'AuthInterfaceProxy', 'GetVersion_')
+                                            for name in ('Pin', 'User', 'Fingerprint')])
+            for operation in ('AddExecutor', 'GetExecutorList', 'Enroll', 'GetSignedExecutorInfo',
+                              'BeginAuthentication', 'GetCredential', 'GetAvailableStatus'):
+                self.assertNotIn(operation, imports)
+
+    def test_cp3a_actual_token_and_extension_contracts(self):
+        from tools.fingerprint.storage_stage import verify
+        if not (TRIO/'cp3a-fp/SHA256SUMS').exists() or not (TOOLS/'llvm-nm').exists():
+            self.skipTest('needs verified factory extraction and NDK tools')
+        files = verify(TRIO)
+
+        def exports(name):
+            return subprocess.check_output([TOOLS/'llvm-nm', '-DC', '--defined-only', '-'],
+                                           input=files['private/'+name]).decode()
+
+        api = exports('android.hardware.biometrics.fingerprint-V3-ndk.so')
+        token = 'aidl::android::hardware::keymaster::HardwareAuthToken const&'
+        self.assertIn('::BpSession::enroll('+token+', ', api)
+        self.assertIn('::BpSessionCallback::onAuthenticationSucceeded(int, '+token+')', api)
+        self.assertIn('::GoodixFingerprintEngine::enroll('+token+', int)', exports('libgf_hal.so'))
+        extension = exports('com.google.hardware.biometrics.fingerprint.fingerprint-ext-V1-ndk.so')
+        pre = [line for line in extension.splitlines() if '::BpFingerprintExt::onPreEnroll(' in line]
+        self.assertEqual(len(pre), 1)
+        self.assertIn('::ICalibrationCallback>', pre[0])
+        self.assertNotIn('HardwareAuthToken', pre[0])

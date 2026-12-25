@@ -7,6 +7,7 @@
 #include "display_property.h"
 #include "property_only.h"
 #include <algorithm>
+#include "lookup.h"
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
@@ -55,13 +56,14 @@ int discover()
     std::vector<std::string> names;
     int a = manager->ListAllService(all);
     int b = manager->ListServiceByInterfaceDesc(names, "ohos.hdi.fingerprint_auth.v2_0.IFingerprintAuthInterface");
-    bool listed = std::any_of(all.begin(), all.end(), [](const auto &entry) {
+    auto listed = std::count_if(all.begin(), all.end(), [](const auto &entry) {
         return entry.serviceName == "fingerprint_auth_interface_service";
     });
-    bool described = std::find(names.begin(), names.end(), name) != names.end();
-    std::printf("list_rc=%d listed=%d descriptor_rc=%d described=%d\n", a, listed, b, described);
-    if (a || b) return 11;
-    if (!listed || !described) return 12; // Never attempt to start an absent service.
+    auto described = std::count(names.begin(), names.end(), name);
+    std::printf("list_rc=%d listed=%ld descriptor_rc=%d described=%ld\n", a, long(listed), b, long(described));
+    auto status = panther::classify(listed, described, names.size());
+    if (a || b || status == panther::Lookup::Inconsistent) return 11;
+    if (status == panther::Lookup::Absent) return 12;
     auto service = fp::IFingerprintAuthInterface::Get(std::string(name), false);
     if (!service || !version(*service, true)) return 13;
     std::puts("FP_HDI_DISCOVERED");

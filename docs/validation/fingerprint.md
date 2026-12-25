@@ -311,3 +311,9 @@ out/trio2/fp-bind01/{device,display}.log 记录 CP3A Goodix 显示类型 7。仅
 ## 37de4ab3 私有 Binder 跨进程属性
 
 按[构建和运行说明](../../tools/fingerprint/hdi/README.md)执行 pair 模式。out/trio2/fp-pair02/display.log 中客户端 PID 8281、UID 1000，宿主 PID 8282、UID 1115。实际驱动分发、GetExecutorList 和 GetProperty 观察到同一个客户端 UID/PID。HDI 2.0 返回一个只读执行器，SENSOR_INFO 与原厂显示类型 7 的面板配置匹配。宿主退出后收到一次执行器死亡通知，Binder 节点、挂载和系统库恢复通过。该执行器无 UserAuth 信任身份，未注册到全局 HDF，未调用录入或认证。
+
+## 37de4ab3 系统 IAM 服务复查
+
+OHOS 7.0.0.39、6.1.162。运行 `bash tools/fingerprint/hdi/run-iam.sh "$serial" out/trio2/fp-iam03`。第一次探测时两个已登记的对照服务也没有描述符索引，因此仅当描述符查询成功且结果为空时才允许回退到已登记的准确服务名。第二、三轮结果一致，见 out/trio2/fp-iam03/live.log。
+
+UserAuth 和 PIN 远端实例分别返回 4.1、3.0，fingerprint_auth_interface_service 未登记，FP_HDI_ABSENT。未访问用户凭据。仍需原厂可信执行器完成 OHOS UserAuth 注册和签名交互，尚未验证录入及认证。

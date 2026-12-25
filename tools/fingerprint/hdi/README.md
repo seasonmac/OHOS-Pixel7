@@ -48,3 +48,20 @@ python3 tools/fingerprint/hdi/check_pair.py out/trio2/fp-pair02/display.log
 使用新输出目录。启动器先创建私有挂载命名空间和独立 binderfs，核实新节点与系统 Binder 的设备号不同，才启动两个进程。UID 1115 宿主沿用只读属性交接流程，通过新 Binder 的上下文对象把两个请求转交给已安装的指纹驱动。UID 1000 测试客户端通过系统生成的代理读取版本和执行器列表，随后对返回的远端执行器只请求无模板 ID 的 SENSOR_INFO。控制套接字仅传递就绪和完成通知，属性与死亡通知均走 Binder。
 
 验收脚本核对驱动两次分发、服务返回列表及执行器读取属性时由 IPCSkeleton 报告的调用 UID、PID 与客户端进程一致。还要求两次独立的属性结果相同，驱动释放后客户端收到一次执行器死亡通知，两个进程正常退出，私有挂载已解除。UID 1000 是测试客户端的实际身份，测试没有启动 UserAuth 服务或向全局 HDF 注册。死亡通知只验证远端对象的生命周期，不表示已经接通认证结果回调。
+
+## UserAuth 与 PIN 远端接口检查
+
+```bash
+bash tools/fingerprint/hdi/build-iam.sh out/trio2 out/trio2/fp-iam03
+bash tools/fingerprint/hdi/run-iam.sh "$serial" out/trio2/fp-iam03
+```
+
+使用空闲的新输出路径。构建仅链接从目标系统镜像校验提取的 OHOS 库。设备端只上传一个探针，核对代理和依赖的 SHA-256 后，查询 HDF 服务列表及接口描述符。只有服务名唯一且描述符查询匹配或为空才按名获取远端对象。发现重复、冲突或查询失败时拒绝继续，缺席时不请求启动。UserAuth 4.1 的生成代理复用 4.0 的 GetVersion_，以远端返回的主、次版本为准。
+
+实机 fp-iam01 和 fp-iam02 显示 UserAuth、PIN 均已列出，两个描述符查询成功但列表全空。fp-iam02 按准确服务名取得代理，远端分别返回 4.1 和 3.0，rc 均为 0。指纹服务未列出，记录 FP_HDI_ABSENT。IAM_QUERY_COMPLETE 只表示查询完成。fp-hdi discover 共用相同的服务发现判据，并核对本地代理接口描述符和远端 2.0 版本。
+
+### 仍需可信端支持的接口
+
+- 已校验 CP3A 原厂组件的导出方法。Android V3 的 BpSession::enroll 接收 HardwareAuthToken，BpSessionCallback::onAuthenticationSucceeded 返回标识与 HardwareAuthToken。Google 扩展 BpFingerprintExt::onPreEnroll 的参数是 ICalibrationCallback。该方法用于校准，无法提供用户身份凭据。厂商 HIDL 的通用 sendCommand 没有已核对的凭据适配契约，不调用。
+- OHOS 的 FingerprintAllInOneExecutorHdi::MoveHdiExecutorInfo 要求真实传感器和匹配器标识、角色、认证类型、安全等级、模板访问等级及公钥。GetVersion_ 成功无法证明这些条件已经满足。现有 UserAuth 和 PIN 服务的直接 ELF 依赖未见 Android Gatekeeper、KeyMint 或 Goodix。这一观察仅覆盖当前镜像和已提取组件，无法排除其他厂商接口。
+- 仍需厂商支持的可信用户验证及挑战绑定接口，以及能核验原厂认证结果、绑定 OHOS 用户及调度并产生 UserIAM 可验证结果的执行器。此探针不调用 AddExecutor、GetSignedExecutorInfo、录入、认证、模板或用户信息接口。专项测试使用已固定原厂包的真实导出符号核对参数类型，检查探针的 HDI 代理导入限于 GetVersion_。

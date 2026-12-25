@@ -104,3 +104,14 @@ bash tools/gnss/hdi/trial.sh "$serial" "$d" twice
 ```
 
 脚本要求唯一指定的 USB panther、匹配的原厂库和配置、空闲接收机。通过目标挂载空间和进程映射核对库，结束后恢复原宿主配置并复查待机。若未出现 system_restored=1，先检查宿主与挂载状态并保留打印的 trial_dir。详见[真机记录](../../docs/validation/gnss.md)。
+
+## broker07 可选开机监听
+
+```sh
+d=out/trio2/receiver-broker07
+GNSS_BROKER_MODE=multi python3 -B tools/gnss/package_receiver.py --broker --patched-service out/cp2a ../out/rcp01/candidate/vendor.img "$d"
+python3 -B tools/gnss/hdi/broker_super.py --managed out/trio2/gnss01 ../out/jsvm01/rollback/lp.bin "$d" out/trio2/gnss-broker-super07
+(cd out/trio2/gnss-broker-super07 && LC_ALL=C shasum -a256 -c SHA256SUMS)
+```
+
+默认仍为手动启动。--managed 仅接受 broker07 清单，增加 vendor/etc/init/panther_gnss.cfg，开机完成后启动一次 broker --multi。监听进程以 root 运行，隔离挂载和网络需要 SYS_ADMIN。等待请求时阻塞，收到经校验的 location_host 请求后才启动接收机。客户端上限 60 秒，外层进程组看门狗 105 秒，清理检查失败时退出。此配置尚未刷写，init 权限、自动启动、空闲待机和重启后的双轮启停需另行验证。手动临时挂载复测沿用 broker06 的 trial.sh。

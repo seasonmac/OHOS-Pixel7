@@ -1,5 +1,6 @@
 """Offline checks of image scope, labels, pinned inputs and HDF retention."""
 from pathlib import Path
+import json
 import tempfile
 import unittest
 
@@ -25,6 +26,29 @@ class BrokerImageTest(unittest.TestCase):
             mode = 0o700 if Path(path).name in ('broker', 'receiver', 'panther_gnss') else 0o600
             self.assertEqual(self.after[path][2:5], (mode, 0, 0))
             self.assertIn('vendor_bin_file', str(self.after[path][-1]))
+
+    def test_managed_listener_only(self):
+        key = b.DIR+'/SHA256SUMS'
+        with self.assertRaises(ValueError):
+            b.managed_overlay({**self.hashes, key: b.PATCHED_MANIFEST})
+        hashes = b.managed_overlay({**self.hashes, key: b.SUPERVISED_MANIFEST})
+        after = {**self.before, **b.overlay(hashes)}
+        b.compare(self.before, after, hashes)
+        self.assertEqual(b.metadata(b.CFG), (0o644, 'vendor_etc_file'))
+        with self.assertRaises(ValueError):
+            b.validate_base({**self.before, b.CFG: after[b.CFG]}, {})
+        with self.assertRaises(ValueError):
+            b.compare(self.before, after, self.hashes)
+        with self.assertRaises(ValueError):
+            b.compare(self.before, self.after, hashes)
+        cfg = json.loads(b.CFG_SOURCE.read_text())
+        service, = cfg['services']
+        job, = cfg['jobs']
+        self.assertEqual(job['condition'], 'bootevent.boot.completed=true')
+        self.assertEqual(job['cmds'], ['start '+service['name']])
+        self.assertEqual(service['path'], [b.DIR+'/broker', '--multi'])
+        self.assertEqual(service['once'], 1)
+        self.assertEqual(service['start-mode'], 'condition')
 
     def test_unexpected_changes(self):
         path = b.DIR+'/broker'

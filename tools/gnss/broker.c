@@ -13,16 +13,37 @@
 #ifdef GNSS_MULTI_SESSION
 #include <signal.h>
 #include <sys/stat.h>
+#include <time.h>
 
 // --multi keeps only the listener between requests. SIGTERM/INT/HUP close
 // the active transport so the private client follows its normal stop path.
 static volatile sig_atomic_t quitting;
 static int multiSession;
 
-static void quit(int sig)
+// A nonblocking self-pipe closes the signal-before-poll race. Idle service
+// consumes no periodic timer and active children wake the parent via SIGCHLD.
+static int notices[2];
+
+static void notify(int sig)
 {
-    (void)sig;
-    quitting = 1;
+    int saved = errno;
+    if (sig != SIGCHLD) quitting = 1;
+    char token = 1;
+    (void)write(notices[1], &token, 1);
+    errno = saved;
+}
+
+static void drainNotices(void)
+{
+    char buf[64];
+    while (read(notices[0], buf, sizeof(buf)) > 0) {}
+}
+
+static int64_t nowMs(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) return -1;
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
 static int readNode(const char *path, char *buf, size_t size)
@@ -53,6 +74,10 @@ static int recovered(void)
 
 static int waitSession(pid_t child, int fd)
 {
+    // This bounds the entire handle, including cold start and recovery. The
+    // independent 60s client limit and 63s shell watchdog remain in force.
+    // lhd has 77s plus 1s kill grace; idle verification can add another 22s.
+    const int64_t begin = nowMs();
     int status, closing = 0;
     for (;;) {
         if (quitting && !closing) {
@@ -60,13 +85,29 @@ static int waitSession(pid_t child, int fd)
             closing = 1;
         }
         pid_t result = waitpid(child, &status, WNOHANG);
-        if (result == child) break;
-        if (result < 0 && errno != EINTR) { quitting = 1; return 1; }
-        // The existing session watchdog bounds daemon and client lifetimes.
-        // Do not signal the process group during its recovery trap.
-        (void)poll(NULL, 0, 50);
+        if (result == child) return !WIFEXITED(status) || WEXITSTATUS(status) != 0;
+        if (result < 0) {
+            if (errno == EINTR) continue;
+            quitting = 1;
+            return -1;
+        }
+        int64_t now = nowMs();
+        int64_t remaining = 105000 - (now - begin);
+        if (begin < 0 || now < 0 || remaining <= 0) break;
+        struct pollfd event = {notices[0], POLLIN, 0};
+        int n = poll(&event, 1, (int)remaining);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0 || event.revents != POLLIN) break;
+        drainNotices();
     }
-    return !WIFEXITED(status) || WEXITSTATUS(status) != 0;
+    // Last resort only after the recovery budget expires. The child creates
+    // its own group before exec. Never signal the broker's process group.
+    quitting = 1;
+    shutdown(fd, SHUT_RDWR);
+    if (getpgid(child) == child) kill(-child, SIGKILL);
+    else kill(child, SIGKILL);
+    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+    return -1;
 }
 #endif
 
@@ -113,20 +154,28 @@ static int arm(void)
 static int serveMany(void)
 {
     struct sigaction action = {0};
-    action.sa_handler = quit;
+    if (pipe(notices) || fcntl(notices[0], F_SETFL, O_NONBLOCK) ||
+        fcntl(notices[1], F_SETFL, O_NONBLOCK)) return 3;
+    action.sa_handler = notify;
+    action.sa_flags = SA_NOCLDSTOP;
     sigemptyset(&action.sa_mask);
     if (sigaction(SIGTERM, &action, NULL) || sigaction(SIGINT, &action, NULL) ||
-        sigaction(SIGHUP, &action, NULL)) return 3;
+        sigaction(SIGHUP, &action, NULL) || sigaction(SIGCHLD, &action, NULL)) return 3;
     multiSession = 1;
     int listener = arm();
     if (listener < 0) return 2;
     puts("receiver_broker=multi_armed");
     fflush(stdout);
     while (!quitting) {
-        struct pollfd pending = {listener, POLLIN, 0};
-        int n = poll(&pending, 1, 500);
-        if (!n || (n < 0 && errno == EINTR)) continue;
-        if (n < 0 || pending.revents != POLLIN) { close(listener); return 3; }
+        struct pollfd pending[] = {{listener, POLLIN, 0}, {notices[0], POLLIN, 0}};
+        int n = poll(pending, 2, -1);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 || (pending[0].revents & ~POLLIN) || (pending[1].revents & ~POLLIN)) {
+            close(listener);
+            return 3;
+        }
+        if (pending[1].revents) drainNotices();
+        if (quitting || !pending[0].revents) continue;
         int fd = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
         if (fd < 0 && (errno == EINTR || errno == EAGAIN)) continue;
         if (fd < 0) { close(listener); return 3; }
@@ -136,13 +185,16 @@ static int serveMany(void)
         // discarded; nothing received during cleanup may start a new fix.
         close(listener);
         int failed = launch(fd, rate);
-        int safe = !failed || recovered();
+        // Even a successful shell exit cannot authorize another request
+        // if its EXIT trap left the workdir, module refs or a wake lock.
+        int safe = recovered();
         // Rearm before acknowledging STOP so an immediate retry can connect.
         listener = safe && !quitting ? arm() : -1;
-        Header h = {failed ? ERROR_REPORT : STOPPED, 0};
+        Header h = {failed || !safe ? ERROR_REPORT : STOPPED, 0};
         (void)send(fd, &h, sizeof(h), MSG_NOSIGNAL | MSG_DONTWAIT);
         close(fd);
         if (!safe) return 4;
+        if (failed < 0) return 5;
         if (listener < 0) return quitting ? 0 : 3;
     }
     close(listener);

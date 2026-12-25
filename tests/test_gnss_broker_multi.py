@@ -54,6 +54,15 @@ static int harness(char **args)
     fclose(fopen("cleaned", "a"));
     return !ok || !strcmp(args[3], "5000");
 }
+// Test timeout only: shorten the supervisor wait, not the real worker path.
+// Record any short periodic polling so wakeup regressions are observable.
+static int observePoll(struct pollfd *p, nfds_t count, int ms)
+{
+    if (ms >= 0 && ms < 1000) fclose(fopen("periodic", "a"));
+    if (ms >= 100000 && !access("stall", F_OK)) ms = 300;
+    return poll(p, count, ms);
+}
+#define poll observePoll
 #define main broker_main
 #define geteuid() 0
 #define brokerAddress address
@@ -145,6 +154,31 @@ class MultiBrokerTest(unittest.TestCase):
         self.assertEqual((self.root/'starts').read_text().splitlines(), ['1', '1000', '60000'])
         self.finish()
         self.assertEqual(self.proc.returncode, 0)
+        self.assertFalse((self.root/'periodic').exists())
+
+    def test_success_with_residual_resources_is_not_acknowledged(self):
+        self.start()
+        s = self.request()
+        (self.root/'dirty').touch()
+        s.sendall(frame(STOP))
+        self.assertEqual(s.recv(8), frame(ERROR))
+        self.assertEqual(self.proc.wait(timeout=3), 4)
+
+    def test_stalled_handle_disarms_and_is_reaped(self):
+        self.start()
+        (self.root/'stall').touch()
+        s = self.request()
+        self.assertFalse(s.recv(8))
+        self.assertEqual(self.proc.wait(timeout=3), 5)
+        self.assertFalse((self.root/'cleaned').exists())
+
+    def test_success_with_lingering_wake_lock_is_rejected(self):
+        self.start()
+        s = self.request()
+        (self.root/'wake').write_text('panther_gnss_LHD\n')
+        s.sendall(frame(STOP))
+        self.assertEqual(s.recv(8), frame(ERROR))
+        self.assertEqual(self.proc.wait(timeout=3), 4)
 
     def test_disconnect_failure_and_reconnect(self):
         self.start()

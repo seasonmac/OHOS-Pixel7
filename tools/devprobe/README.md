@@ -134,3 +134,14 @@ ARK_INTERRUPT_PROFILE=1 CPU_PROFILE="$profile_dir/interrupt.cpuprofile" bash too
 测试脚本发送两次 Debugger.pause，通过两次点击让应用进入下一段 JS。每次收到暂停事件后，先用 Profiler.enable 的 HiLog 请求和响应验证 VM 主线程正在处理命令，再启停采样。响应线程不对或日志不完整时退出，失败时停止本次测试进程。样本包含暂停和调试通信开销，不能把采样文件的总时长用作计算耗时。
 
 单独设置 ARK_CHECK_DISPATCH=1 且不设置 CPU_PROFILE 可在普通断点测试前观察运行中的 Profiler.enable 响应线程。此模式不会发送 Profiler.start。原库上直接运行中启停曾崩溃，详见[真机记录](../../docs/validation/ark-cpu.md#hdr01-无源码断点采样)。
+
+## 前台 GNSS 测试
+
+```sh
+export WITH_GNSS=1
+bash tools/devprobe/build.sh
+# unsigned 取上一步最后一行的 HAP 路径
+bash tools/devprobe/sign.sh "$serial" "$unsigned"
+```
+
+单独构建此变体。确认 org.panther.devprobe 未安装后按常规流程安装启动。启动仅查询系统开关和授权状态。经用户同意后开启系统定位、点「申请前台定位权限」并选择精确定位，再点「开始 20 秒测试」。切到后台或点「停止」会取消订阅。检查 PantherGnss 日志的 released、星表数、最大卫星数、GNSS 和其他回调计数，不输出坐标。GNSS 回调只按来源和时间筛选，无法据此证明定位精度。测试结束恢复原开关、卸载本次安装的包。

@@ -10,6 +10,10 @@ export PATH="$studio/tools/node/bin:$JAVA_HOME/bin:$studio/tools/ohpm/bin:$PATH"
 work=$(mktemp -d /private/tmp/devprobe.XXXXXXXX)
 echo "$work"
 cp -R app "$work/"
+if [[ ${WITH_GNSS:-0} == 1 ]]; then
+  [[ ${WITH_SPEAKER:-0} == 0 && ${WITH_NETWORK:-0} == 0 && ${WITH_MIC:-0} == 0 && ${PERIPHERAL_STATUS:-0} == 0 && ${HAPTIC_PRESETS:-0} == 0 && ${CAMERA_LIST:-0} == 0 && ${WITH_BLE:-0} == 0 && ${WITH_VULKAN:-0} == 0 && -z ${VIDEO_CLIP:-} ]] || exit 2
+  python3 "$src/../gnss/prepare_hap.py" "$work/app/entry/src/main"
+fi
 if [[ ${WITH_SPEAKER:-0} == 1 ]]; then
   [[ ${WITH_NETWORK:-0} == 0 && ${WITH_MIC:-0} == 0 && ${PERIPHERAL_STATUS:-0} == 0 && ${HAPTIC_PRESETS:-0} == 0 && ${CAMERA_LIST:-0} == 0 && ${WITH_BLE:-0} == 0 && ${WITH_VULKAN:-0} == 0 && -z ${VIDEO_CLIP:-} ]] || exit 2
   main="$work/app/entry/src/main"

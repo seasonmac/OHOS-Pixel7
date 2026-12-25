@@ -21,6 +21,8 @@ def check(path):
         expected = ['ohos.permission.INTERNET']
     if os.environ.get('WITH_SPEAKER') == '1':
         expected = []
+    if os.environ.get('WITH_GNSS') == '1':
+        expected = ['ohos.permission.APPROXIMATELY_LOCATION', 'ohos.permission.LOCATION']
     with zipfile.ZipFile(path) as hap:
         names = hap.namelist()
         if len(names) != len(set(names)) or hap.testzip() is not None:

@@ -1,0 +1,152 @@
+import geo from '@ohos.geoLocationManager'
+import access from '@ohos.abilityAccessCtrl'
+import common from '@ohos.app.ability.common'
+import hilog from '@ohos.hilog'
+import { BusinessError } from '@ohos.base'
+
+@Entry
+@Component
+struct Gnss {
+  @State locationOn: boolean = false
+  @State allowed: boolean = false
+  @State busy: boolean = false
+  @State status: string = '待检查'
+  @State tables: number = 0
+  @State peak: number = 0
+  @State fixes: number = 0
+  @State other: number = 0
+  private visible: boolean = false
+  private timer: number = -1
+  private satellite: boolean = false
+  private location: boolean = false
+  private started: number = 0
+
+  private log(value: string): void {
+    hilog.info(0x1200, 'PantherGnss', '%{public}s', value)
+  }
+
+  private inspect(): boolean {
+    try {
+      const id = (this.getUIContext().getHostContext() as common.UIAbilityContext).applicationInfo.accessTokenId
+      const manager = access.createAtManager()
+      this.locationOn = geo.isLocationEnabled()
+      this.allowed = manager.checkAccessTokenSync(id, 'ohos.permission.APPROXIMATELY_LOCATION') === 0 &&
+        manager.checkAccessTokenSync(id, 'ohos.permission.LOCATION') === 0
+      this.log('enabled=' + this.locationOn + ' allowed=' + this.allowed +
+        ' capable=' + canIUse('SystemCapability.Location.Location.Core'))
+      this.status = !this.locationOn ? '系统定位已关闭' : this.allowed ? '可以测试' : '需要前台定位权限'
+      return this.allowed && this.locationOn
+    } catch (err) {
+      this.locationOn = false
+      this.allowed = false
+      this.status = '状态查询失败'
+      this.log('inspect_error=' + (err as BusinessError).code)
+      return false
+    }
+  }
+
+  private async grant(): Promise<void> {
+    if (this.busy || !this.visible) { return }
+    this.busy = true
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext
+      await access.createAtManager().requestPermissionsFromUser(ctx,
+        ['ohos.permission.APPROXIMATELY_LOCATION', 'ohos.permission.LOCATION'])
+      this.inspect()
+    } catch (err) {
+      this.log('permission_error=' + (err as BusinessError).code)
+    } finally {
+      this.busy = false
+    }
+  }
+
+  private onSat = (info: geo.SatelliteStatusInfo): void => {
+    if (!this.visible || !this.satellite) { return }
+    this.tables++
+    this.peak = Math.max(this.peak, info.satellitesNumber)
+  }
+
+  private onFix = (fix: geo.Location): void => {
+    if (!this.visible || !this.location) { return }
+    if (fix.sourceType === geo.LocationSourceType.GNSS && fix.timeStamp >= this.started) {
+      this.fixes++
+    } else {
+      this.other++
+    }
+  }
+
+  private stop(reason: string): void {
+    if (!this.satellite && !this.location && this.timer < 0) { return }
+    if (this.timer >= 0) { clearTimeout(this.timer); this.timer = -1 }
+    if (this.location) {
+      try {
+        geo.off('locationChange', this.onFix)
+        this.location = false
+      } catch (err) {
+        this.log('location_off_error=' + (err as BusinessError).code)
+      }
+    }
+    if (this.satellite) {
+      try {
+        geo.off('satelliteStatusChange', this.onSat)
+        this.satellite = false
+      } catch (err) {
+        this.log('satellite_off_error=' + (err as BusinessError).code)
+      }
+    }
+    this.busy = this.location || this.satellite
+    this.status = this.busy ? '取消订阅失败，请重试停止' : reason === 'error' ? '启动失败' : '已停止'
+    this.log('end=' + reason + ' reports=' + this.tables + ' peak=' + this.peak +
+      ' gnss=' + this.fixes + ' other=' + this.other + ' released=' + !this.busy)
+  }
+
+  private start(): void {
+    if (!this.visible || this.busy || !this.inspect()) { return }
+    this.busy = true
+    this.tables = 0
+    this.peak = 0
+    this.fixes = 0
+    this.other = 0
+    this.started = Date.now()
+    this.timer = setTimeout(() => this.stop('timeout'), 20000)
+    try {
+      geo.on('satelliteStatusChange', this.onSat)
+      this.satellite = true
+      const request: geo.LocationRequest = { priority: geo.LocationRequestPriority.ACCURACY, timeInterval: 1 }
+      geo.on('locationChange', request, this.onFix)
+      this.location = true
+      this.status = '前台测试中'
+      this.log('subscribed=1')
+    } catch (err) {
+      this.log('subscribe_error=' + (err as BusinessError).code)
+      this.stop('error')
+    }
+  }
+
+  onPageShow(): void {
+    this.visible = true
+    if (!this.busy) { this.inspect() }
+  }
+
+  onPageHide(): void {
+    this.visible = false
+    this.stop('hidden')
+  }
+
+  aboutToDisappear(): void {
+    this.visible = false
+    this.stop('destroy')
+  }
+
+  build() {
+    Column({ space: 16 }) {
+      Text('GNSS · Pixel 7').fontSize(25)
+      Text(this.status).fontSize(18)
+      Text('星表 ' + this.tables + '   最多卫星 ' + this.peak + '   GNSS 回调 ' + this.fixes)
+      Button('刷新状态').enabled(!this.busy).onClick(() => { this.inspect() })
+      Button('申请前台定位权限').enabled(!this.busy && !this.allowed).onClick(() => { this.grant() })
+      Button('开始 20 秒测试').enabled(this.allowed && this.locationOn && !this.busy).onClick(() => this.start())
+      Button('停止').enabled(this.busy).onClick(() => this.stop('manual'))
+    }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+  }
+}

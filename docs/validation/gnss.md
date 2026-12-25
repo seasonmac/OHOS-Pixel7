@@ -228,3 +228,11 @@ OpenHarmony 7.0.0.39、6.1.162 临时内核。按[broker06 复测步骤](../../t
 两轮状态均为 3、1、2、4，停止并关闭返回 0，每轮均恢复待机。见 out/trio2/receiver-broker06/system-test/twice.log。私有配置复测 private2.log 记录 service_candidate=2，系统复测 recheck.log 记录 candidate_mapped=1，恢复原库后宿主 PID 9125，remote_config_rc=0。NI 未实现，当前按名可发现，按描述符未列出。
 
 out/trio2/gnss-broker-super06 仅更新 vendor_a，保留 HDF 配置。vendor.img SHA256 17e10c8272787b52627732a0efea890ee4a90ddbba9c8074ec4dff8c3bbf522a，super.img SHA256 3ebec5146614a5a4f398ac6530bef875ba2d0390e43bbede6ce67df7e66fb105。构建后逐分区回读和全部 SHA256SUMS 通过。候选未刷入。测试期间由脚本启动多会话代理，尚未配置系统自动管理。HAP、室外定位、重启后持久性未验证。
+
+## broker07 系统复测与普通 HAP
+
+同一次启动 37de4ab3，按[接收机包步骤](../../tools/gnss/receiver-package.md)使用 broker07 临时挂载。见 out/trio2/receiver-broker07/system-test/twice.log。系统宿主 9704 和代理 9728 连续完成两轮，启动分别 6978、6989 ms，停止 3419、3421 ms，状态均为 3、1、2、4，每轮 7 次空星表，均无位置回调，异常回调 UID 为 0 次。室内无法判断室外搜星和定位能力。恢复后宿主 10051，原适配库与服务库摘要前缀分别为 ee2288ae、6633ca78，nstandby=0，bcm47765 引用为 0。
+
+[DevProbe GNSS](../../tools/devprobe/README.md) 普通签名 HAP 安装、启动和卸载通过，out/trio2/hap07/live.log 记录 enabled=false allowed=false capable=true。未打开系统定位或申请授权，尚未验证应用订阅。
+
+out/trio2/gnss-broker-super07 仅改 vendor_a，条目从 474 增至 481。五个镜像 SHA256SUMS 通过，debugfs 读回 init 配置与源码一致。vendor.img SHA256 d06739260da5745fa8d2f8e086b24b3c77daeb1ac0195089cef3e70820561121，super.img SHA256 e1af7906657d22075ead2e833fa4739f3e5412cac7f56c0a8aec75c9bcab3c75。未刷入，开机监听和持久性待测。

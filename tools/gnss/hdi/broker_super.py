@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 import shutil
-import sys
+import argparse
 from tempfile import TemporaryDirectory
 
 if __package__:
@@ -17,7 +17,7 @@ BASE.update({'vendor.img': broker.BASE,
              'super.img': '094ccf0484874d4fd49be5df7a6aeba7f0c52683922aef427baec239632524eb'})
 
 
-def build(current, lp, package, dest):
+def build(current, lp, package, dest, *, managed=False):
     image.require(not dest.exists() and not dest.is_symlink(), 'destination exists')
     for name, expected in BASE.items():
         image.require_hash(lp if name == 'lp.bin' else current/name, expected)
@@ -25,7 +25,7 @@ def build(current, lp, package, dest):
     geometry = image.geometry(metadata)
     with TemporaryDirectory(dir=dest.parent) as tmp:
         out = Path(tmp)/'trial'
-        broker.build(current/'vendor.img', package, out)
+        broker.build(current/'vendor.img', package, out, managed=managed)
         changes = json.loads((out/'broker.json').read_text())
         for part in image.PARTS:
             name = part+'.img'
@@ -42,13 +42,17 @@ def build(current, lp, package, dest):
         image.require_hash(lp, BASE['lp.bin'])
         (out/'SHA256SUMS').write_text(''.join(f'{sha}  {name}\n' for name, sha in result.items()))
         report = dict(source='gnss01', input=BASE, output=result, geometry=geometry,
-                      device_tested=False, changed_partitions=['vendor_a'], manual_serve=True)
+                      device_tested=False, changed_partitions=['vendor_a'], manual_serve=not managed)
         (out/'super.json').write_text(json.dumps(report, sort_keys=True, indent=2)+'\n')
         out.rename(dest)
         print('super.img', result['super.img'])
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 5:
-        sys.exit('usage: broker_super.py GNSS01 LP_BIN BROKER_PACKAGE_ROOT DEST')
-    build(*map(Path, sys.argv[1:]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--managed', action='store_true', help='start the multi-session listener at boot')
+    parser.add_argument('current', type=Path)
+    parser.add_argument('lp', type=Path)
+    parser.add_argument('package', type=Path)
+    parser.add_argument('dest', type=Path)
+    build(**vars(parser.parse_args()))

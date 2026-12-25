@@ -10,10 +10,39 @@
 #include "gradient.h"
 #endif
 
-static int run(VkDevice d, VkQueue q, int card, VkFormat format, int native, int bytes, const uint32_t rgb[3])
+#ifdef GBM_PROBE
+#include "gbm_probe.h"
+#endif
+
+static int run(VkDevice d, VkQueue q, int card, int width, VkFormat format, int native, int bytes, const uint32_t rgb[3])
 {
-    const int width = 1080, height = 2292;
+    const int height = 2292;
     int pitch = (width * bytes + 63) & ~63;
+    uint64_t flags;
+    VkImageUsageFlags uses = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    printf("format=%u native=%d pitch=%d\n", format, native, pitch);
+    OK(usage(d, format, uses, &flags));
+#ifdef GBM_PROBE
+    (void)card;
+    AllocInfo info = {width, height, flags, native, 0};
+    GbmHandle *owner = NULL;
+    int result = allocate_buffer(&info, &owner);
+    printf("gbm format=%u result=%d handle=%d\n", format, result, owner != NULL);
+    if (control && format != VK_FORMAT_R8G8B8A8_UNORM)
+        return result == -2 && !owner ? 0 : 2;
+    if (result || !owner) return 2;
+    // Mutate a copy for the negative import cases. Keep the owner intact for FreeMem.
+    BufferHandle b = {.fd = owner->fd, .width = owner->width, .stride = owner->stride,
+        .height = owner->height, .size = owner->size, .format = owner->format,
+        .usage = owner->usage, .reserveFds = owner->reserveFds, .reserveInts = owner->reserveInts};
+    int size = b.size;
+    printf("gbm width=%d height=%d stride=%d size=%d\n", b.width, b.height, b.stride, size);
+    printf("gbm native=%d usage=%llx reserved=%u/%u fd_valid=%d\n", b.format,
+        (unsigned long long)b.usage, b.reserveFds, b.reserveInts, b.fd >= 0);
+    if (b.fd < 0 || b.width != width || b.height != height || b.stride != pitch ||
+        b.format != native || b.usage != flags || size < pitch * height ||
+        b.reserveFds || b.reserveInts) return 2;
+#else
     struct drm_mode_create_dumb dumb = {.width = pitch / bytes, .height = height, .bpp = bytes * 8};
     OK(ioctl(card, DRM_IOCTL_MODE_CREATE_DUMB, &dumb));
     printf("drm bpp=%u pitch=%u size=%llu\n", dumb.bpp, dumb.pitch, (unsigned long long)dumb.size);
@@ -24,29 +53,26 @@ static int run(VkDevice d, VkQueue q, int card, VkFormat format, int native, int
     OK(ioctl(card, DRM_IOCTL_MODE_DESTROY_DUMB, &drop));
     int size = dumb.size;
     BufferHandle b = {.width = width, .height = height, .fd = prime.fd, .size = size, .stride = pitch, .format = native};
-    uint64_t flags;
-    VkImageUsageFlags uses = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    printf("format=%u native=%d pitch=%d\n", format, native, pitch);
-    OK(usage(d, format, uses, &flags));
     b.usage = flags;
+#endif
     VkNativeBufferOHOS nb = {S(NATIVE_BUFFER_OHOS), .handle = (struct OHBufferHandle *)&b};
     VkImageCreateInfo ci = {S(IMAGE_CREATE_INFO), .pNext = &nb, .imageType = VK_IMAGE_TYPE_2D,
         .format = format, .extent = {width, height, 1}, .mipLevels = 1, .arrayLayers = 1,
         .samples = VK_SAMPLE_COUNT_1_BIT, .usage = uses};
     VkImage img;
     b.stride = pitch - 64;
-    if (image(d, &ci, NULL, &img) != VK_ERROR_INVALID_EXTERNAL_HANDLE) return 2;
+    OK(image(d, &ci, NULL, &img) != VK_ERROR_INVALID_EXTERNAL_HANDLE);
     b.stride = pitch;
     b.size = pitch * height - 1;
-    if (image(d, &ci, NULL, &img) != VK_ERROR_INVALID_EXTERNAL_HANDLE) return 2;
+    OK(image(d, &ci, NULL, &img) != VK_ERROR_INVALID_EXTERNAL_HANDLE);
     b.size = size;
     if (format != VK_FORMAT_R8G8B8A8_UNORM) {
         b.format = NATIVEBUFFER_PIXEL_FMT_RGBA_8888;
-        if (image(d, &ci, NULL, &img) != VK_ERROR_INVALID_EXTERNAL_HANDLE) return 2;
+        OK(image(d, &ci, NULL, &img) != VK_ERROR_INVALID_EXTERNAL_HANDLE);
         b.format = native;
     }
     b.usage |= 1ULL << 11;
-    if (image(d, &ci, NULL, &img) != VK_ERROR_INVALID_EXTERNAL_HANDLE) return 2;
+    OK(image(d, &ci, NULL, &img) != VK_ERROR_INVALID_EXTERNAL_HANDLE);
     b.usage = flags;
     OK(image(d, &ci, NULL, &img));
     VkCommandPoolCreateInfo pci = {S(COMMAND_POOL_CREATE_INFO), .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT};
@@ -132,11 +158,17 @@ static int run(VkDevice d, VkQueue q, int card, VkFormat format, int native, int
     PROC(d, DestroyCommandPool)(d, pool, NULL);
     destroyImage(d, img, NULL);
     OK(munmap(ptr, size));
+#ifdef GBM_PROBE
+    free_buffer(owner);
+    if (fcntl(b.fd, F_GETFD) != -1 || errno != EBADF) return 5;
+    printf("gbm released=%u\n", format);
+#else
     OK(close(b.fd));
+#endif
     return 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     setbuf(stdout, NULL);
     alarm(30);
@@ -161,17 +193,39 @@ int main(void)
     OK(createDevice(gpu, &device, NULL, &d));
     VkQueue q;
     PROC(d, GetDeviceQueue)(d, 0, 0, &q);
+#ifdef GBM_PROBE
+    if (argc != 2) return 1;
+    OK(open_allocator(argv[1]));
+    int card = -1;
+#else
+    (void)argc;
+    (void)argv;
     int card = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
     if (card < 0) return 1;
-    int rc = run(d, q, card, VK_FORMAT_R8G8B8A8_UNORM, NATIVEBUFFER_PIXEL_FMT_RGBA_8888, 4,
-        (uint32_t[]){0xff0000ff, 0xff00ff00, 0xffff0000});
-    if (!rc) {
-        rc = run(d, q, card, VK_FORMAT_R5G6B5_UNORM_PACK16, NATIVEBUFFER_PIXEL_FMT_RGB_565, 2,
+#endif
+    const int widths[] = {
+        1080,
+#ifdef GBM_PROBE
+        // Exercise both sides of the shared 1088-pixel alignment boundary.
+        1087, 1088, 1089, 1080,
+#endif
+    };
+    int rc = 0;
+    for (unsigned i = 0; !rc && i < sizeof(widths) / sizeof(widths[0]); i++) {
+        int w = widths[i];
+        rc = run(d, q, card, w, VK_FORMAT_R8G8B8A8_UNORM, NATIVEBUFFER_PIXEL_FMT_RGBA_8888, 4,
+            (uint32_t[]){0xff0000ff, 0xff00ff00, 0xffff0000});
+        if (!rc) rc = run(d, q, card, w, VK_FORMAT_R5G6B5_UNORM_PACK16, NATIVEBUFFER_PIXEL_FMT_RGB_565, 2,
             (uint32_t[]){0xf800, 0x07e0, 0x001f});
-        rc |= run(d, q, card, VK_FORMAT_A2B10G10R10_UNORM_PACK32, NATIVEBUFFER_PIXEL_FMT_RGBA_1010102, 4,
+        if (!rc) rc = run(d, q, card, w, VK_FORMAT_A2B10G10R10_UNORM_PACK32, NATIVEBUFFER_PIXEL_FMT_RGBA_1010102, 4,
             (uint32_t[]){0xc00003ff, 0xc00ffc00, 0xfff00000});
     }
+#ifdef GBM_PROBE
+    OK(uninit_gbm());
+    OK(dlclose(allocator));
+#else
     close(card);
+#endif
     PROC(d, DestroyDevice)(d, NULL);
     ((PFN_vkDestroyInstance)dev->get(instance, "vkDestroyInstance"))(instance, NULL);
     return rc;

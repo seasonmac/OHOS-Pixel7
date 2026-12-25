@@ -144,7 +144,7 @@ bash performance/panther/native-vk/vkloader/linear.sh "$serial" out/p2-linear/ch
 
 - [ICD](../../performance/panther/native-vk/vkloader/native.h) 需要显式定义 PANTHER_EXTENDED_LINEAR。未定义时生成的原版库与真机一致。候选 SHA-256 为 a25e1d3c79dd19986b4bdd5c13357786ab3a2482f92b94de870bd5af58e40e57。
 - [分配器构建脚本](../../ports/phone/allocator/linear.sh) 在服务器 out/panther 下执行，使用同目录的模板和两份补丁。先验证原始源码并应用现有补丁，再给候选应用 [linear.patch](../../ports/phone/allocator/linear.patch)。保留原始 p0-core02/allocator 源路径生成对照，核对动态导出和对照库。服务器目录 linear.HnYbXDZB，原版 SHA-256 为 89272d5ec77e40efe7787843cdd6677db9abc07004253dce5e1ef65d057db3aa，与真机完全相同。候选为 0193c23ebdbf3c972fd0519a0d3fab214232b80377444c8f20af3f3dc8ee2022。原版和候选都保留了既有的有符号与无符号比较编译告警。
-- 候选分配器仅在服务器编译。下一步需联合部署两个候选，重复 buffers.sh、格式 4 和 64 交换链实测、截图颜色和唤醒检查，复测现有 RGBA8 与视频路径。默认构建尚未启用候选。
+- 本节记录时仅在服务器编译，后续已完成[独立进程联合验证](#bus01-分配器与候选-icd-联合验证)。下一步需在系统中联合部署两个候选，重复 buffers.sh、格式 4 和 64 交换链实测、截图颜色和唤醒检查，复测现有 RGBA8 与视频路径。默认构建尚未启用候选。
 
 ## bus01 扫描输出与交换链深度
 
@@ -213,3 +213,33 @@ bash "$p/linear.sh" "$serial" "$d/clear"
 ```
 
 本机记录为 out/p2-gradient 下的 run1/test.log、run2/test.log、clear/test.log、end.log 和 tests.log。run2 用仓库脚本从新目录构建主机工具。两组手机测试程序 SHA-256 均为 942dca909ab3441c6a1b33393ca2520b07cbb05426c51628065e79100d01d81c。测试程序直接编入候选 ICD 代码，另行编译的候选库哈希仍为上文的 a25e1d3c 开头的值。
+
+## bus01 分配器与候选 ICD 联合验证
+
+2026-12-25，Pixel 7 bus01，OpenHarmony 7.0.0.39，内核 6.1.162，启动 6ad134d8，Mali-G710。直接调用原版和候选版 libdisplay_buffer_vendor.z.so 的 GbmAllocMem 与 GbmFreeMem，分别在独立进程加载。两组共六对进程，均编入同一候选 ICD。分别用 1080、1087、1088、1089、1080 的宽度依次申请三种格式，高度 2292，usage 0x308。每次以返回的 DMA-BUF 导入 Vulkan，清屏、绘制上节渐变、同步并逐像素检查。释放后用 F_GETFD 检查原描述符已关闭。未替换或挂载库。
+
+| 格式 | 原版成功分配 | 候选成功分配 | 宽度不超过 1088 时行跨度 B | 宽度 1089 时行跨度 B |
+|---|---:|---:|---:|---:|
+| RGBA8 | 30/30 | 30/30 | 4352 | 4416 |
+| RGB565 | 0/30 | 30/30 | 2176 | 2240 |
+| RGBA_1010102 | 0/30 | 30/30 | 4352 | 4416 |
+
+原版拒绝新增格式均返回 -2 和空句柄。120 次成功分配均通过清屏、渐变和释放检查。两组日志一致，合计 298,363,392 个渐变像素零差异。分配长度向上对齐至 4096 字节。原有直接 DRM 分配的清屏和渐变测试各重跑一组通过。收尾 render_service 仍为 PID 987，内核环形日志的 GPU 异常筛选为零，临时目录计数为零，wlan0 up，设备息屏。系统分配器及 ICD 哈希不变。
+
+**接口差异**。设备端 drivers/peripheral/base/buffer_handle.h 的句柄长 56 字节，候选分配指令也为 56 字节。本机 API 23 native_window/buffer_handle.h 在 virAddr 后另有 key。初版直接按 SDK 大小复制造成越界读取，try1、try2 作废。测试现按设备布局读取并逐字段转换，保留原始句柄用于释放。此差异只在测试中确认。候选 ICD 导入使用两者共有的前缀。应用实际使用的 OH_NativeBuffer、系统交换链、合成及 HDR 输出仍需联合部署验收，不能沿用此处结果。
+
+### 复测
+
+使用上文 SHA-256 为 0193c23e 开头的服务器候选，设置 allocator 为本地文件路径，沿用上节 SPIRV_AS_VALIDATE 或 SPIRV_TOOLS。脚本同时核对手机原库完整哈希。只对上述两个版本的 VDI 私有接口有效。
+
+```bash
+p=performance/panther/native-vk/vkloader
+d=out/p2-alloc-repeat
+mkdir "$d"
+for run in edge1 edge2; do
+    bash "$p/gbm_probe.sh" "$serial" "$allocator" "$d/$run" || break
+    python3 "$p/gbm_check.py" "$d/$run/test.log"
+done
+```
+
+本机记录在 out/p2-alloc，正式样本为 edge1/test.log 和 edge2/test.log，fixed1 为单一宽度预试。clear、draw 为直接 DRM 回归，end.log 为清理与哈希检查，tests.log 为主机测试。正式测试程序 SHA-256 为 29c99b2a0dcdf3b699b3dc4d53f3729d424bd456a840ed2f31dd90299d2cbac3。离线检查另行注入像素错误、异常句柄、非零保留项、错误行跨度、进程失败、缺失释放、启动变化，七项均被拒绝。

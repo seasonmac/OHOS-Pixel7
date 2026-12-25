@@ -66,6 +66,9 @@ int main(void)
     CHECK(OH_AudioStreamBuilder_SetSampleFormat(builder, AUDIOSTREAM_SAMPLE_S16LE));
     CHECK(OH_AudioStreamBuilder_SetRendererInfo(builder, AUDIOSTREAM_USAGE_MUSIC));
     CHECK(OH_AudioStreamBuilder_SetRendererWriteDataCallback(builder, fill, NULL));
+#ifdef TAIL_FRAMES
+    CHECK(OH_AudioStreamBuilder_SetFrameSizeInCallback(builder, TAIL_FRAMES));
+#endif
     CHECK(OH_AudioStreamBuilder_GenerateRenderer(builder, &renderer));
 #ifdef STOP_PROBE
     printf("pid=%d\n", getpid());
@@ -107,6 +110,10 @@ int main(void)
     CHECK(OH_AudioRenderer_GetCurrentState(renderer, &state));
     if (state != AUDIOSTREAM_STATE_STOPPED || !mapped(argv[1])) goto cleanup;
     CHECK(OH_AudioRenderer_GetUnderflowCount(renderer, &finalDrops));
+    int64_t finalWritten;
+    CHECK(OH_AudioRenderer_GetFramesWritten(renderer, &finalWritten));
+    printf("final callbacks=%u frames=%u written=%" PRId64 "\n",
+        atomic_load(&callbacks), atomic_load(&frames), finalWritten);
     printf("stopped %s drops=%u\n", argv[2], finalDrops);
 #endif
     result = 0;

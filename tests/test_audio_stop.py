@@ -65,3 +65,20 @@ class StopTest(unittest.TestCase):
                     log.replace('[57]Hpae','[58]Hpae'), log.replace('B|539','B|901')]:
             with self.assertRaises(ValueError):
                 trace_offsets(bad, False)
+
+    def test_tail(self):
+        from tools.audio.tail import account
+        raw = sample(False, False) + 'final callbacks=301 frames=288960 written=288000\n'
+        raw += '# entries-in-buffer/entries-written: 900/900\nTRACE_DONE\n'
+        def mark(label):
+            return 'tracing_mark_write: B|539|H:'+label+'|I35\n'
+        read = mark('[57]RendererInServer OnWriteData cacheCount:1')
+        empty = read+mark('[57]RendererInServer near underrun')+mark('[57]HpaeSinkInputNode::DoProcess underflow')
+        raw += mark('HpaeRendererStreamImpl::Start[57]') + empty + read*299
+        raw += mark('HpaeRendererStreamImpl::Drain[57]') + read + empty
+        raw += mark('HpaeRendererStreamImpl::Stop[57]') + empty
+        self.assertEqual(account(raw,960)[3:], (288000,300,0,960,1,2))
+        for bad in (raw.replace('900/900','890/900'),raw.replace(read,'',1),
+                    raw.replace('written=288000','written=287999'),raw.replace('[57]Renderer','[58]Renderer')):
+            with self.assertRaises(ValueError):
+                account(bad,960)

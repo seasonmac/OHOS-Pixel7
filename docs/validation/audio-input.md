@@ -244,3 +244,18 @@ python3 tools/audio/stop.py "$d/trace1" --trace
 两次空读都在客户端请求停止和服务端开始排空之后。暂停后停止的另外 4 轮均无空读，原库两轮仍有非法排空日志，0080 两轮均无。服务器 audio_framework/services/audio_engine/node/src/hpae_sink_input_node.cpp（SHA-256 a41efee416c218ba7eb59aa2a274086200343b582e4a112bac7152b483cc71ea）中 ReadToAudioBuffer 在读失败时先发 UNDERFLOW，再对排空发 DRAINED。RendererInServer::HandleOperationUnderflow 在起播保护期后增加计数。该顺序与真机跟踪一致。0080 没有修复直接停止计数。本次未改计数规则，不能据此判断有可闻断音或尾帧丢失，仍需非零尾帧输出验证。
 
 原始记录在 out/p1-speaker/client/trace1/1–8 号日志。after.log 和 end.log 显示双侧功放关闭，原库摘要保持，audio_server、audio_host、hdcd 进程未变，跟踪标志为 0，时钟恢复 local。
+
+## hdr01 直接停止的尾帧核算
+
+同一启动、原库、48 kHz 双声道静音。执行 `bash tools/audio/tail.sh "$SERIAL" out/p1-speaker/client/tail2`，已有日志用 `python3 -m tools.audio.tail out/p1-speaker/client/tail2`。zaudio 覆盖起播到停止，按会话统计 RendererInServer OnWriteData 请求，扣除 near underrun，再按每周期 960 帧减去最后一块 HPAE 补零。隔离测试期间若检测到其他会话则拒绝归因无会话号的补零标记。
+
+| 回调帧 | 最终确认写入 | 非空请求 | 补零帧 | 起播空读 | 排空与停止空读 |
+|---:|---:|---:|---:|---:|---:|
+| 960 | 292800 | 305 | 0 | 6 | 2 |
+| 1024 | 293888 | 307 | 832 | 4 | 2 |
+| 4458 | 298686 | 312 | 834 | 4 | 2 |
+| 4458 | 298686 | 312 | 834 | 0 | 2 |
+| 1024 | 296960 | 310 | 640 | 0 | 2 |
+| 960 | 295680 | 308 | 0 | 1 | 2 |
+
+6/6 与 GetFramesWritten 一致。每轮应用填充量均比确认写入多一个回调块，未计为已写入。首个非空请求至排空前未见空读。这个结果仅覆盖服务端请求量，未直接读取扬声器驱动输出，也未证明非零尾帧、淡出或听感正常。

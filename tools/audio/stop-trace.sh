@@ -16,12 +16,25 @@ restore_clock() {
     fi
 }
 trap restore_clock EXIT
-"$1" "$2" "$3" &
-probe=$!
-sleep 4
-hitrace --trace_clock mono -b 8192 -t 4 zaudio 2>&1 |
-    grep -E '^# entries-in-buffer|HpaeSinkInputNode::DoProcess underflow|HpaeRendererStreamImpl::(Drain|Stop)|RendererInServer::(Drain|Stop)|::DrainAudioStream|::StopAudioStream|HpaeRendererStreamImpl::underrun'
-wait "$probe"
+trace_audio() {
+    hitrace --trace_clock mono -b 8192 -t "$1" zaudio 2>&1 |
+        grep -E '^# entries-in-buffer|HpaeSinkInputNode::DoProcess underflow|HpaeRendererStreamImpl::(Start|Drain|Stop)|::DrainAudioStream|::StopAudioStream|HpaeRendererStreamImpl::underrun|RendererInServer (OnWriteData cacheCount|near underrun)'
+}
+if test "${4:-}" = full; then
+    trace_audio 9 &
+    tracing=$!
+    sleep 1
+    result=0
+    "$1" "$2" "$3" || result=$?
+    wait "$tracing"
+    test "$result" = 0
+else
+    "$1" "$2" "$3" &
+    probe=$!
+    sleep 4
+    trace_audio 4
+    wait "$probe"
+fi
 restore_clock
 idle
 echo TRACE_DONE

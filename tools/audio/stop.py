@@ -19,7 +19,7 @@ def check(text, guarded, pause):
     need(first == last and re.fullmatch(path+r'/libaudio_stream_client\.z\.so', first), 'wrong client')
     rows = [tuple(map(int,row)) for row in re.findall(
         r'^callbacks=(\d+) frames=(\d+) written=(\d+) position=(\d+) timestamp=(\d+) underruns=0$', text, re.M)]
-    need(len(rows) == 6 and text.count('callbacks=') == 6 and
+    need(len(rows) == 6 and len(re.findall(r'^callbacks=', text, re.M)) == 6 and
          all(all(0 < i < j for i,j in zip(a,b)) for a,b in zip(rows,rows[1:])), 'stream progress')
     rate = (rows[-1][3]-rows[0][3])*1e9/(rows[-1][4]-rows[0][4])
     need(47000 <= rate <= 49000, 'position rate')

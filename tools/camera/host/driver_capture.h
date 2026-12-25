@@ -2,7 +2,7 @@
 #include "../queue/loopback.h"
 
 // Local endpoint of the installed StreamOperatorCallbackProxy. Decode only
-// the three synchronous callbacks expected for the single synthetic request.
+// the three synchronous callbacks expected for the single preview request.
 class DriverEvents final : public OHOS::IPCObjectStub {
 public:
     DriverEvents() : IPCObjectStub(Cam::IStreamOperatorCallback::GetDescriptor()) {}
@@ -31,7 +31,7 @@ public:
     }
 };
 
-static int captureRemote(const Remote &stream, DriverEvents &events, unsigned index)
+static int captureRemote(const Remote &stream, DriverEvents &events, unsigned index, bool real)
 {
     constexpr int32_t streamId = 1;
     const auto token = Cam::IStreamOperator::GetDescriptor();
@@ -49,8 +49,12 @@ static int captureRemote(const Remote &stream, DriverEvents &events, unsigned in
         !data.WriteBool(true) || !data.WriteBool(false) ||
         !sendCommand(stream, Cam::CMD_STREAM_OPERATOR_CAPTURE, data, reply)) {
         rc = 115;
-    } else if (events.stage != 3 || events.stamp != 1000000000ULL + index) {
+    } else if (events.stage != 3 || !events.stamp || (!real && events.stamp != 1000000000ULL + index)) {
         rc = 116;
+    } else if (real) {
+        // Validate queue layout, fence and timestamp only. No CPU readback.
+        if (!loop.AcquireAndRelease(nullptr, 0, true) ||
+            loop.Timestamp() != static_cast<int64_t>(events.stamp) || loop.AvailableEvents() != 1) rc = 117;
     } else {
         static uint8_t expected[panther::nv12queue::Bytes];
         memset(expected, 90 + index, 640 * 480);
@@ -65,6 +69,9 @@ static int captureRemote(const Remote &stream, DriverEvents &events, unsigned in
     MessageParcel detach, detached;
     if (!detach.WriteInterfaceToken(token) || !detach.WriteInt32(streamId) ||
         !sendCommand(stream, Cam::CMD_STREAM_OPERATOR_DETACH_BUFFER_QUEUE, detach, detached)) return 118;
-    if (!rc) printf("driver_capture=%u callbacks=3 surface_events=1 nv21=matched returned=1 detached=1\n", index);
+    if (!rc && real) {
+        printf("driver_cp2a=%u callbacks=3 surface_events=1 timestamp_ns=%llu returned=1 detached=1\n",
+            index, static_cast<unsigned long long>(events.stamp));
+    } else if (!rc) printf("driver_capture=%u callbacks=3 surface_events=1 nv21=matched returned=1 detached=1\n", index);
     return rc;
 }

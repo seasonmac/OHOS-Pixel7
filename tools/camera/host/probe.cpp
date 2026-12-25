@@ -91,11 +91,16 @@ int main(int argc, char **argv)
     alarm(12);
     if (argc == 2 && !strcmp(argv[1], "driver")) return driverProbe();
     const bool driverCapture = argc == 2 && !strcmp(argv[1], "driver-capture");
-    if (driverCapture || (argc == 2 && !strcmp(argv[1], "driver-config"))) {
-        puts("driver_source=synthetic");
-        pid_t worker = startWorker(true, driverCapture ? 1 : 0);
+    const bool realDriver = argc == 2 && !strcmp(argv[1], "driver-cp2a");
+    if (driverCapture || realDriver || (argc == 2 && !strcmp(argv[1], "driver-config"))) {
+#ifndef HWL_PREVIEW
+        if (driverCapture || realDriver) return 113;
+#endif
+        if (realDriver) alarm(50);
+        puts(realDriver ? "driver_source=cp2a" : "driver_source=synthetic");
+        pid_t worker = startWorker(!realDriver, (driverCapture || realDriver) ? 1 : 0);
         if (worker < 0) return 112;
-        int rc = driverProbe(true, driverCapture);
+        int rc = driverProbe(true, driverCapture || realDriver, realDriver);
         close(panther::socketFd);
         int status = 0;
         bool done = waitpid(worker, &status, 0) == worker && WIFEXITED(status) && WEXITSTATUS(status) == 0;

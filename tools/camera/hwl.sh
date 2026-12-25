@@ -39,6 +39,11 @@ if [[ ${HWL_BURST:-0} == 1 ]]; then
     [[ $frames == 1 ]]
     frames=8
 fi
+driver=${HWL_CP2A_DRIVER:-0}
+[[ $driver == 0 || ( $driver == 1 && $frames == 1 && ${HWL_DRIVER_CAPTURE:-0} == 0 && ${HWL_DRIVER_CONFIG:-0} == 0 ) ]]
+if [[ $driver == 1 ]]; then
+    [[ ${HWL_GXP:-0} == 1 && ${HWL_CL_SEGMENTER:-0} == 1 ]]
+fi
 repeat=${HWL_REPEAT:-0}
 [[ $repeat == 0 || ( $repeat == 1 && $frames == 8 ) ]]
 if [[ ${HWL_PREVIEW:-0} == 1 ]]; then
@@ -75,6 +80,12 @@ CHECK
 files=(hwl runtime.tar)
 if [[ ${HWL_BRIDGE:-0} == 1 ]]; then
     files+=(bridge/probe bridge/libpanther_camera_vdi.z.so)
+    if [[ $driver == 1 ]]; then
+        LC_ALL=C grep -aq 'driver_source=cp2a' "$d/bridge/probe"
+        LC_ALL=C grep -aq 'driver_cp2a=' "$d/bridge/probe"
+        shasum -a256 "$d/bridge/camera_host_config.hcb" |grep '^0afaeea4a2248d93f5b14570132aea57f3f7f6a159fa6cb2861a9bfc654a90db '
+        files+=(bridge/camera_host_config.hcb)
+    fi
 fi
 if [[ ${HWL_COMPILER:-0} == 1 ]]; then
     "$ndk/toolchains/llvm/prebuilt/$host/bin/aarch64-linux-android35-clang" -O2 -Wall -Wextra -Werror \
@@ -131,7 +142,7 @@ for f in "${files[@]}"; do
     hdc -t "$serial" file send "$d/$f" "$dir/${f##*/}"
     phone "sha256sum $dir/${f##*/}"|grep "^$hash "
 done
-phone "bridge_repeat=$repeat; bridge_preview=$frames; bridge_config=${HWL_CONFIGURE:-0}; mode=$mode; reuse=$reuse; cd $dir && mkdir work && cd work && tar xf ../runtime.tar || exit 1; $(cat tools/camera/hwl-device.sh)" |
+phone "bridge_driver=$driver; bridge_repeat=$repeat; bridge_preview=$frames; bridge_config=${HWL_CONFIGURE:-0}; mode=$mode; reuse=$reuse; cd $dir && mkdir work && cd work && tar xf ../runtime.tar || exit 1; $(cat tools/camera/hwl-device.sh)" |
     tr -d '\r' | tee "$d/hwl.log"
 checks=()
 if [[ $frames == 8 ]]; then checks+=(--burst); fi
@@ -143,4 +154,8 @@ if [[ ${HWL_MAPPER:-0} == 1 ]]; then checks+=(--mapper); fi
 if [[ ${HWL_CONFIGURE:-0} == 1 ]]; then checks+=(--configure); fi
 if [[ ${HWL_FRAME:-0} == 1 || ${HWL_PREVIEW:-0} == 1 ]]; then checks+=(--frame); fi
 python3 tools/camera/hwl.py "$d/hwl.log" "${mode:-${3:-}}" ${checks[@]+"${checks[@]}"}
-if [[ ${HWL_BRIDGE:-0} == 1 ]]; then python3 tools/camera/bridge/check.py "$d/hwl.log" "${HWL_CONFIGURE:-0}" "$frames" "$repeat"; fi
+if [[ $driver == 1 ]]; then
+    python3 tools/camera/bridge/check_driver.py "$d/hwl.log"
+elif [[ ${HWL_BRIDGE:-0} == 1 ]]; then
+    python3 tools/camera/bridge/check.py "$d/hwl.log" "${HWL_CONFIGURE:-0}" "$frames" "$repeat"
+fi

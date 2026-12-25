@@ -67,6 +67,12 @@ if [ -n "$mode" ]; then
     test "$(ls -1 /sys/class/lwis | wc -l)" -eq 24
     test "$(ls -1 /dev/lwis-* | wc -l)" -eq 24
 fi
+if [ "${bridge_driver:-0}" = 1 ]; then
+    test "${bridge_preview:-0}" = 1 && test "${bridge_repeat:-0}" = 0 || exit 1
+    sha256sum /vendor/lib64/libcamera_host_service_1.0.z.so |grep '^b9987448b91eb4c42969bc588c32adf42b0593479d70b1d06dcf09dd2387166b '
+    mv ../camera_host_config.hcb .
+    chmod 644 camera_host_config.hcb
+fi
 if [ "$mode" = --janeiro ]; then
     . ../janeiro-device.sh
     if [ -f ../gxp-device.sh ]; then
@@ -85,7 +91,11 @@ if [ -f ../probe ]; then
     if [ "${bridge_preview:-0}" = 1 ]; then action=preview; fi
     if [ "${bridge_preview:-0}" = 8 ]; then action=burst; fi
     if [ "${bridge_repeat:-0}" = 1 ]; then action=repeat; fi
-    ../probe "$action" 2>&1 &
+    if [ "${bridge_driver:-0}" = 1 ]; then
+        LD_LIBRARY_PATH=/vendor/lib64:/system/lib64/chipset-sdk-sp:/system/lib64/chipset-sdk:/system/lib64/platformsdk ../probe driver-cp2a 2>&1 &
+    else
+        ../probe "$action" 2>&1 &
+    fi
 else
     LD_LIBRARY_PATH=/vendor/panther /vendor/panther/linker64 "$PWD/../hwl" $mode 2>&1 &
 fi

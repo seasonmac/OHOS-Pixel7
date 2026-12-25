@@ -296,3 +296,15 @@ HWL_PREVIEW=1 HWL_DRIVER_CAPTURE=1 bash tools/camera/host/run.sh "$serial" out/t
 ```
 
 两个 host.log 记录真实系统 HDF 驱动 Dispatch 4 打开 lcam001 和 lcam002，通过返回的设备和流对象进行 SendRequest。每路完成 640×480 NV21 配置，最大缓冲数 4。采集版每路发起 Capture(11)，收到 3 个回调、1 次 Surface 通知，NV21 内容与时间戳均正确。缓冲已归还，队列已解绑，两路均完成流释放和关闭。测试使用进程内的 HDF 驱动和合成 worker，未打开物理摄像头，尚不覆盖 CameraKit 应用链路。
+
+## 37de4ab3 双路 Capture 回归
+
+OHOS 7.0.0.39，6.1.162 临时内核。使用 HWL_PREVIEW=1 编译 vdi、host，带 camera_host_config.hcb，运行 `HWL_DRIVER_CAPTURE=1 HWL_PREVIEW=1 bash tools/camera/host/run.sh "$serial" out/trio2/cap07`。result.log 中 lcam001、lcam002 各一帧 640×480 合成 NV21，均为 callbacks=3、surface_events=1、returned=1、detached=1。两路关闭，worker_ok=1，CLEAN。
+
+原厂输入的独立构建已通过，命令如下。
+
+```sh
+HWL_CP2A_DRIVER=1 HWL_BRIDGE=1 HWL_PREVIEW=1 HWL_CONFIGURE=1 HWL_COMPILER=1 HWL_NO_RECTIFACE=1 HWL_MAPPER=1 HWL_SESSION=1 HWL_METADATA=1 HWL_CL_SEGMENTER=1 HWL_GXP=1 HWL_JANEIRO=1 HWL_EDGE_RUNTIME=1 HWL_LOCAL_SENSOR=1 bash tools/camera/hwl.sh --check out/trio2/driver-real-local --mali
+```
+
+真实输入要求两路 HWL 各一帧，核对 HDF IPC、Surface 与 HWL 时间戳相同，并检查归还、释放和关闭。仅合成回环或仅 HWL 出帧的日志均不满足条件。A 槽成功位已清除，B 槽不可启动，尚未确认独占和启动记录恢复，因此未加载需重启清理的模块。真实完整链路、应用预览、拍照和录像待测。

@@ -88,3 +88,14 @@ class PresentSubmitTest(unittest.TestCase):
         self.assertEqual(summary['sleep']['run'], {None: 1})
         self.assertEqual(summary['sleep']['over_10ms'], 1)
         self.assertEqual(summary['sender']['delay']['p95_us'], 1)
+
+    def test_affinity_guard(self):
+        from tools.graphics.present.pacing import check_mask
+        log = ('MASK 913 3f 11 12\nSAMPLE 1\nSAMPLE 2\nMASK_END 913 3f 11 12\n'
+               'MASK_RESTORED 913 ff 11 12\n')
+        self.assertEqual(check_mask(log, '3f'), ('913','11','12'))
+        for bad in (log.replace('ff', '3f'), log.replace('913', '914', 1),
+                    log.replace('11 12', '11 11'), log.replace('11 12', '11 13', 1),
+                    log.replace('SAMPLE 2', 'dropped')):
+            with self.assertRaises(ValueError):
+                check_mask(bad, '3f')

@@ -41,6 +41,19 @@ echo PRIORITY_END \$target_prio
 )
 test \$? = 0 || exit 1"
 fi
+if [[ -n ${PACE_MASK:-} ]]; then
+    [[ $PACE_MASK == ff || $PACE_MASK == 3f ]] || exit 2
+    [[ -z ${QUEUE_TRACE_DIR:-} && -z ${PACE_PRIORITY:-} && ${PACE_SAMPLE:-0} == 1 ]] || exit 2
+    observe="(
+set -eu
+target_mask=$PACE_MASK
+$(cat "$(dirname "$0")/affinity-device.sh")
+$observe
+check_masks || exit 1
+echo MASK_END \$host \$target_mask \$threads
+)
+test \$? = 0 || exit 1"
+fi
 if [[ ${PACE_SUBMIT:-0} == 1 ]]; then
     [[ ${PACE_PANEL:-0} == 1 && ${PACE_SAMPLE:-0} == 1 && -z ${QUEUE_TRACE_DIR:-} ]] || exit 2
     observe="(

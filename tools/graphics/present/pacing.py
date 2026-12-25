@@ -109,7 +109,23 @@ def check_priority(raw, rs, target):
     return start[1]
 
 
-def compare(root, sampled, gpu=False, acquire=False, panel=False, depth=False, priority=False, reverse=False):
+def check_mask(raw, target):
+    def marker(name):
+        match, = re.findall(r'^'+name+r' (\d+) (ff|3f) ((?:\d+ )*\d+)$', raw, re.M)
+        host, mask, tasks = match
+        tids = tuple(tasks.split())
+        need(len(tids) == len(set(tids)), 'repeated IPC thread')
+        return host, mask, tids
+
+    host, mask, tids = marker('MASK')
+    need(mask == target and marker('MASK_END') == (host, mask, tids) and
+         marker('MASK_RESTORED') == (host, 'ff', tids), 'mask or IPC identity')
+    need(raw.index('MASK ') < raw.index('SAMPLE ') < raw.rindex('SAMPLE ') <
+         raw.index('MASK_END ') < raw.index('MASK_RESTORED '), 'mask window')
+    return (host, *tids)
+
+
+def compare(root, sampled, gpu=False, acquire=False, panel=False, depth=False, priority=False, reverse=False, mask=False):
     before = (root/'before.log').read_text().splitlines()[:3]
     after = (root/'after.log').read_text().splitlines()[:3]
     need(before == after and len(before) == 3 and all(i.isdigit() for i in before[1:]),
@@ -122,11 +138,12 @@ def compare(root, sampled, gpu=False, acquire=False, panel=False, depth=False, p
             label = label.replace('Next', 'Acquire')
         if depth:
             label = label.replace('Next', '3')
-        if priority:
+        if priority or mask:
+            suffix = 'Mask' if mask else 'Nice'
             if reverse:
-                label = label.removesuffix('Next') if label.endswith('Next') else label+'Nice'
+                label = label.removesuffix('Next') if label.endswith('Next') else label+suffix
             else:
-                label = label.replace('Next', 'Nice')
+                label = label.replace('Next', suffix)
         path = root/f'{i}-{label}'
         report, rows = check_run(path, label.startswith('wake'),
                                  2 if label.endswith('Acquire') else int(label.endswith('Next')), before[0], sampled,
@@ -136,6 +153,8 @@ def compare(root, sampled, gpu=False, acquire=False, panel=False, depth=False, p
         if priority:
             report['sender'] = check_priority((path/'render.log').read_text(), before[1],
                                               110 if label.endswith('Nice') else 120)
+        if mask:
+            report['ipc'] = check_mask((path/'render.log').read_text(), '3f' if label.endswith('Mask') else 'ff')
         if panel:
             raw = (path/'render.log').read_text()
             pid, = re.findall(r'^pid=(\d+)$', raw, re.M)
@@ -146,6 +165,8 @@ def compare(root, sampled, gpu=False, acquire=False, panel=False, depth=False, p
         runs.append(report)
     if priority:
         need(len({r['sender'] for r in runs}) == 1, 'sender changed')
+    if mask:
+        need(len({r['ipc'] for r in runs}) == 1, 'IPC threads changed')
     return dict(boot=before[0], sampled=sampled, runs=runs,
                 hardware={label: stats(gaps) for label, gaps in hardware.items()},
                 groups={label: summarize(rows) for label, rows in combined.items()})
@@ -156,6 +177,8 @@ if __name__ == '__main__':
     parser.add_argument('root', type=Path)
     parser.add_argument('--no-samples', action='store_true')
     trial = parser.add_mutually_exclusive_group()
+    trial.add_argument('--mask', action='store_true')
+    trial.add_argument('--mask-reverse', action='store_true')
     trial.add_argument('--priority-reverse', action='store_true')
     trial.add_argument('--priority', action='store_true')
     trial.add_argument('--depth', action='store_true')
@@ -165,10 +188,12 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.priority_reverse:
         args.priority = True
-    if (args.gpu or args.panel or args.priority) and args.no_samples:
+    if args.mask_reverse:
+        args.mask = True
+    if (args.gpu or args.panel or args.priority or args.mask) and args.no_samples:
         parser.error('GPU and panel comparisons require telemetry')
     summary = compare(args.root, not args.no_samples, args.gpu, args.acquire, args.panel, args.depth,
-                      args.priority, args.priority_reverse)
+                      args.priority, args.priority_reverse or args.mask_reverse, args.mask)
     (args.root/'summary.json').write_text(json.dumps(summary, indent=2)+'\n')
     for name, result in summary['groups'].items():
         print(name, 'p95_us', result['p95_us'], 'over_25ms_pct', result['slow_pct'],

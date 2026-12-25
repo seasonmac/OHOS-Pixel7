@@ -294,3 +294,22 @@ python3 tools/video/lifecycle.py "$d"
 2026-12-25，life01/a 至 d 共 20/20 轮通过，40 张图均匹配，四组均在停止后第 1 秒检查时释放。未复现此前的第 3 轮卡住，原故障仍开放。run.log 共 11 次报告 10106101（另一 Ability 正在启动），均有实际续播。此前卡住的那一轮 aa 返回成功，不能据此判断播放状态。
 
 a 组只记录回调。b、c、d 组另在设备端记下 aa 调用前和末次截图后的时间，从 lifecycle.log 提取其间事件。15 次从命令前到窗口 ACTIVE 中位 415 ms，页面显示 447 ms，Ability 前台 451 ms，播放器 started 470 ms（394–508 ms）。窗口激活早于页面显示 16–57 ms，页面显示至 started 为 11–43 ms。onNewWant 有 9 次早于 started，6 次晚于 started，不能依赖两者的固定顺序。回调延迟不能代表首帧呈现。下次失败时对照这四个时间点和 MFC 计数，区分窗口获焦但页面未显示、页面显示后播放未启动和已启动无画面。
+
+### hdr01 上滑返回视频页
+
+同一启动 e9782723 和 life01 签名包。沿用上节安装与卸载流程，以下两次运行分别安装，均从息屏、无其他解码实例开始。
+
+```bash
+d=out/p2-video/life01/early1
+VIDEO_WAKE_DELAY=0.2 bash tools/video/wake.sh "$serial" "$d"
+python3 tools/video/check_wake.py "$d"
+python3 tools/video/lifecycle.py "$d"
+d=out/p2-video/life01/swipe1
+VIDEO_WAKE_ACTION=swipe bash tools/video/wake.sh "$serial" "$d"
+python3 tools/video/check_wake.py "$d"
+python3 tools/video/lifecycle.py "$d"
+```
+
+early1 缩短唤醒后的固定等待至 0.2 秒，保留窗口、解码器和网关检查。实测唤醒命令至 aa 启动 1172–1306 ms，显式续播 5/5，未复现原故障。
+
+swipe1 保持默认等待 3 秒，锁屏获焦且网关应答后用 uitest 从 (540,1900) 上滑到 (540,550)，不再次启动 Ability。5/5 回到同一窗口，均出现窗口激活、页面显示、前台、started 和后续进度，无新 Want。上滑命令到 started 为 2629–2782 ms，含 uitest 启动与手势操作，页面显示至 started 为 18–44 ms。10 张截图均通过，续播段 MFC 中断 29.74–32.36 次/秒。此结果覆盖手势返回；单独亮屏时仍由锁屏获焦。原显式拉回偶发停播仍待定位。

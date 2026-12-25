@@ -21,7 +21,7 @@ def analyze(log):
     first = next(i for i, line in enumerate(lines) if line.startswith('sample '))
     need('redirect' in lines[:first] and 'html' in lines[:first] and
          not {'redirect', 'html'}.intersection(lines[first:]), 'page reloaded')
-    need(lines.count('RELAUNCH') + lines.count('AUTO') == 1, 'wake method')
+    need(lines.count('RELAUNCH') + lines.count('AUTO') + lines.count('SWIPE') == 1, 'wake method')
     need('Error Code:' not in log and len(re.findall('^RESULT ', log, re.M)) == 1,
          'browser or GL failed')
     need(re.findall('^StartMode: (.*)$', log, re.M) == ['Cold', 'Hot'], 'unexpected restart')
@@ -45,6 +45,13 @@ def analyze(log):
         partial.append(count)
     need(len(samples) == 3, 'missing sample')
     result = dict(interrupted_frames=partial, auto_wake='AUTO' in lines, pid=int(focus[0][0]), launch_ms=starts)
+    if 'SWIPE' in lines:
+        need(lines.count('WAKE_LOCK') == 1 and lines.count('No Error') == 1 and
+             lines.index('WAKE_LOCK') < lines.index('No Error') < lines.index('SWIPE'), 'missing lock or swipe')
+        gesture, = re.findall(r'^gesture (\d+\.\d+)$', log, re.M)
+        moment = round(float(gesture) * 1000)
+        need(float(stamps[4][1])*1000 < moment < int(samples[2][0]), 'gesture outside wake')
+        result['swipe_to_sample_ms'] = int(samples[2][0]) - moment
     for i, (finish, values) in enumerate(samples):
         phase, *points = map(int, values.split(','))
         need(phase == i and len(points) == 120, 'broken series')

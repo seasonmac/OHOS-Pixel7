@@ -4,6 +4,10 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 target=${1:?panther serial}
 out=${2:?new output directory}
+delay=${VIDEO_WAKE_DELAY:-3}
+case "$delay" in 0.2|1|3) ;; *) echo "expected VIDEO_WAKE_DELAY=0.2, 1 or 3" >&2; exit 2;; esac
+action=${VIDEO_WAKE_ACTION:-start}
+case "$action" in start|swipe) ;; *) echo "expected VIDEO_WAKE_ACTION=start or swipe" >&2; exit 2;; esac
 mkdir "$out"
 phone() { hdc -t "$target" shell "$1"; }
 test "$(phone 'param get ohos.boot.hardware' | tr -d '[:space:]')" = panther
@@ -24,8 +28,13 @@ for round in 1 2 3 4 5; do
         phone "cd $dir || exit 1
 round=$round
 step=$step
+delay=$delay
+action=$action
 $(cat tools/video/wake-device.sh)" >>"$out/run.log"
-        tail -1 "$out/run.log" |grep -qx "done $round $step"
+        if ! tail -1 "$out/run.log" |grep -qx "done $round $step"; then
+            phone 'p=$(pidof org.panther.devprobe) && hilog -x -P "$p" -T DevLife,DevVideo' >"$out/lifecycle.log"
+            exit 1
+        fi
     done
     for phase in resumed playing; do
         hdc -t "$target" file recv "$dir/$round-$phase.jpeg" "$out/$round-$phase.jpeg" >/dev/null

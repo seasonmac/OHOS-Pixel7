@@ -66,14 +66,22 @@ power-shell wakeup
 sleep 3
 w=$(hidumper -s WindowManagerService -a '-a'|grep -E '^EntryView |^Focus window:|^browser0 |^ScreenLockWindow')
 if echo "$w" |grep -Eq "^Focus window: $id *$"; then
+    test "$1" != swipe || exit 2
     echo AUTO
 else
     lock=$(echo "$w"|sed -nE 's/^ScreenLockWindow +0 +[0-9]+ +([0-9]+) .*/\1/p')
     if test -n "$lock" && echo "$w" |grep -Eq "^Focus window: $lock *$"; then echo WAKE_LOCK; fi
-    echo RELAUNCH
-    aa start -a com.ohos.launcher.MainAbility -b com.ohos.launcher
-    sleep 1
-    aa start -b "$pkg" -a MainAbility
+    if test "$1" = swipe; then
+        test -n "$lock" && echo "$w" |grep -Eq "^Focus window: $lock *$" || exit 2
+        stamp gesture
+        uitest uiInput swipe 540 1900 540 550 1500 | grep -x 'No Error'
+        echo SWIPE
+    else
+        echo RELAUNCH
+        aa start -a com.ohos.launcher.MainAbility -b com.ohos.launcher
+        sleep 1
+        aa start -b "$pkg" -a MainAbility
+    fi
 fi
 sample 2
 sleep 0.3

@@ -3,6 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 target=${1:?USB serial}
 out=${2:?new output directory}
+action=${BROWSER_WAKE_ACTION:-relaunch}
+case "$action" in swipe|relaunch) ;; *) exit 2;; esac
 mkdir "$out"
 phone() { hdc -t "$target" shell "$1"; }
 test "$(phone 'param get ohos.boot.hardware'|tr -d '[:space:]')" = panther
@@ -21,7 +23,7 @@ send() {
 }
 send "$out/webgl" webgl
 send "$src/device.sh" device.sh
-phone "cd $dir && chmod 700 webgl && sh device.sh" >"$out/run.log"
+phone "cd $dir && chmod 700 webgl && sh device.sh $action" >"$out/run.log"
 cut -c1-90 "$out/run.log" |tail -24
 grep -qx DONE "$out/run.log"
 python3 "$src/check.py" "$out/run.log"

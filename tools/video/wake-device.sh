@@ -47,11 +47,16 @@ case "$step" in
         ;;
     resume)
         sample asleep
+        date "+wake $round %H:%M:%S.%3N delay=$delay action=$action"
         power-shell wakeup
-        sleep 3
+        sleep "$delay"
         sample awake
         date "+launch $round %H:%M:%S.%3N"
-        aa start -b org.panther.devprobe -a EntryAbility --ps probe video
+        case "$action" in
+            start) aa start -b org.panther.devprobe -a EntryAbility --ps probe video ;;
+            swipe) uitest uiInput swipe 540 1900 540 550 1500 ;;
+            *) exit 1 ;;
+        esac
         sleep 2
         sample resumed
         sleep 4

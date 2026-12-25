@@ -22,3 +22,21 @@ class TimelineTest(unittest.TestCase):
                         run.replace('00:00:06', '00:00:45')]:
             with self.assertRaises(ValueError):
                 list(timeline(invalid, log))
+
+    def test_swipe_requires_page_and_progress_without_new_want(self):
+        from tools.video.lifecycle import swipe_timings
+        run = 'state=AWAKE app=10 codec=20\n'
+        history = '12-25 00:00:00.000 10 10 I A/DevLife: hide\n'
+        for n in range(1, 6):
+            run += (f'wake {n} 00:0{n}:00.000 delay=3 action=swipe\n'
+                    f'launch {n} 00:0{n}:04.000\nNo Error\nobserved {n} 00:0{n}:13.000\n')
+            for t, label in enumerate(['stage=2', 'show', 'foreground', 'started', 'position=4']):
+                history += f'12-25 00:0{n}:06.{t}00 10 10 I A/DevLife: {label}\n'
+        self.assertEqual(swipe_timings(run, history), [(4000, 2000, 2100, 2300)]*5)
+        for label in ['show', 'stage=2', 'started', 'foreground', 'position=4']:
+            with self.assertRaises(ValueError):
+                swipe_timings(run, history.replace(label, 'missing', 1))
+        with self.assertRaises(ValueError):
+            swipe_timings(run, history + '12-25 00:03:06.999 10 10 I A/DevLife: want\n')
+        with self.assertRaises(ValueError):
+            swipe_timings(run.replace('No Error', 'start ability successfully.', 1), history)

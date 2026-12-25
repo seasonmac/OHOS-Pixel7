@@ -38,3 +38,13 @@ class WebGLTest(unittest.TestCase):
                          ('RELAUNCH', ''), ('StartMode: Hot', 'StartMode: Cold')]:
             with self.subTest(old=old), self.assertRaises(ValueError):
                 analyze(trace().replace(old, new, 1))
+
+    def test_swipe_resume(self):
+        text = trace().replace('RELAUNCH', 'WAKE_LOCK\ngesture 13.10\nNo Error\nSWIPE')
+        record = analyze(text)
+        self.assertFalse(record['auto_wake'])
+        self.assertEqual(record['swipe_to_sample_ms'], 2900)
+        for invalid in [text.replace('WAKE_LOCK', ''), text.replace('No Error', 'RELAUNCH'),
+                        text.replace('13.10', '09.10'), text.replace('13.10', '16.10')]:
+            with self.assertRaises(ValueError):
+                analyze(invalid)

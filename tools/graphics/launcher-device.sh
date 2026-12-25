@@ -10,6 +10,13 @@ rs=$(pidof render_service)
 power-shell dump -a |grep 'Current State: SLEEP'
 test "$(cat "$p/refresh_rate")" = 90
 changed=''
+raised=0
+check_sender() {
+    local task=/proc/$rs/task/$sender
+    grep -qx CompThread_0 "$task/comm" &&
+        grep -Eq '^policy +: +0$' "$task/sched" &&
+        grep -Eq "^prio +: +$1$" "$task/sched"
+}
 restore_affinity() {
     local failed=0
     for tid in $changed; do
@@ -24,6 +31,12 @@ restore_affinity() {
 }
 restore() {
     set +e
+    if test "${nice_ab:-0}" = 1 && test -n "${sender:-}"; then
+        if test "$raised" = 1 && check_sender 115; then
+            renice -n 5 -p "$sender"
+        fi
+        check_sender 120 && echo NICE_RESTORED
+    fi
     if test -n "$changed"; then restore_affinity; fi
     if test "${trace:-0}" != 0; then traceclose; fi
     if test "$(cat "$p/refresh_rate")" != 90; then
@@ -35,7 +48,17 @@ restore() {
 }
 trap restore EXIT
 if test "${trace:-0}" != 0; then traceinit; fi
-if test "${trial:-}" = b90; then
+if test "${nice_ab:-0}" = 1; then
+    test "$hz" = 90 && test "$trace" = 3 && check_sender 120 || exit 1
+    if test "$trial" = b90; then
+        raised=1
+        renice -n -5 -p "$sender"
+        check_sender 115 || exit 1
+        echo SENDER_NICE -5
+    else
+        echo SENDER_NICE 0
+    fi
+elif test "${trial:-}" = b90; then
     test "$hz" = 90 && test "$trace" = 2 || exit 1
     test "$(cat /sys/devices/system/cpu/online)" = 0-7
     for t in /proc/$host/task/*; do
@@ -98,4 +121,5 @@ done
 for tid in $changed; do
     taskset -p "$tid" |grep -q 'mask: f0$' || exit 1
 done
+if test "$raised" = 1; then check_sender 115 || exit 1; fi
 echo DONE

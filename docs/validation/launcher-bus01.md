@@ -102,3 +102,29 @@ python3 tools/graphics/composer_trace.py out/launcher-affinity
 两套 1485 次提交匹配的发送进程均为 RenderService 987，接收进程为 composer_host 967。TE 为 60.22–60.25 Hz。28 个长间隔中，12 个对应请求在区间内首次 TE 之后才发送，1 个在 TE 前发送、TE 后接收，7 个在休眠唤醒后等待调度期间跨过 TE。剩余 8 个不作归因。TE 是观测参考点，不能假定它就是应用提交的截止时间。
 
 限制 CPU 后，休眠唤醒到运行的 P95 降至 1668 μs，但最长等待达到 27006 μs，长间隔数仍高于恢复后的对照。具体在 9 b90 第 2 轮，线程提前 10477 μs 唤醒，直到 TE 后 16529 μs 才切入。该策略未显示稳定收益，不纳入镜像。下次从发送侧追踪 RenderService 线程提交前的执行与等待。收尾复核全部线程掩码 ff，跟踪实例数 0，全局 tracing_on 0，90 档、休眠、Wi-Fi up、HDC 正常。
+
+## RenderService 发送线程及优先级对照
+
+同一 bus01 启动 6ad134d8，Launcher 1851、RenderService 987、composer_host 967，亮度 2521。series10、11、12 各 18 次滑动，分别对齐 750、744、749 次提交。3 套共 2243 次提交对应的 Binder 请求均从 CompThread_0（TID 1485）发出。相邻两次提交请求之间均有一笔来自同线程、目标为 composer_host 的中间请求，未解码方法名和参数。series10 未采回复，只作发送线程核对。日志位于本机 out/p2-launcher/series10、series11、series12，分析结果为 timing.json。
+
+```bash
+COMPOSER_TRACE=3 bash tools/graphics/launcher.sh "$SERIAL" out/launcher-sender
+python3 tools/graphics/composer_trace.py out/launcher-sender
+COMPOSER_TRACE=3 SENDER_NICE_AB=1 bash tools/graphics/launcher.sh "$SERIAL" out/launcher-nice
+python3 tools/graphics/composer_trace.py out/launcher-nice
+```
+
+第 3 档跟踪加入发送线程的 Binder 调用、futex、epoll、ppoll、休眠与调度事件。核对发送线程号和 BINDER_WRITE_READ 区间，按事务号匹配接收，再取同一接收线程在该调用内向发送线程发出的唯一回复。回复时间为内核发出回复事件的时间。发送线程调度间隔取相邻提交请求之间配对的 sched_wakeup 到首次切入，可能包含多次唤醒。60 档如缓冲区准备早于上一帧完成，要求同一 DRM 调用区间包含本次 ATOMIC_COMMIT 才接受关联。
+
+| 组别 | nice | 提交数 | 中间请求发送至接收 / 接收至回复 / 回复至调用返回 P95（μs） | 发送线程唤醒到运行 P95（μs） | 硬件完成 P95（ms） | 长间隔 |
+|---|---:|---:|---:|---:|---:|---:|
+| 11 a90 | 0 | 248 | 1435 / 720 / 249 | 542 | 16.740 | 4/243 |
+| 11 b60 | 0 | 251 | 1420 / 770 / 327 | 599 | 16.757 | 2/242 |
+| 11 c90 | 0 | 245 | 4095 / 975 / 191 | 432 | 16.782 | 6/240 |
+| 12 a90 | 0 | 249 | 1840 / 629 / 190 | 733 | 16.790 | 2/243 |
+| 12 b90 | -5 | 250 | 1354 / 524 / 314 | 914 | 16.822 | 4/244 |
+| 12 c90 | 0 | 250 | 2072 / 733 / 522 | 775 | 16.810 | 5/243 |
+
+在 series11、12 的 23 个长间隔内，以首次 TE 为参考。11 次当时提交请求已发出，7 次发送线程仍处于 futex 系统调用（arm64 编号 98），3 次处于中间请求调用，2 次在跟踪的调用之外。7 次 futex 中有 6 次在 TE 前已唤醒，TE 后才切入。series11 a90 第 1 轮有一次提前 2130 μs 唤醒、之后 3099 μs 才运行。仅凭 futex 调用无法确定等待对象，不能将 7 次都算成锁竞争。
+
+series12 全程请求 90 档，仅中间组临时将发送线程的普通调度 nice 从 0 调到 -5。调度等待 P95 高于两侧对照，硬件长间隔次数介于两侧之间，未证明有稳定收益，不改默认设置。TE 仍为 60.22–60.23 Hz。退出后复核 CompThread_0 为 policy 0、prio 120，跟踪实例数 0、全局 tracing_on 0，亮度 2521，90 档、休眠、HDC 与 Wi-Fi 正常。后续应对齐唤醒来源及 RenderService 向合成线程交付任务的时间，单独核实面板 TE 时序。

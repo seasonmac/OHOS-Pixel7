@@ -8,13 +8,15 @@ import sys
 
 if __package__:
     from .launcher import parse, require
+    from .submitter import timeline, inspect_gap
 else:
     from launcher import parse, require
+    from submitter import timeline, inspect_gap
 
 
 def ipc_events(chunk):
     sends, receives, schedule = {}, {}, {}
-    records = re.findall(r'^I (\d+) (\d+)\.(\d{6}) (send \d+|recv \d+|run|wake)$', chunk, re.M)
+    records = re.findall(r'^I (\d+) (\d+)\.(\d{6}) (send \d+(?: \d+)?|recv \d+|reply|run|wake)$', chunk, re.M)
     require(bool(records) == ('IPC_V1\n' in chunk), 'IPC capture marker')
     for pid, sec, us, kind in records:
         stamp = int(sec+us)
@@ -118,6 +120,16 @@ def analyze(text, mode):
     gaps = result['pipeline']['gaps']
     sleep, fences, setup, overrun, details = [], [], [], [], []
     ipc, queued, resume, senders = [], [], [], set()
+    submitters = re.findall(r'^SUBMITTER (\d+) (\d+)$', text, re.M)
+    if submitters:
+        require(len(submitters) == 6 and len(set(submitters)) == 1 and
+                submitters[0][0] == result['processes'][1], 'sender identity')
+    sender_nice = re.findall(r'^SENDER_NICE (-5|0)$', text, re.M)
+    if sender_nice:
+        require(len(sender_nice) == 1 and submitters and not allowed and
+                'NICE_RESTORED\n' in text and mode == 90, 'nice restore')
+    previous_wait, intermediate_wait, sender_delays = [], [], []
+    phases = {k: [] for k in ('send_recv', 'recv_reply', 'reply_exit', 'previous_reply_exit')}
     partial_reads = 0
     for n, chunk in enumerate(text.split('ROUND ')[1:], 1):
         origin = round(float(chunk.split('BEFORE ')[1].split()[0])*1e6)
@@ -125,6 +137,8 @@ def analyze(text, mode):
             r'^< (\d+)\.(\d{6})> +([A-Z_]+)', chunk, re.M)})
         frames = calls(chunk)
         matched = {}
+        if submitters:
+            data = timeline(chunk, submitters[0][1])
         for stamp, kind in events:
             if kind != 'PREPARE_FB' or not 550000 <= stamp-origin <= 1250000:
                 continue
@@ -142,6 +156,25 @@ def analyze(text, mode):
                 partial_reads += int(request.get('partial', False))
                 senders.add(request['sender'])
                 ipc.append(request['recv']-request['send'])
+                if submitters:
+                    prev = frames[i-1]['request']
+                    require(prev and prev['send'] in data[0] and request['send'] in data[0],
+                            'unmatched sender')
+                    f['previous'] = prev['send']
+                    sender_delays.extend(run-wake for wake,run in data[2]
+                                         if f['previous'] <= wake <= run < request['send'])
+                    previous_wait.append(data[0][f['previous']]['end']-f['previous'])
+                    mids = [t for t in data[0] if f['previous'] < t < request['send']]
+                    if len(mids) == 1:
+                        mid = data[0][mids[0]]
+                        intermediate_wait.append(mid['end']-mids[0])
+                        if 'replied' in mid:
+                            phases['send_recv'].append(mid['received']-mids[0])
+                            phases['recv_reply'].append(mid['replied']-mid['received'])
+                            phases['reply_exit'].append(mid['end']-mid['replied'])
+                    last = data[0][f['previous']]
+                    if 'replied' in last:
+                        phases['previous_reply_exit'].append(last['end']-last['replied'])
                 if request['run'] is not None:
                     queued.append(request['run']-request['wake'])
             pause = f['sleep']
@@ -159,8 +192,16 @@ def analyze(text, mode):
                 continue
             a = origin+gap['offset_us']
             te = next(t for t,k in events if t > a and k == 'TE_INTERRUPT')
-            require(gap.get('PREPARE_FB') is not None, 'ambiguous preparation')
-            stamp = te+gap['PREPARE_FB']
+            if gap.get('PREPARE_FB') is None:
+                # At 60 Hz preparation can precede the previous hardware
+                # completion. Require the same ioctl to contain ATOMIC_COMMIT.
+                require(gap.get('ATOMIC_COMMIT') is not None, 'ambiguous preparation')
+                commit = te+gap['ATOMIC_COMMIT']
+                candidates = [t for t,op in matched.items() if t <= commit <= op['end']]
+                require(len(candidates) == 1, 'ambiguous commit')
+                stamp = candidates[0]
+            else:
+                stamp = te+gap['PREPARE_FB']
             f = matched[stamp]
             pause = f['sleep']
             binder = f['binder_return']
@@ -169,6 +210,8 @@ def analyze(text, mode):
                                 prepare=stamp-te, fence_us=f['fences'][0],
                                 sleep_begin=pause['begin']-te if pause else None,
                                 sleep_end=pause['end']-te if pause else None))
+            if submitters:
+                details[-1]['sender'] = inspect_gap(data, f['previous'], f['request']['send'], te)
             if 'IPC_V1' in chunk:
                 for name, src in [('ipc', f['request']), ('sleep', pause)]:
                     for key in (('send','recv','wake','run') if name == 'ipc' else ('wake','run')):
@@ -180,6 +223,17 @@ def analyze(text, mode):
         require(len(ipc) == len(fences), 'unpaired Binder transactions')
         extra = dict(affinity_trial=bool(allowed), partial_reads=partial_reads, senders=sorted(senders), send_recv_us=stats(ipc),
                      binder_wake_run_us=stats(queued), sleep_wake_run_us=stats(resume))
+    if submitters:
+        require(intermediate_wait and len(previous_wait) == len(fences), 'sender coverage')
+        require(sender_delays, 'missing sender wakeups')
+        extra.update(submitter=submitters[0][1], sender_wake_run_us=stats(sender_delays),
+                     previous_send_exit_us=stats(previous_wait),
+                     intermediate_send_exit_us=stats(intermediate_wait))
+    if sender_nice:
+        extra['sender_nice'] = int(sender_nice[0])
+    if 'REPLIES_V1' in text:
+        require(text.count('REPLIES_V1') == 6 and all(phases.values()), 'reply coverage')
+        extra['reply_us'] = {k: stats(v) for k,v in phases.items()}
     require(sleep, 'no timed waits')
     return dict(**extra, host=hosts[0], boot=result['boot'], mode=mode, brightness=result['brightness'],
                 te_hz=result['te_hz'], processes=result['processes'], dpu=result['dpu'],
@@ -196,7 +250,12 @@ if __name__ == '__main__':
     require(trial != (folder/'b60.log').exists(), 'missing or mixed control')
     rows = [analyze((folder/(run+'.log')).read_text(), int(run[1:]))
             for run in ('a90','b90' if trial else 'b60','c90')]
-    require([r.get('affinity_trial', False) for r in rows] == [False, trial, False], 'trial order')
+    nice_trial = any('sender_nice' in r for r in rows)
+    if nice_trial:
+        require(trial and [r.get('sender_nice') for r in rows] == [0,-5,0], 'sender priority order')
+    require([r.get('affinity_trial', False) for r in rows] == [False, trial and not nice_trial, False],
+            'trial order')
+    require(len({r.get('submitter') for r in rows}) == 1, 'submitter changed')
     require(len({(r['host'],r['boot'],r['processes'],r['brightness']) for r in rows}) == 1,
             'series mismatch')
     print(json.dumps(rows, indent=2))

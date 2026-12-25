@@ -82,6 +82,7 @@ def pipeline(rounds, cycle):
 
 
 def parse(text, mode):
+    text = text.replace('\nNICE_RESTORED\n', '\n')
     text = text.replace('\nAFFINITY_RESTORED\n', '\n')
     text = text.replace('\nTRACECLOSED\n', '\n')
     require('DONE\nRESTORED 90\nSuspendDevice is called' in text or

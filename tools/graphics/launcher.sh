@@ -4,11 +4,16 @@ set -euo pipefail
 target=${1:?serial}
 out=${2:?new directory}
 trace=${COMPOSER_TRACE:-0}
-[[ $trace == 0 || $trace == 1 || $trace == 2 ]] || exit 2
+[[ $trace == 0 || $trace == 1 || $trace == 2 || $trace == 3 ]] || exit 2
 runs="a90 b60 c90"
 case ${COMPOSER_AFFINITY_AB:-0} in
     0) ;;
     1) [[ $trace == 2 ]] || exit 2; runs="a90 b90 c90" ;;
+    *) exit 2 ;;
+esac
+case ${SENDER_NICE_AB:-0} in
+    0) ;;
+    1) [[ $trace == 3 ]] || exit 2; runs="a90 b90 c90" ;;
     *) exit 2 ;;
 esac
 mkdir "$out"
@@ -26,12 +31,14 @@ for run in $runs; do
 hz=${run:1}
 trace=$trace
 trial=$run
+nice_ab=${SENDER_NICE_AB:-0}
 $(cat tools/graphics/launcher-trace.sh)
 $(cat tools/graphics/launcher-device.sh)" >"$out/$run.log"
     if [[ $trace != 0 ]]; then
         grep -qx TRACECLOSED "$out/$run.log"
     fi
-    if [[ $run == b90 ]]; then grep -qx AFFINITY_RESTORED "$out/$run.log"; fi
+    if [[ $run == b90 && $trace == 2 ]]; then grep -qx AFFINITY_RESTORED "$out/$run.log"; fi
+    if [[ ${SENDER_NICE_AB:-0} == 1 ]]; then grep -qx NICE_RESTORED "$out/$run.log"; fi
     grep -qx DONE "$out/$run.log"
     grep -qx 'RESTORED 90' "$out/$run.log"
     phone 'power-shell dump -a'|grep 'Current State: SLEEP'

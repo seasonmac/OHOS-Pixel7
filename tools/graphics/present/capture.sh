@@ -28,6 +28,23 @@ floor=$floor
 $(cat "$(dirname "$0")/gpu-sample.sh")
 test \$? = 0 || exit 1"
 fi
+if [[ ${PACE_SUBMIT:-0} == 1 ]]; then
+    [[ ${PACE_PANEL:-0} == 1 && ${PACE_SAMPLE:-0} == 1 && -z ${QUEUE_TRACE_DIR:-} ]] || exit 2
+    observe="(
+set -eu
+trace=3
+PACE_SUBMIT=1
+rs=\$(pidof render_service)
+$(cat "$(dirname "$0")/../launcher-trace.sh")
+trap traceclose EXIT
+traceinit
+tracebegin
+$observe
+traceend
+test \"\$(pidof render_service)\" = \"\$rs\"
+)
+test \$? = 0 || exit 1"
+fi
 if [[ -n ${QUEUE_TRACE_DIR:-} ]]; then
     [[ "$QUEUE_TRACE_DIR" =~ ^/data/local/tmp/queuetrace\.[a-zA-Z0-9]{8}$ ]] || exit 2
     observe="qdir=$QUEUE_TRACE_DIR
@@ -41,6 +58,19 @@ wait \$capture_pid
 trace_rc=\$?
 cat \$qdir/filtered
 test \$sample_rc = 0 && test \$trace_rc = 0 || exit 1"
+fi
+if [[ -n ${PACE_PRIORITY:-} ]]; then
+    [[ $PACE_PRIORITY == 110 || $PACE_PRIORITY == 120 ]] || exit 2
+    [[ -z ${QUEUE_TRACE_DIR:-} && ${PACE_SUBMIT:-0} == 0 && ${PACE_SAMPLE:-0} == 1 ]] || exit 2
+    observe="(
+set -eu
+target_prio=$PACE_PRIORITY
+$(cat "$(dirname "$0")/priority-device.sh")
+$observe
+priority_is \$target_prio || exit 1
+echo PRIORITY_END \$target_prio
+)
+test \$? = 0 || exit 1"
 fi
 interrupt=''
 delay=2

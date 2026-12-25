@@ -98,7 +98,18 @@ def verify_floor(raw, report, trial):
     need(report['gpu_khz'][1] == expected, 'GPU median differs from floor')
 
 
-def compare(root, sampled, gpu=False, acquire=False, panel=False, depth=False):
+def check_priority(raw, rs, target):
+    start, = re.findall(r'^PRIORITY (\d+) (\d+) (\d+)$', raw, re.M)
+    restored, = re.findall(r'^PRIORITY_RESTORED (\d+) (\d+) (\d+)$', raw, re.M)
+    end, = re.findall(r'^PRIORITY_END (\d+)$', raw, re.M)
+    need(start[0] == rs and start[2] == end == str(target) and
+         restored == (rs, start[1], '120'), 'sender priority or restore mismatch')
+    need(raw.index('PRIORITY ') < raw.index('SAMPLE ') < raw.rindex('SAMPLE ') <
+         raw.index('PRIORITY_END ') < raw.index('PRIORITY_RESTORED '), 'priority window')
+    return start[1]
+
+
+def compare(root, sampled, gpu=False, acquire=False, panel=False, depth=False, priority=False, reverse=False):
     before = (root/'before.log').read_text().splitlines()[:3]
     after = (root/'after.log').read_text().splitlines()[:3]
     need(before == after and len(before) == 3 and all(i.isdigit() for i in before[1:]),
@@ -111,12 +122,20 @@ def compare(root, sampled, gpu=False, acquire=False, panel=False, depth=False):
             label = label.replace('Next', 'Acquire')
         if depth:
             label = label.replace('Next', '3')
+        if priority:
+            if reverse:
+                label = label.removesuffix('Next') if label.endswith('Next') else label+'Nice'
+            else:
+                label = label.replace('Next', 'Nice')
         path = root/f'{i}-{label}'
         report, rows = check_run(path, label.startswith('wake'),
                                  2 if label.endswith('Acquire') else int(label.endswith('Next')), before[0], sampled,
                                  3 if label.endswith('hlg3') else 4)
         if gpu:
             verify_floor((path/'render.log').read_text(), report, label.endswith('400'))
+        if priority:
+            report['sender'] = check_priority((path/'render.log').read_text(), before[1],
+                                              110 if label.endswith('Nice') else 120)
         if panel:
             raw = (path/'render.log').read_text()
             pid, = re.findall(r'^pid=(\d+)$', raw, re.M)
@@ -125,6 +144,8 @@ def compare(root, sampled, gpu=False, acquire=False, panel=False, depth=False):
             hardware.setdefault(label, []).extend(gaps)
         combined.setdefault(label, []).extend(rows)
         runs.append(report)
+    if priority:
+        need(len({r['sender'] for r in runs}) == 1, 'sender changed')
     return dict(boot=before[0], sampled=sampled, runs=runs,
                 hardware={label: stats(gaps) for label, gaps in hardware.items()},
                 groups={label: summarize(rows) for label, rows in combined.items()})
@@ -135,14 +156,19 @@ if __name__ == '__main__':
     parser.add_argument('root', type=Path)
     parser.add_argument('--no-samples', action='store_true')
     trial = parser.add_mutually_exclusive_group()
+    trial.add_argument('--priority-reverse', action='store_true')
+    trial.add_argument('--priority', action='store_true')
     trial.add_argument('--depth', action='store_true')
     trial.add_argument('--gpu', action='store_true')
     trial.add_argument('--acquire', action='store_true')
     parser.add_argument('--panel', action='store_true')
     args = parser.parse_args()
-    if (args.gpu or args.panel) and args.no_samples:
+    if args.priority_reverse:
+        args.priority = True
+    if (args.gpu or args.panel or args.priority) and args.no_samples:
         parser.error('GPU and panel comparisons require telemetry')
-    summary = compare(args.root, not args.no_samples, args.gpu, args.acquire, args.panel, args.depth)
+    summary = compare(args.root, not args.no_samples, args.gpu, args.acquire, args.panel, args.depth,
+                      args.priority, args.priority_reverse)
     (args.root/'summary.json').write_text(json.dumps(summary, indent=2)+'\n')
     for name, result in summary['groups'].items():
         print(name, 'p95_us', result['p95_us'], 'over_25ms_pct', result['slow_pct'],

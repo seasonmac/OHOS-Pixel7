@@ -10,6 +10,8 @@ phone 'hidumper -s PowerManagerService -a "-s"' |grep 'Current State: SLEEP'
 bundles=$(phone 'bm dump -a')
 [[ "$bundles" == *com.ohos.launcher* && "$bundles" != *org.panther.devprobe* ]]
 case ${PACE_COMPARE:-vsync} in
+    priority|priority-reverse) trial=hlgNice; export PACE_PANEL=1 PACE_SAMPLE=1 ;;
+    submit) trial=hlg; export PACE_SUBMIT=1 PACE_PANEL=1 PACE_SAMPLE=1 ;;
     depth) trial=hlg3 ;;
     vsync) trial=hlgNext ;;
     acquire) trial=hlgAcquire ;;
@@ -30,18 +32,37 @@ cleanup() {
 }
 trap cleanup EXIT
 export PACE_SAMPLE=${PACE_SAMPLE:-1}
-for run in 1-steady-hlg 2-wake-"$trial" 3-steady-"$trial" 4-wake-hlg \
-           5-wake-hlg 6-steady-"$trial" 7-wake-"$trial" 8-steady-hlg; do
+runs=(1-steady-hlg 2-wake-"$trial" 3-steady-"$trial" 4-wake-hlg \
+           5-wake-hlg 6-steady-"$trial" 7-wake-"$trial" 8-steady-hlg)
+if [[ ${PACE_COMPARE:-vsync} == priority-reverse ]]; then
+    runs=(1-steady-hlgNice 2-wake-hlg 3-steady-hlg 4-wake-hlgNice
+          5-wake-hlgNice 6-steady-hlg 7-wake-hlg 8-steady-hlgNice)
+    PACE_COMPARE=priority
+fi
+if [[ ${PACE_COMPARE:-vsync} == submit ]]; then
+    runs=(1-steady-hlg 2-wake-hlg 3-wake-hlg 4-steady-hlg)
+fi
+for run in "${runs[@]}"; do
     IFS=- read -r index mode space <<< "$run"
     export PACE_FLOOR=202000
     if [[ "$space" == hlg400 ]]; then
         export PACE_FLOOR=400000
         space=hlg
     fi
+    if [[ ${PACE_COMPARE:-vsync} == priority ]]; then
+        export PACE_PRIORITY=120
+        if [[ "$space" == hlgNice ]]; then
+            export PACE_PRIORITY=110
+            space=hlg
+        fi
+    fi
     images=4
     if [[ "$space" == hlg3 ]]; then images=3; fi
     echo "$run"
     bash tools/graphics/present/capture.sh "$serial" "$d/$run" "$mode" 64 "$images" "$space" >"$d/$run.log" 2>&1
+    if [[ ${PACE_COMPARE:-vsync} == priority ]]; then
+        grep -q '^PRIORITY_RESTORED ' "$d/$run/render.log"
+    fi
     test "$(grep -c 'DevPace: early=' "$d/$run/render.log")" = 24
     grep 'DevHDR: last' "$d/$run/render.log"
 done

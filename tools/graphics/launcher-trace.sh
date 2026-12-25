@@ -79,6 +79,12 @@ traceend() {
     if test "$trace" = 3; then echo SUBMITTER "$rs" "$sender"; echo REPLIES_V1; fi
     # Retain TID, local timestamp, event ID and ioctl request only.
     # No pointers, fence payloads or application data in the exported trace.
+    if test "${PACE_SUBMIT:-0}" = 1; then
+        sed -nE '
+            s/^.* +([0-9]+\.[0-9]+): sched_wakeup: .* pid=([0-9]+) prio=([0-9]+) target_cpu=([0-9]+).*/CPU \2 \1 wake \3 \4/p
+            s/^.*\[([0-9]+)\] +[^ ]+ +([0-9]+\.[0-9]+): sched_switch: .* prev_prio=([0-9]+) .* next_pid=([0-9]+) next_prio=([0-9]+).*/CPU \4 \2 run \5 \1 \3/p
+        ' "$trdir/trace"
+    fi
     sed -nE '
         /^# entries-in-buffer/p
         s/^.* +([0-9]+\.[0-9]+): sched_wakeup: .* pid=([0-9]+) .*/I \2 \1 wake/p

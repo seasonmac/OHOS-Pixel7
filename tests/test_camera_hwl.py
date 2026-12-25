@@ -139,3 +139,39 @@ class HwlTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(mapped.replace(marker, ''), True, True, True, True, metadata=True,
                       session=True, mapper=True)
+        configured = mapped.replace('hwl isolated', 'hwl power dispatch remote=1 ok=1 supported=0 death=0\n'
+                                    'hwl isolated')
+        for i in (0, 1):
+            end = f'hwl session released id={i}'
+            configured = configured.replace(end, f'hwl configure begin id={i} stream=0 format=35 size=640x480\n'
+                                            f'hwl configure id={i} rc=0 single=1\n'
+                                            f'hwl configured id={i} stream=0 format=35 max=3 producer=1 consumer=0\n{end}')
+        flags = dict(metadata=True, session=True, mapper=True, configure=True)
+        check(configured, True, True, True, True, **flags)
+        frames = configured
+        for i in (0, 1):
+            end = f'hwl session released id={i}'
+            frames = frames.replace(end, f'hwl buffer id={i} allocation=0 managed=1\n'
+                                    f'hwl request id={i} rc=0 accepted=1\n'
+                                    f'hwl pool id={i} capacity=3 issued=2 returned_mask=3\n'
+                                    f'hwl frame id={i} count=1 timestamp_ns={987654321+i} ready=1 error=0 flush=0\n{end}')
+        check(frames, True, True, True, True, frame=True, **flags)
+        for marker in ('death=0', 'max=3', 'single=1', 'allocation=0', 'accepted=1', 'timestamp_ns=987654321',
+                       'ready=1', 'flush=0', 'error=0'):
+            with self.subTest(marker=marker), self.assertRaises(ValueError):
+                check(frames.replace(marker, 'bad'), True, True, True, True, frame=True, **flags)
+        for old, new in [('issued=2', 'issued=0'), ('issued=2', 'issued=4'), ('capacity=3', 'capacity=2'),
+                         ('max=3', 'max=8'), ('managed=1', 'managed=0'), ('returned_mask=3', 'returned_mask=1'),
+                         ('returned_mask=3', 'returned_mask=7'), ('pool id=1', 'pool id=0'),
+                         ('987654322', '987654321'), ('987654322', '987654320'), ('987654321', '0'),
+                         ('frame id=1 count=1', 'frame id=1 count=2'), ('frame id=1', 'frame id=0'),
+                         ('frame id=0', 'missing id=0'), ('facing=1', 'facing=0'),
+                         ('RESTORED', 'hwl frame id=1 count=1 timestamp_ns=987654323 ready=1 error=0 flush=0\nRESTORED')]:
+            with self.subTest(old=old, new=new), self.assertRaises(ValueError):
+                check(frames.replace(old, new), True, True, True, True, frame=True, **flags)
+        single = frames.replace('managed=1', 'managed=0').replace(
+            'capacity=3 issued=2 returned_mask=3', 'capacity=1 issued=1 returned_mask=1')
+        check(single, True, True, True, True, frame=True, **flags)
+        full = frames.replace('max=3', 'max=8').replace(
+            'capacity=3 issued=2 returned_mask=3', 'capacity=8 issued=8 returned_mask=255')
+        check(full, True, True, True, True, frame=True, **flags)

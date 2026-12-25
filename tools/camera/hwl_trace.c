@@ -167,6 +167,27 @@ AIBinder *AServiceManager_waitForService(const char *instance)
 #ifdef HWL_MAPPER
     if (allocator_name(instance)) return pixel_allocator(true);
 #endif
+#ifdef HWL_COMPILER
+    if (hwl_private_binder && instance &&
+        !strcmp(instance, "com.google.edgetpu.IEdgeTpuVendorService/default")) {
+        void *lib = dlopen("/vendor/panther/hwl-compiler.so", RTLD_NOW | RTLD_LOCAL);
+        if (!lib) { fprintf(stderr, "hwl compiler load failed %s\n", dlerror()); _exit(75); }
+        AIBinder *(*compiler)(void) = dlsym(lib, "camera_compiler");
+        AIBinder *value = compiler ? compiler() : NULL;
+        if (!value) _exit(76);
+        return value;
+    }
+#endif
+#ifdef HWL_CONFIGURE
+    if (hwl_private_binder && instance && !strcmp(instance, "android.hardware.power.IPower/default")) {
+        void *lib = dlopen("/vendor/panther/hwl-allocator.so", RTLD_NOW | RTLD_LOCAL);
+        if (!lib) { fprintf(stderr, "hwl power load failed %s\n", dlerror()); _exit(46); }
+        AIBinder *(*power)(void) = dlsym(lib, "camera_power");
+        AIBinder *value = power ? power() : NULL;
+        if (!value) _exit(47);
+        return value;
+    }
+#endif
     if (hwl_private_binder && instance &&
         !strcmp(instance, "android.frameworks.sensorservice.ISensorManager/default") &&
         !access("/vendor/panther/offline-sensor.so", R_OK)) {

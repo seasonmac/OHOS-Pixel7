@@ -37,6 +37,13 @@ if [ -f ../hwl-allocator.so ]; then
     cp ../hwl-allocator.so ../mapper.pixel.so ../arm.graphics-V1-ndk.so \
         ../android.hardware.graphics.allocator-aidl-impl.so vendor/panther/
 fi
+if [ -f ../hwl-compiler.so ]; then
+    cp ../hwl-compiler.so ../libedgetpu_tflite_compiler.so ../libandroid.so vendor/panther/
+    mkdir -p data/vendor/edgetpu/cache
+    chmod 755 data data/vendor
+    chmod 700 data/vendor/edgetpu data/vendor/edgetpu/cache
+    chown 65534:65534 data/vendor/edgetpu data/vendor/edgetpu/cache
+fi
 chmod 644 vendor/panther/*.so
 if [ "$mode" = --mali ] || [ "$mode" = --janeiro ]; then
     mali_dev=$(cat /sys/class/misc/mali0/dev)

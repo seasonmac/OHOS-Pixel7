@@ -1,7 +1,10 @@
-// CP2A arm64 HWL. Static characteristics and optional idle session. No streams.
+// CP2A arm64 HWL. Frame requests require explicit HWL_FRAME.
 #pragma once
 #include <camera/NdkCameraMetadataTags.h>
 #include <cstddef>
+#ifdef HWL_CONFIGURE
+#include "hwl_configure.h"
+#endif
 
 // libcamera_metadata.so camera_metadata_ro_entry (index is size_t on Android).
 struct HwlEntry {
@@ -115,8 +118,17 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
             rc = open_session(device, &session);
             std::fprintf(stderr, "hwl session id=%u rc=%d valid=%d\n", id, rc, session != nullptr);
             if (rc || !session) result = 38;
+#ifdef HWL_CONFIGURE
+            if (!result) result = configure(hal, session, id);
+#endif
             if (session) {
                 destroy_session(session);
+#ifdef HWL_FRAME
+                void *plugin = dlopen("/vendor/panther/hwl-allocator.so", RTLD_NOW | RTLD_NOLOAD);
+                auto finish = plugin ? reinterpret_cast<void (*)()>(dlsym(plugin, "camera_finish")) : nullptr;
+                if (finish) finish();
+                else if (!result) result = 74;
+#endif
                 std::fprintf(stderr, "hwl session released id=%u\n", id);
             }
         }

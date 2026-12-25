@@ -95,8 +95,8 @@ python3 -m unittest discover -s tests -p 'test_camera*.py'
 
 | ID | 位置 | 方向 | 有效区域 | 元数据条目 | 输出组合 | 最大 YUV 420 888 |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| 0 | 后置 | 90° | 4080×3072 | 121 | 134 | 4032×3024 |
-| 1 | 前置 | 270° | 3440×2448 | 110 | 110 | 3264×2448 |
+| 0 | 后置 | 90° | 4080×3072 | 121 | 134 | 4080×3072 |
+| 1 | 前置 | 270° | 3440×2448 | 110 | 110 | 3440×2448 |
 
 两个 ID 的格式 35 均含 640×480、1280×720、1920×1080。静态输出组合为格式和尺寸的有序对，不代表可同时启用的流数量。
 
@@ -110,10 +110,7 @@ python3 -m unittest discover -s tests -p 'test_camera*.py'
 
 ```bash
 umask 077
-mkdir -p out/cp2a/mapper
-for file in hw/android.hardware.graphics.allocator-aidl-impl.so hw/mapper.pixel.so arm.graphics-V1-ndk.so; do
-    debugfs -R "dump /lib64/$file out/cp2a/mapper/${file##*/}" "$cp2a_vendor"
-done
+bash tools/camera/extract-hwl-mapper.sh "$cp2a_vendor" out/cp2a/mapper
 HWL_MAPPER=1 HWL_SESSION=1 HWL_METADATA=1 HWL_CL_SEGMENTER=1 HWL_GXP=1 \
   HWL_JANEIRO=1 HWL_EDGE_RUNTIME=1 HWL_LOCAL_SENSOR=1 \
   bash tools/camera/hwl.sh "$serial" out/cp2a --mali
@@ -121,3 +118,39 @@ python3 tools/camera/hwl.py out/cp2a/hwl.log --janeiro --gxp --cl --metadata --s
 ```
 
 本轮真机在 ID 0 的会话创建期间记录了 allocator pixel local=1 和 mapper pixel loaded。ID 0、1 均返回 rc=0 和非空会话，按顺序释放会话和设备。探针退出码 0，LWIS 空闲 24 个，固件路径恢复。未配置流，尚未验证图形缓冲区分配、图像输出、预览、照片或录像。
+
+### 独立配置和单帧模式
+
+额外打开 `HWL_CONFIGURE=1` 时，探针在每个会话中分别申请一个 640×480、格式 35 的输出流。必须由原厂 ConfigureStreams 返回唯一一个流，流编号与格式一致，最大缓冲区数大于零。默认不发采集请求。
+
+原厂电源控制器在配置阶段查询 Pixel IPowerExt。jan18 的崩溃栈定位在 liblyric_hwl.so+0xc7a230。本地 Binder 不支持进程死亡通知，原厂库在注册失败时清空扩展对象，随后解引用空指针。jan20 对比同一接口，进程内 linkToDeath 为 -38，独立子进程的远程代理返回 0。该子进程在降权和核验私有 binderfs 后启动，仅作为该私有实例的上下文对象。所有功耗模式和加速提示均明确报告不支持，设置调用返回不支持错误。不会连接或注册到宿主 Binder。
+
+采集还需要独立开关 `HWL_FRAME=1` 和用户授权。每个会话仅提交一个 640×480 预览请求，通过原厂缓冲区分配器获取内存。只核对帧计数、快门时间戳、缓冲区状态和释放栅栏，完成后 Flush 并释放会话。探针不映射、读取、保存或传输图像内容，不使用麦克风。离线验证时按启用的模式分别追加 `--configure` 和 `--frame`。
+
+`jan23.log` 的配置验证启用了 `HWL_NO_RECTIFACE=1`，在诊断进程中请求跳过人像矫正、分割、视频背景虚化和预热推理。此配置能避免配置期的预热，采集阶段仍会尝试构建分割模型。后摄与前摄均返回流 0、格式 35、max_buffers 8、producer_usage 131072、consumer_usage 0。每路只配置一个输出，两个会话串行执行。该结果不涵盖人像处理、稳定录像、多摄标定或 OHOS Camera HDI。
+
+ABI 核对参考 Android 的 [HAL 类型声明](https://github.com/LineageOS/android_hardware_google_camera/blob/lineage-24.0/common/hal/common/hal_types.h)和[会话回调顺序](https://github.com/LineageOS/android_hardware_google_camera/blob/lineage-24.0/common/hal/google_camera_hal/camera_device_session.h)，实际偏移按 CP2A AIDL 服务和原厂 libgooglecamerahal.so 调用点验证。CP2A 的 Stream 和 HalStream 均为 80 字节，CaptureRequest 为 136 字节，SetSessionCallback 使用七个 48 字节的回调槽。更换原厂版本后须重新核验。
+
+另有可选的 `HWL_COMPILER=1` 诊断路径。在私有工作目录 compiler 子目录放入同一 CP2A vendor.img 的 /lib64/libedgetpu_tflite_compiler.so 和 /lib64/com.google.edgetpu_vendor_service-V2-ndk.so。脚本校验摘要，使用原厂编译器的版本查询、编译和缓存接口，并将失败状态传回调用方。该选项将进程初始化在内的总超时从 15 秒延长至 45 秒，单帧等待仍限定为 2.5 秒。jan23 未使用该选项。
+
+在 jsvm03 实测配置时，管线先因隔离目录缺少随机设备退出。将真实字符设备 1:9 只读绑定到私有 /dev/urandom，并核对 inode 后，管线进入分割模型初始化。首帧模式须为热管理回调明确返回服务不可用，留空会触发 bad_function_call。单独增加 ashmem 节点无效，已移除该绑定。
+
+`jan25.log` 至 `jan28.log` 的后摄请求得到 allocation=0、managed=1、accepted=1，但 SegmenterCreating 在 xeno_gpu_segmenter.cc:619 终止。编译器返回版本 7，首次查缓存返回 5，随后模型共享内存创建失败。探针在私有 libandroid.so 中增加基于 memfd 的 ASharedMemory 接口。HAL 管理的流可按返回的 max_buffers 预取至多 8 个缓冲区，未用缓冲区的归还不计为图像。上述日志均不包含成功的帧完成标记，前摄采集也未验收。
+
+### rcp01 真机双摄各一帧
+
+在私有进程中以 RTLD_GLOBAL 加载 libandroid.so，并从主程序导出 ashmem_create_region，转交给同一 ASharedMemory_create。这样原厂库在 RTLD_DEFAULT 查询时就能命中 memfd 实现。jan29 在 6b29f4c4 启动上记录 6 次非缓存编译成功。使用前述同一套 CP2A 依赖，在尚未加载 Janeiro 和 GXP 的启动上执行以下命令。
+
+```bash
+HWL_FRAME=1 HWL_COMPILER=1 HWL_CONFIGURE=1 HWL_NO_RECTIFACE=1 \
+  HWL_MAPPER=1 HWL_SESSION=1 HWL_METADATA=1 HWL_CL_SEGMENTER=1 HWL_GXP=1 \
+  HWL_JANEIRO=1 HWL_EDGE_RUNTIME=1 HWL_LOCAL_SENSOR=1 \
+  bash tools/camera/hwl.sh "$serial" out/cp2a --mali
+```
+
+| 镜头 | 640×480 YUV 完成帧 | 快门时间戳 ns | 借出和归还 | 缓冲区错误 | Flush |
+|---|---:|---:|---|---:|---:|
+| 后摄 0 | 1 | 64228704076 | 2 / 2 | 0 | 0 |
+| 前摄 1 | 1 | 64576909919 | 2 / 2 | 0 | 0 |
+
+两个会话均已释放，退出码 0，24 个 LWIS 设备空闲，固件路径恢复。临时加速器随之后的重启清理。未检查图像内容，不能由此判定曝光、色彩、画质或连续预览稳定性。原厂统计日志和部分辅助处理仍有报错，系统 CameraKit 尚未接入。

@@ -161,11 +161,27 @@ int private_janeiro(void)
     return 0;
 }
 
+// The pipeline uses libc++ random_device inside the private root.
+static int private_char(const char *path, dev_t device, unsigned long flags)
+{
+    struct stat src, dst;
+    const char *target = path + 1;
+    if (lstat(path, &src) || !S_ISCHR(src.st_mode) ||
+        src.st_uid || src.st_rdev != device) return -1;
+    int fd = open(target, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+    if (fd < 0 || close(fd) || mount(path, target, NULL, MS_BIND, NULL) ||
+        mount(NULL, target, NULL, MS_BIND | MS_REMOUNT | flags | MS_NOSUID | MS_NOEXEC, NULL) ||
+        lstat(target, &dst) || dst.st_dev != src.st_dev || dst.st_ino != src.st_ino ||
+        dst.st_rdev != src.st_rdev) return -1;
+    return 0;
+}
+
 // DarwiNN uses system and Aion may use system-uncached. Mount only those
 // two ordinary character devices, never the host heap directory.
 int private_heaps(gid_t *group)
 {
     const char *paths[] = {"/dev/dma_heap/system", "/dev/dma_heap/system-uncached"};
+    if (private_char("/dev/urandom", makedev(1, 9), MS_RDONLY)) return -1;
     if (mkdir("dev/dma_heap", 0755)) return -1;
     for (unsigned i = 0; i < 2; ++i) {
         struct stat st, bound;

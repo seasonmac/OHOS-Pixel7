@@ -1,4 +1,4 @@
-// CP2A arm64 diagnostic. Never register a service or open a stream.
+// CP2A arm64 diagnostic. Isolated services and optional single preview request.
 #include <android/log.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -10,6 +10,16 @@
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <unistd.h>
+
+#ifdef HWL_COMPILER
+// DarwiNN looks up Android shared memory in RTLD_DEFAULT before dlopen.
+static int (*shared_create)(const char *, size_t);
+int ashmem_create_region(const char *name, size_t size)
+{
+    if (!shared_create) { errno = ENOSYS; return -1; }
+    return shared_create(name, size);
+}
+#endif
 
 typedef struct CameraProviderHwl *(*Create)(void);
 static atomic_uint lines;
@@ -77,9 +87,11 @@ int property_get(const char *key, char *out, const char *fallback)
         {"persist.vendor.camera.segmenter.use_ship_graph", "true"},
 #endif
 #ifdef HWL_NO_RECTIFACE
-        // Optional perspective correction only. Keep the default DSP path
-        // intact outside the explicit provider-enumeration comparison.
+        // Basic preview comparison without optional portrait processing.
         {"vendor.camera.debug.bypass_rectiface", "true"},
+        {"vendor.camera.debug.bypass_segmentation", "true"},
+        {"vendor.camera.debug.bypass_video_bokeh", "true"},
+        {"persist.vendor.camera.segmenter.run_wakeup_inference", "false"},
 #endif
         // Values checked in /proc/bootconfig before entering the chroot.
         {"ro.board.platform", "gs201"},
@@ -137,10 +149,51 @@ int enumerate_hwl(void *provider, void *expected_base);
 int collect_factory_stack(void);
 int start_factory_sampler(void);
 int hwl_private_binder;
+#ifdef HWL_COMPILER
+#define HWL_TIMEOUT 45
+#else
+#define HWL_TIMEOUT 15
+#endif
+
+#ifdef HWL_CONFIGURE
+#include <sys/prctl.h>
+#include <signal.h>
+#include <sys/wait.h>
+
+// Only after chroot, UID drop and independent binderfs validation. Fork
+// before loading libbinder or starting the camera and sampler threads.
+static void private_power(void)
+{
+    int ready[2];
+    if (pipe(ready)) _exit(59);
+    pid_t parent = getpid(), child = fork();
+    if (child < 0) _exit(60);
+    if (!child) {
+        close(ready[0]);
+        if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent) _exit(61);
+        alarm(HWL_TIMEOUT + 1);
+    } else {
+        char byte;
+        close(ready[1]);
+        if (read(ready[0], &byte, 1) != 1 || byte != 'P') {
+            int status;
+            if (waitpid(child, &status, 0) == child) fprintf(stderr, "hwl power child status=%d\n", status);
+            _exit(62);
+        }
+        close(ready[0]);
+    }
+    void *plugin = dlopen("/vendor/panther/hwl-allocator.so", RTLD_NOW | RTLD_LOCAL);
+    if (!plugin) { fprintf(stderr, "hwl power load failed %s\n", dlerror()); _exit(46); }
+    void (*init)(int) = dlsym(plugin, "camera_power_init");
+    if (!init) _exit(47);
+    init(child ? -1 : ready[1]);
+    if (!child) _exit(63);
+}
+#endif
 
 int main(int argc, char **argv)
 {
-    alarm(15);
+    alarm(HWL_TIMEOUT);
     gid_t gid = 65534, groups[2] = {0};
 #ifdef WITH_LWIS
     if (argc == 2 && !strcmp(argv[1], "--check-lwis")) _exit(lwis_check(0));
@@ -195,12 +248,20 @@ int main(int argc, char **argv)
         fprintf(stderr, "hwl mali private=1 node=%u:%u access=rw\n",
             (unsigned)major(gpu.st_rdev), (unsigned)minor(gpu.st_rdev));
     }
+#ifdef HWL_CONFIGURE
+    if (!hwl_private_binder) _exit(64);
+    private_power();
+#endif
     __android_log_set_logger(report);
     __android_log_set_aborter(abort_message);
     __android_log_set_minimum_priority(ANDROID_LOG_INFO);
     fprintf(stderr, "hwl isolated uid=65534 binder=%s configs=%d\n",
             hwl_private_binder ? "private" : "absent",
             !access("/apex/com.google.pixel.camera.hal/etc/lib64/camera/panther_fallback_map.binarypb", R_OK));
+#ifdef HWL_COMPILER
+    void *memory = dlopen("/vendor/panther/libandroid.so", RTLD_NOW | RTLD_GLOBAL);
+    if (!memory || !(shared_create = dlsym(memory, "ASharedMemory_create"))) _exit(85);
+#endif
     void *lib = dlopen("liblyric_hwl.so", RTLD_NOW | RTLD_LOCAL);
     if (!lib) {
         fprintf(stderr, "hwl dlopen failed %s\n", dlerror());

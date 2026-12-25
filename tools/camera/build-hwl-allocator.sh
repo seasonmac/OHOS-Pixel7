@@ -18,7 +18,29 @@ HASH
 tmp=$(mktemp -d)
 trap 'rm -f "$tmp/libc++.so"; rmdir "$tmp"' EXIT
 "${DEBUGFS:-/usr/local/opt/e2fsprogs/sbin/debugfs}" -R "dump /panther/libc++.so $tmp/libc++.so" "$img"
+extra=()
+if [[ ${HWL_CONFIGURE:-0} == 1 ]]; then
+    extra=("$(dirname "$0")/hwl_power.cpp" "$dir/../stage/android.hardware.power-V1-ndk.so"
+           "$dir/../stage/pixel-power-ext-V1-ndk.so")
+fi
+if [[ ${HWL_FRAME:-0} == 1 ]]; then
+    extra+=("$(dirname "$0")/hwl_frame.cpp")
+fi
 "$bin/aarch64-linux-android35-clang++" -std=c++17 -Wall -Wextra -Werror -O2 -fno-exceptions -fno-rtti \
     -isystem "$sdk/platforms/android-35/optional/libbinder_ndk_cpp" -fPIC -shared -nostdlib++ \
-    -Wl,-z,defs "$(dirname "$0")/hwl_allocator.cpp" "$dir/$impl" "$tmp/libc++.so" -lbinder_ndk \
+    -Wl,-z,defs "$(dirname "$0")/hwl_allocator.cpp" "$dir/$impl" ${extra[@]+"${extra[@]}"} "$tmp/libc++.so" -lbinder_ndk -ldl \
     -o "$dir/hwl-allocator.so"
+if [[ ${HWL_COMPILER:-0} == 1 ]]; then
+    compiler="$dir/../compiler"
+    (
+        cd "$compiler"
+        shasum -a 256 -c - <<'HASH'
+04ff000a6c063661658f497ed1f40d3258fa203f3ce33301bd5eb9b18e478680  com.google.edgetpu_vendor_service-V2-ndk.so
+a302ab50ea03acc3ad9f7df624360669537c8bcf188bf186abe48cf3c5521c2f  libedgetpu_tflite_compiler.so
+HASH
+    )
+    "$bin/aarch64-linux-android35-clang++" -std=c++17 -Wall -Wextra -Werror -O2 -fno-exceptions -fno-rtti \
+        -isystem "$sdk/platforms/android-35/optional/libbinder_ndk_cpp" -fPIC -shared -nostdlib++ \
+        -Wl,-z,defs "$(dirname "$0")/hwl_compiler.cpp" "$compiler/com.google.edgetpu_vendor_service-V2-ndk.so" \
+        "$compiler/libedgetpu_tflite_compiler.so" "$tmp/libc++.so" -lbinder_ndk -o "$compiler/hwl-compiler.so"
+fi

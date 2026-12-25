@@ -21,6 +21,18 @@ if [[ ${HWL_MAPPER:-0} == 1 ]]; then
     [[ ${HWL_SESSION:-0} == 1 ]]
     extra+=(-DHWL_MAPPER)
 fi
+if [[ ${HWL_CONFIGURE:-0} == 1 ]]; then
+    [[ ${HWL_MAPPER:-0} == 1 ]]
+    extra+=(-DHWL_CONFIGURE)
+fi
+if [[ ${HWL_FRAME:-0} == 1 ]]; then
+    [[ ${HWL_CONFIGURE:-0} == 1 ]]
+    extra+=(-DHWL_FRAME)
+fi
+if [[ ${HWL_COMPILER:-0} == 1 ]]; then
+    [[ ${HWL_CONFIGURE:-0} == 1 && ${HWL_JANEIRO:-0} == 1 ]]
+    extra+=(-DHWL_COMPILER)
+fi
 if [[ ${HWL_CL_SEGMENTER:-0} == 1 ]]; then extra+=(-DHWL_CL_SEGMENTER); fi
 if [[ ${HWL_SHIP_GRAPH:-0} == 1 ]]; then extra+=(-DHWL_SHIP_GRAPH); fi
 if [[ ${HWL_NO_RECTIFACE:-0} == 1 ]]; then extra+=(-DHWL_NO_RECTIFACE); fi
@@ -45,6 +57,11 @@ with tarfile.open(sys.argv[1]) as archive:
         raise ValueError('incomplete CP2A runtime')
 CHECK
 files=(hwl runtime.tar)
+if [[ ${HWL_COMPILER:-0} == 1 ]]; then
+    "$ndk/toolchains/llvm/prebuilt/$host/bin/aarch64-linux-android35-clang" -O2 -Wall -Wextra -Werror \
+        -fPIC -shared -Wl,-z,defs,-soname,libandroid.so tools/camera/hwl_sharedmem.c -o "$d/compiler/libandroid.so"
+    files+=(compiler/libedgetpu_tflite_compiler.so compiler/hwl-compiler.so compiler/libandroid.so)
+fi
 if [[ ${HWL_MAPPER:-0} == 1 ]]; then
     bash tools/camera/build-hwl-allocator.sh "$d/mapper"
     files+=(mapper/hwl-allocator.so mapper/mapper.pixel.so mapper/arm.graphics-V1-ndk.so
@@ -103,4 +120,6 @@ if [[ ${HWL_CL_SEGMENTER:-0} == 1 ]]; then checks+=(--cl); fi
 if [[ ${HWL_METADATA:-0} == 1 ]]; then checks+=(--metadata); fi
 if [[ ${HWL_SESSION:-0} == 1 ]]; then checks+=(--session); fi
 if [[ ${HWL_MAPPER:-0} == 1 ]]; then checks+=(--mapper); fi
+if [[ ${HWL_CONFIGURE:-0} == 1 ]]; then checks+=(--configure); fi
+if [[ ${HWL_FRAME:-0} == 1 ]]; then checks+=(--frame); fi
 python3 tools/camera/hwl.py "$d/hwl.log" "${mode:-${3:-}}" ${checks[@]+"${checks[@]}"}

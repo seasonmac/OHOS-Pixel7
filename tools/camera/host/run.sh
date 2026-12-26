@@ -20,7 +20,12 @@ run_driver="LD_LIBRARY_PATH=/vendor/lib64:/system/lib64/chipset-sdk-sp:/system/l
 if [[ ${HWL_DRIVER_BINDER:-0} == 1 ]]; then
     [[ $driver == driver-repeat ]]
     launcher=camera-pair
-    run_driver='chmod 700 camera-pair && timeout -k 1 20 ./camera-pair pair'
+    run_driver='chmod 700 camera-pair
+mkdir work
+chmod 755 work
+mv camera_host_config.hcb libpanther_camera_vdi.z.so work/
+cd work
+timeout -k 1 20 ../camera-pair pair-stage'
 fi
 frames=1
 graphic=24
@@ -45,7 +50,16 @@ if [[ -n $launcher ]]; then
 fi
 dir=$(phone 'umask 077; mktemp -d /data/local/tmp/camhost.XXXXXXXX')
 [[ $dir =~ ^/data/local/tmp/camhost\.[a-zA-Z0-9]{8}$ ]]
-trap 'phone "cd $dir && rm -f probe camera_host_config.hcb $vdi $launcher && cd / && rmdir $dir && echo REMOVED" |grep -qx REMOVED' EXIT
+cleanup() {
+    phone "set -e
+cd $dir
+if test -d work; then rm -f work/camera_host_config.hcb work/$vdi; rmdir work; fi
+rm -f probe camera_host_config.hcb $vdi $launcher
+cd /
+rmdir $dir
+echo REMOVED" |grep -qx REMOVED
+}
+trap cleanup EXIT
 for file in probe camera_host_config.hcb "$vdi" $launcher; do
     hash=$(shasum -a256 "$out/$file" |cut -d' ' -f1)
     hdc -t "$serial" file send "$out/$file" "$dir/$file"

@@ -1,7 +1,9 @@
 """Offline event grammar fixtures. These rows never stand in for a device run."""
+import contextlib
+import io
 import unittest
 
-from tools.camera.bridge.check_driver import check, check_events
+from tools.camera.bridge.check_driver import check, check_events, parse_args
 
 
 def events():
@@ -51,6 +53,72 @@ def repeat_events():
     return '\n'.join(rows)
 
 
+def binder_events():
+    # Simulate an interleaving of HWL and driver messages for the parser only.
+    rows = ['camera_private_binder=1']
+    for line in repeat_events().splitlines():
+        if line == 'dispatch=2 rc=0':
+            rows.extend(['camera_server=200 uid=3028', 'camera_client=201 uid=1000',
+                         'driver_command=17152 rc=0', 'camera_call=0 uid=1000 pid=201',
+                         'dispatch=0 rc=0', 'camera_call=1 uid=1000 pid=201', 'dispatch=1 rc=0',
+                         'host_version=1.0 callback=1', 'camera_call=2 uid=1000 pid=201'])
+        elif line == 'dispatch=3 rc=0':
+            rows.append('camera_call=3 uid=1000 pid=201')
+        elif line.startswith('hwl session begin'):
+            camera = int(line[-1])
+            rows.extend(['camera_call=4 uid=1000 pid=201', f'hwl device id={camera} rc=0 valid=1',
+                         f'hwl characteristics id={camera} rc=0 valid=1', f'hwl tags id={camera} rc=0/0/0/0',
+                         f'hwl metadata id={camera} facing={1-camera} orientation=90 active=0,0,1000,1000 '
+                         'entries=10 streams=1', f'hwl output id={camera} format=35 size=640x480'])
+        elif line.startswith('hwl request'):
+            rows.extend([f'hwl buffer id={camera} allocation=0 managed=1', line,
+                         f'hwl pool id={camera} capacity=8 issued=2 returned_mask=3'])
+            continue
+        elif line.startswith('driver_cp2a_frame'):
+            if 'index=1 ' in line or (camera == 0 and 'index=4 ' in line):
+                rows.append('remote_event=1 sender=3028')
+            rows.append('remote_event=4 sender=3028')
+        elif line.startswith('driver_repeat_end'):
+            rows.append('remote_event=2 sender=3028')
+        elif line == 'hwl exit=0':
+            rows.extend(['camera_host_exit=0 camera_client_exit=0', 'camera_binder_restored=1',
+                         'CAMERA_BINDER_PAIR_OK'])
+        if line == 'driver_command=1 rc=0' and rows[-1] == 'dispatch=4 rc=0':
+            rows.extend([line, f'remote_device=1 remote_stream=1 index={camera}'])
+        else:
+            rows.append(line)
+    return '\n'.join(rows).replace('bridge transfer=0 rc=0', 'bridge transfer=0 rc=0\n' +
+                                     'camera_allocator=remote\n' * 2, 1)
+
+
+def full_binder_events():
+    boot = "00000000-0000-0000-0000-000000000000\n11\n12\n"
+    setup = """hwl mali sysfs=10:106
+hwl Janeiro bound
+hwl GXP bound
+hwl edgetpu class=janeiro private=1 dev=1:2
+hwl gxp class=gxp private=1 dev=1:3
+hwl lwis idle=24 bound=24
+hwl binderfs private=1 protocol=8 manager=absent
+hwl mali private=1 node=10:106 access=rw
+hwl power dispatch remote=1 ok=1 supported=0 death=0
+hwl isolated uid=65534 binder=private configs=1
+hwl create begin
+hwl property ro.board.platform=gs201
+hwl property ro.boot.hw.soc.rev=2
+hwl property persist.vendor.camera.segmenter.enable_dsp=false
+Rectiface creates CL segmenter.
+hwl path open errno=0 /dev/gxp
+hwl create returned nonnull=1
+hwl ids rc=0 count=2
+hwl id index=0 value=0
+hwl id index=1 value=1
+hwl wrapped valid=1 moved=1"""
+    driver = binder_events().replace('driver_bind=0', 'driver_bind=0\n' + setup).replace(
+        'hwl session begin id=0', 'hwl session begin id=0\nhwl allocator pixel local=1\nhwl mapper pixel loaded')
+    return boot + driver + '\nhwl lwis idle=24 bound=0\nhwl firmware path restored\nREBOOT_REQUIRED'
+
+
 class DriverCaptureTest(unittest.TestCase):
     def test_event_order_requires_complete_hardware_provenance(self):
         check_events(events())
@@ -98,3 +166,46 @@ class DriverCaptureTest(unittest.TestCase):
         ]:
             with self.subTest(before=before), self.assertRaises(ValueError):
                 check_events(sample.replace(before, after, 1), repeat=True)
+
+    def test_private_binder(self):
+        sample = full_binder_events()
+        check(sample, repeat=True, binder=True)
+        moved = sample.replace('camera_allocator=remote\n', '', 1).replace(
+            'remote_event=4 sender=3028', 'remote_event=4 sender=3028\ncamera_allocator=remote', 1)
+        check(moved, repeat=True, binder=True)
+        for before, after in [
+            ('camera_private_binder=1', 'camera_private_binder=0'),
+            ('camera_client=201', 'camera_client=200'),
+            ('pid=201', 'pid=202'),
+            ('driver_source=cp2a', 'driver_source=synthetic'),
+            ('dispatch=1 rc=0', 'dispatch=1 rc=-1'),
+            ('driver_command=17152 rc=0', ''),
+            ('host_version=1.0 callback=1', 'host_version=1.0 callback=0'),
+            ('camera_allocator=remote', ''),
+            ('remote_device=1', 'remote_device=0'),
+            ('remote_stream=1', 'remote_stream=0'),
+            ('remote_event=1 sender=3028', 'remote_event=1 sender=1000'),
+            ('remote_event=4 sender=3028', 'remote_event=2 sender=3028'),
+            ('remote_event=2 sender=3028', ''),
+            ('driver_cp2a_frame=', 'driver_synthetic_frame='),
+            ('returned_mask=3', 'returned_mask=1'),
+            ('returned=8', 'returned=7'),
+            ('camera_client_exit=0', 'camera_client_exit=1'),
+            ('camera_binder_restored=1', ''),
+            ('CAMERA_BINDER_PAIR_OK', 'CAMERA_BINDER_PAIR_OK\nCAMERA_BINDER_PAIR_OK'),
+            ('worker_ok=1', 'worker_ok=0'),
+            ('REBOOT_REQUIRED', ''),
+        ]:
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                check(sample.replace(before, after, 1), repeat=True, binder=True)
+        with self.assertRaises(ValueError):
+            check_events(sample, repeat=True)
+        with self.assertRaises(ValueError):
+            check_events(repeat_events(), repeat=True, binder=True)
+
+    def test_cli_requires_explicit_binder_repeat(self):
+        self.assertTrue(parse_args(['log', '--repeat', '--binder']).binder)
+        self.assertTrue(parse_args(['log', '1']).repeat)
+        self.assertFalse(parse_args(['log', '0']).repeat)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            parse_args(['log', '--binder'])

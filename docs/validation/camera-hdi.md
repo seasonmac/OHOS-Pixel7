@@ -346,3 +346,21 @@ done
 pass1.log 至 pass3.log 的宿主和客户端 PID 分别为 11798/11799、11849/11850、11898/11899。每轮 lcam001 第三帧取消并续提五帧，lcam002 连续八帧。共 48 帧 640×480 合成 NV21，回调来自 UID 3028，时间戳、内容和归还均通过。两端正常退出，私有挂载清理，原 camera_service PID 962 不变。
 
 另见 normal/result.log。单进程预览回归使用 HWL_PREVIEW=1、HWL_BURST=1、HWL_REPEAT=1。后摄默认请求含 MUTE_OFF，前摄只带调试项，均收到八次时间戳回调，黑帧静音请求仍被拒绝。未连接物理传感器，未向全局服务发布设备，CameraKit 应用链路待测。
+
+## 37de4ab3 原厂 HWL 与跨进程预览接入
+
+OpenHarmony 7.0.0.39、6.1.162。原厂 CP2A 模式使用独立的 binder-cp2a-host 和 binder-cp2a-client 参数，客户端只核对时间戳、围栏、队列布局和归还，不读取帧内容。HWL 在自己的 chroot 中创建独立的 Android Binder 实例。工作进程不继承 OHOS 宿主控制通道。目录 work 为 0755，外层目录限定为 root、0700。启动器要求明确选择 cp2a-repeat，合成预览使用 pair-stage。
+
+复用上文已核验的多帧输入目录，使用新的输出路径。下列命令仅构建检查，最后一条只做真机合成回环。
+
+```sh
+d=out/trio2/driver-ipc03
+cp -R out/trio2/driver-multi-local "$d"
+for part in vdi host; do
+    HWL_DRIVER_BINDER=1 HWL_PREVIEW=1 bash tools/camera/$part/build.sh out/trio2/driver-ref "$d/bridge" || exit 1
+done
+HWL_DRIVER_BINDER=1 HWL_BURST=1 HWL_REPEAT=1 HWL_CP2A_DRIVER=1 HWL_BRIDGE=1 HWL_PREVIEW=1 HWL_CONFIGURE=1 HWL_COMPILER=1 HWL_NO_RECTIFACE=1 HWL_MAPPER=1 HWL_SESSION=1 HWL_METADATA=1 HWL_CL_SEGMENTER=1 HWL_GXP=1 HWL_JANEIRO=1 HWL_EDGE_RUNTIME=1 HWL_LOCAL_SENSOR=1 bash tools/camera/hwl.sh --check "$d" --mali
+HWL_DRIVER_BINDER=1 HWL_DRIVER_REPEAT=1 HWL_PREVIEW=1 bash tools/camera/host/run.sh "$serial" "$d/bridge"
+```
+
+compile.log 核对 Janeiro 261 项和 GXP 295 项导入。bridge/staged.log 记录 PID 12040/12041 各自作为宿主和客户端，两个 ID 各 8 帧合成输入归还，退出码为 0，挂载恢复。check_driver.py 的 --repeat --binder 验收还要求原厂设备、会话、缓冲池、真实帧时间戳及同一批 IPC 事件。此次未加载 Janeiro/GXP，未实测原厂跨进程出帧。

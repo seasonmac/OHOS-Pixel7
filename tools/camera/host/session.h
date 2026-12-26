@@ -59,6 +59,10 @@ static pid_t startWorker(bool synthetic, unsigned frames)
             dup2(pair[1], panther::socketFd) < 0) _exit(101);
         close(pair[0]);
         close(pair[1]);
+#ifdef HWL_DRIVER_BINDER
+        // The launcher control channel belongs to the HDI host only.
+        if (close(STDIN_FILENO) || open("/dev/null", O_RDONLY) != STDIN_FILENO) _exit(101);
+#endif
         if (synthetic) _exit(syntheticWorker(frames));
         char env[] = "LD_LIBRARY_PATH=/vendor/panther";
         char *vars[] = {env, nullptr};

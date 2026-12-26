@@ -91,16 +91,19 @@ int main(int argc, char **argv)
     alarm(12);
     if (argc == 2 && !strcmp(argv[1], "driver")) return driverProbe();
 #ifdef HWL_DRIVER_BINDER
-    if (argc == 2 && !strcmp(argv[1], "binder-client")) return cameraClient();
-    privateServer = argc == 2 && !strcmp(argv[1], "binder-host");
+    const bool realDriver = argc == 2 && !strcmp(argv[1], "binder-cp2a-host");
+    const bool realClient = argc == 2 && !strcmp(argv[1], "binder-cp2a-client");
+    if (realClient) alarm(128);
+    if (realClient || (argc == 2 && !strcmp(argv[1], "binder-client"))) return cameraClient(realClient);
+    privateServer = realDriver || (argc == 2 && !strcmp(argv[1], "binder-host"));
     if (privateServer && (!privateContext() || !Alloc::allocatorLibrary())) return 120;
     if (!privateServer) return 2;
     const bool driverRepeat = true;
 #else
+    const bool realDriver = argc == 2 && (!strcmp(argv[1], "driver-cp2a") || !strcmp(argv[1], "driver-cp2a-repeat"));
     const bool driverRepeat = argc == 2 && (!strcmp(argv[1], "driver-repeat") || !strcmp(argv[1], "driver-cp2a-repeat"));
 #endif
     const bool driverCapture = driverRepeat || (argc == 2 && !strcmp(argv[1], "driver-capture"));
-    const bool realDriver = argc == 2 && (!strcmp(argv[1], "driver-cp2a") || !strcmp(argv[1], "driver-cp2a-repeat"));
     if (driverCapture || realDriver || (argc == 2 && !strcmp(argv[1], "driver-config"))) {
 #ifndef HWL_PREVIEW
         if (driverCapture || realDriver) return 113;

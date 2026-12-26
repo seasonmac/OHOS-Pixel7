@@ -67,6 +67,12 @@ if [ -n "$mode" ]; then
     test "$(ls -1 /sys/class/lwis | wc -l)" -eq 24
     test "$(ls -1 /dev/lwis-* | wc -l)" -eq 24
 fi
+if [ "${bridge_binder:-0}" = 1 ]; then
+    test "$bridge_driver:$bridge_preview:$bridge_repeat" = 1:8:1
+    test -f ../camera-pair && test -f ../probe
+    chmod 700 ../camera-pair
+    sha256sum /vendor/lib64/liballocator_service_1.4.z.so |grep '^e522fef19bcb945f1d90f52d268fe72cd52e6ca549d6b4cbf5f239ebb0250782 '
+fi
 if [ "${bridge_driver:-0}" = 1 ]; then
     case "${bridge_preview:-0}:${bridge_repeat:-0}" in
         1:0) driver_action=driver-cp2a ;;
@@ -95,7 +101,9 @@ if [ -f ../probe ]; then
     if [ "${bridge_preview:-0}" = 1 ]; then action=preview; fi
     if [ "${bridge_preview:-0}" = 8 ]; then action=burst; fi
     if [ "${bridge_repeat:-0}" = 1 ]; then action=repeat; fi
-    if [ "${bridge_driver:-0}" = 1 ]; then
+    if [ "${bridge_binder:-0}" = 1 ]; then
+        ../camera-pair cp2a-repeat 2>&1 &
+    elif [ "${bridge_driver:-0}" = 1 ]; then
         LD_LIBRARY_PATH=/vendor/lib64:/system/lib64/chipset-sdk-sp:/system/lib64/chipset-sdk:/system/lib64/platformsdk ../probe "$driver_action" 2>&1 &
     else
         ../probe "$action" 2>&1 &

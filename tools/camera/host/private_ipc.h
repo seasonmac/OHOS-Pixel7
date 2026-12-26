@@ -68,7 +68,7 @@ static int serveCamera(HdfDeviceObject &host)
     return 0;
 }
 
-static int cameraClient()
+static int cameraClient(bool real)
 {
     if (!privateContext() || chdir("/") || setgroups(0, nullptr) || setgid(1000) || setuid(1000)) return 126;
     char ready;
@@ -83,7 +83,7 @@ static int cameraClient()
         !sendCommand(cameraProxy, exchangeAllocator, data, reply) ||
         !Alloc::installPeer(reply.ReadRemoteObject())) return 132;
     HdfDeviceObject remote {};
-    int rc = initializeHost(remote) ? enumerate(remote, true, panther::previewLimit, false) : 129;
+    int rc = initializeHost(remote) ? enumerate(remote, true, panther::previewLimit, real) : 129;
     if (!rc && send(0, "A", 1, MSG_NOSIGNAL) != 1) rc = 130;
     cameraProxy = nullptr;
     return rc;

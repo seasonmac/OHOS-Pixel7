@@ -19,15 +19,20 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+static int cp2a;
+static int staged;
+
 static pid_t start(int fd, int client)
 {
     pid_t parent = getpid(), child = fork();
     if (child) return child;
     if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent || dup2(fd, 0) != 0) _exit(62);
-    alarm(16);
+    alarm(cp2a ? 130 : 16);
     char *const env[] = {"PATH=/system/bin:/bin",
         "LD_LIBRARY_PATH=/vendor/lib64:/system/lib64/chipset-sdk-sp:/system/lib64/chipset-sdk:/system/lib64/platformsdk", NULL};
-    char *const args[] = {"./probe", client ? "binder-client" : "binder-host", NULL};
+    char *const args[] = {staged ? "../probe" : "./probe",
+        cp2a ? (client ? "binder-cp2a-client" : "binder-cp2a-host") :
+               (client ? "binder-client" : "binder-host"), NULL};
     execve(args[0], args, env);
     _exit(63);
 }
@@ -46,12 +51,19 @@ static int wait_exit(pid_t pid)
 int main(int argc, char **argv)
 {
     setbuf(stdout, NULL);
-    if (argc != 2 || strcmp(argv[1], "pair") || geteuid() || getenv("LD_LIBRARY_PATH") ||
+    if (argc != 2 || geteuid() || getenv("LD_LIBRARY_PATH") ||
         getenv("LD_PRELOAD")) return 2;
+    cp2a = !strcmp(argv[1], "cp2a-repeat");
+    staged = cp2a || !strcmp(argv[1], "pair-stage");
+    if (!staged && strcmp(argv[1], "pair")) return 2;
     struct stat orig, node, active;
+    // The worker chroots into work/ and needs execute permission after
+    // dropping uid. The parent of work/ must remain private to root.
+    if (staged && (stat("..", &node) || node.st_uid || (node.st_mode & 07777) != 0700)) return 64;
     const char *target = "/dev/binderfs/binder";
     const char *name = "/mnt/panther-camera";
-    if (stat(".", &node) || node.st_uid || node.st_gid != 0 || (node.st_mode & 07777) != 0700 ||
+    if (stat(".", &node) || node.st_uid || node.st_gid != 0 ||
+        (node.st_mode & 07777) != (staged ? 0755 : 0700) ||
         stat(target, &orig) || !S_ISCHR(orig.st_mode) || stat("/dev/binder", &active) ||
         active.st_rdev != orig.st_rdev || unshare(CLONE_NEWNS) ||
         mount(NULL, "/", NULL, MS_PRIVATE | MS_REC, NULL) ||

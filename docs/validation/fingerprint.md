@@ -343,3 +343,11 @@ Goodix init 探针现在核对版本、传感器类型、对象以及线程和 U
 ### 触摸处理器 V7 真机查询
 
 gnss01 启动 37de4ab3，屏幕关闭。按[原厂触摸参数核验](../../tools/fingerprint/touch/README.md)执行 `bash tools/fingerprint/touch/run.sh "$serial" out/trio2/fp-fth01`，109 号查询成功，返回 7，引用计数恢复为 0，局部高亮保持关闭。见 out/trio2/fp-fth01/live.log 和 paths.log。按下区域 (440,1613) 到 (640,1813) 和抬起区域 (340,1513) 到 (740,1913) 来自离线推导，见 out/trio2/fp-fth02/profile.json。未写入配置，未读取触摸事件或启动认证。
+
+## 2026-12-26 输入链路只读复测
+
+OpenHarmony 7.0.0.39，6.1.162，启动 37de4ab3。熄屏时执行
+`bash tools/fingerprint/touch/run.sh "$serial" out/trio2/fp-fth03 status`。
+live.log 记录 version=7、input_connected=1、refs_released=1。这里只查询版本和输入绑定，没有读取手指事件。CP3A 默认区域 440,1613 至 640,1813 来自配置，不代表当前驱动状态。
+
+区域控制库仅离线验证。驱动没有旧区域读回接口，关闭文件也不会自动恢复。实际设置前必须独占设备且已知初始状态为禁用。本轮未写区域、未点亮局部高亮，未录入或认证。

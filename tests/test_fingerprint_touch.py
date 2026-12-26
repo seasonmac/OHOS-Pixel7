@@ -25,7 +25,7 @@ class TouchContract(unittest.TestCase):
             self.skipTest('requires CP3A extraction, target FTH module and OHOS SDK')
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)/'touch'
-            subprocess.run(['bash', 'tools/fingerprint/touch/build.sh', TRIO, work, MODULE],
+            subprocess.run(['bash', 'tools/fingerprint/touch/build-region.sh', TRIO, work, MODULE],
                            check=True, capture_output=True, cwd=ROOT)
             profile = json.loads((work/'profile.json').read_text())
             self.assertEqual(profile['region'], [440, 1613, 640, 1813])
@@ -45,6 +45,22 @@ class TouchContract(unittest.TestCase):
             query = instructions(work/'fth-version', 0, 0xffffffff)
             self.assertEqual(len(re.findall(r'\bbl [^ ]+ <ioctl@plt>', query)), 1)
             self.assertIn('mov w1, #109', query)
+            status = instructions(work/'fth-status', 0, 0xffffffff)
+            self.assertEqual(profile['status_query'], 116)
+            self.assertEqual(len(re.findall(r'\bbl [^ ]+ <ioctl@plt>', status)), 2)
+            self.assertIn('mov w1, #109', status)
+            self.assertIn('mov w1, #116', status)
+            self.assertNotIn('mov w1, #117', status)
+            self.assertIn('mov w2, #32', instructions(MODULE, 0x13bc, 0x13c4))
+            self.assertIn('ldrb w', instructions(MODULE, 0x1a24, 0x1a28))
+            self.assertTrue((work/'libpanther_fth_region.a').is_file())
+            subprocess.run(['cc', '-std=c11', '-D_GNU_SOURCE', '-D_DARWIN_C_SOURCE',
+                            '-Wall', '-Wextra', '-Werror', '-I', work,
+                            *[f'-D{name}=test_{name}' for name in
+                              ('fcntl', 'lstat', 'fstat', 'ioctl', 'close')],
+                            'tests/test_fingerprint_touch_region.c', '-o', work/'test-region'],
+                           check=True, cwd=ROOT)
+            subprocess.run([work/'test-region'], check=True)
             private = TRIO/'cp3a-fp/private'
             hal = instructions(private/'libgf_hal.so', 0x74b30, 0x74b74)
             for step in ('sub w12, w9, w8', 'sub w13, w10, w8', 'add w9, w8, w9', 'add w8, w10, w8',

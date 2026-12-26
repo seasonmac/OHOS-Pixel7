@@ -55,3 +55,5 @@ python3 -B tools/boot/confirm_r2.py "$serial" --wake-pair23 --backup out/trio2/w
 ```
 
 这一配置另行固定 system、vendor、vendor_boot 和 libdms 摘要，核对正在运行的内核 Build ID 与 A 槽存档一致、根文件系统只读、映射名称、显示进程、HDC 和亮屏状态。仍沿用 r2 工具原来的槽位记录格式及唯一允许的初始值，不适用于临时内核。启动 989748ac 的第一次检查记录在 out/trio2/wake22/slot-check.log，retry=2 active=1 successful=0 plan=1，128 字节本地备份读回一致。只读检查不改变启动成功位。
+
+经单独授权，在卸载相机测试 HAP、确认桌面获焦后，同一命令追加 --confirm。复核内核、镜像与既有 128 字节备份后，仅置 A 槽成功位，逐字节回读匹配。正常重启到 191efb74 后再次执行不带 --confirm 的命令，返回 retry=2 active=1 successful=1 plan=0，内核 Build ID 仍与 boot_a 匹配。B 槽未改动，仍不可作为回退槽。记录见 out/trio2/wake22 下 slot-confirm.log、reboot.log 和 slot-reboot.log。

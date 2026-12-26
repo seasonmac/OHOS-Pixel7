@@ -60,3 +60,5 @@ A 槽原内核首次重启 ID 41c2c3cb-82ec-4e29-9fb9-0336fd99d136，Build ID 4c
 运行 `bash tools/power/test_stale_wake.sh "$serial" candidate`。该脚本会临时熄屏，仅适用于独占测试。正常关闭后 dms=1、rs_power=3。单独发出 DMS ON 后 dms=2、rs_power=3，电源服务为 SLEEP，bl_power=4。再执行普通 power-shell wakeup，原版保持 SLEEP，候选恢复 AWAKE、bl_power=0、dms=2、rs_power=0。11:53:48.477，PID 935 打印 panther: replay ON for powered-off primary screen。候选在此轮没有调用手动恢复。原始记录见 stale-before.log、stale-after.log 和 replay.log。
 
 首次将五轮合并在一个 HDC shell 内时命令以 143 退出，第五轮另发唤醒成功。重新用五个独立 HDC shell 运行，每轮 power-shell suspend 等 2 秒，检查 SLEEP 和 bl_power=4，再 power-shell wakeup 等 2 秒，检查 AWAKE 和 bl_power=0。loop1.log 至 loop5.log 均满足条件，启动 ID、foundation 935、composer_host 931、render_service 951 及 hdcd 970 未变。滑动锁屏后桌面 EntryView 获焦，DevProbe 普通 HAP 安装、冷启动 246 ms、前台获焦、日志及卸载均通过。已恢复测试前的亮屏超时覆盖值 1000000000 ms。尚未验证长时间深睡、其他唤醒失败原因或连续冷启动。
+
+正常重启至 191efb74 后复跑 test_stale_wake.sh candidate，成功复现 SLEEP、bl_power=4、dms=2、rs_power=3。普通 wakeup 恢复 AWAKE、bl_power=0、dms=2、rs_power=0，foundation 947、render_service 983、composer_host 938 均未重启。上滑后 EntryView 窗口 2 获焦，亮屏超时覆盖值恢复到 1000000000 ms。临时 Janeiro 与 GXP 模块和 DevProbe 均已清除，固件路径恢复。记录见 out/trio2/wake22 下 stale-reboot.log、desktop-reboot.log 及 reboot.log。

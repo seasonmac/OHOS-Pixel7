@@ -21,8 +21,10 @@ SUPERVISED_MANIFEST = '11893c25784dcb50f8056970d44bac1e5cef18d0339979c357d98229d
 INTERVAL_SERVICE = '2bc3c72a35b641ddb1985a44e622c30487a2cb22b4f2ca5bdbc1e188539902db'
 INTERVAL_MANIFEST = 'a9dc6e1850f760f845fceb81fdf69869951aa1f8461a4a8782ccacbd7710c0ed'
 EXPIRY_MANIFEST = 'a9a2de539be34c6f230c8ca3562f86e92f3f83d19e7b8205c8c723e4b4beb68b'
+READY_MANIFEST = '734838eeaa4fd554c43ddffc8791498c70f99a56b17d5e1006a6fcb8dc4a9b42'
+INTERVAL_PACKAGES = (INTERVAL_MANIFEST, EXPIRY_MANIFEST, READY_MANIFEST)
 MANIFESTS = {
-    INTERVAL_MANIFEST, EXPIRY_MANIFEST,
+    *INTERVAL_PACKAGES,
     PATCHED_MANIFEST, SUPERVISED_MANIFEST,
     'a1e531f3fc9f85aaaa699d6ade6b1d432233e1402607a556b920e94e44b41ee5',  # broker02
     'e0fbc69a5eb7f307d199d6e9207af8b4effdc13c407d0490265f8fcc223bac4b',  # broker03
@@ -44,7 +46,7 @@ def expected(package):
     sha = image.digest(manifest)
     require(sha in MANIFESTS, 'unrecognized receiver package')
     service = None
-    if sha in (INTERVAL_MANIFEST, EXPIRY_MANIFEST):
+    if sha in INTERVAL_PACKAGES:
         service = INTERVAL_SERVICE
     elif sha in (PATCHED_MANIFEST, SUPERVISED_MANIFEST):
         service = PATCHED_SERVICE
@@ -73,7 +75,7 @@ def parse_manifest(manifest, sha, service):
 
 
 def managed_overlay(hashes):
-    require(hashes[DIR+'/SHA256SUMS'] in (SUPERVISED_MANIFEST, INTERVAL_MANIFEST, EXPIRY_MANIFEST),
+    require(hashes[DIR+'/SHA256SUMS'] in (SUPERVISED_MANIFEST, *INTERVAL_PACKAGES),
             'managed mode needs supervised broker')
     return {**hashes, CFG: image.digest(CFG_SOURCE)}
 

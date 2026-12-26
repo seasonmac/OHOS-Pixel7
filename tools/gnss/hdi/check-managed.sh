@@ -69,6 +69,11 @@ test -z "$(pidof lhd gpsd scd || true)" || fail daemon
 locks=$(cat /sys/power/wake_lock) || fail wake_lock_access
 case "$locks" in *panther_gnss_*) fail wake_lock ;; esac
 cd "$pkg"
-echo 'a9a2de539be34c6f230c8ca3562f86e92f3f83d19e7b8205c8c723e4b4beb68b  SHA256SUMS' | sha256sum -cs || fail manifest
+manifest=$(sha256sum SHA256SUMS) || fail manifest
+case "${manifest%% *}" in
+    a9a2de539be34c6f230c8ca3562f86e92f3f83d19e7b8205c8c723e4b4beb68b) echo broker_package=11 ;;
+    734838eeaa4fd554c43ddffc8791498c70f99a56b17d5e1006a6fcb8dc4a9b42) echo broker_package=12 ;;
+    *) fail manifest ;;
+esac
 sha256sum -cs SHA256SUMS || fail payload
 echo "managed=verified broker=$broker host=$host idle=1"

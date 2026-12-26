@@ -282,3 +282,9 @@ out/trio2/gnss-broker-super11 五个镜像校验通过。vendor.img SHA256 de823
 ### broker11 安装后检查
 
 `python3 -B tools/gnss/hdi/test_managed.py` 在本地通过 4 项检查，含候选镜像配置。broker 与 bcm47765、bbd_pps_gpio 都由开机完成事件触发，不能据此假定监听就绪时驱动已就绪。刷入 broker11 后，首次请求前在设备上运行 `sh check-managed.sh`，脚本位于 tools/gnss/hdi。检查 UID、能力、命名空间、监听套接字归属、固件清单和接收机空闲状态，不开启定位。尚未刷入，未验证开机常驻。当前设备在室内，空星表不能确认接收机灵敏度，离线首次定位仍待室外验收。
+
+### broker12 驱动未就绪时保留监听
+
+开机早期收到 Start 时，先核对 ttyBCM、bbd_control 字符设备和空闲状态。未就绪时仅返回错误，不启动接收机，也不在后台补发请求。后续显式 Start 可重试。已经启动过硬件且恢复失败时仍停止服务。10 项套接字、7 项镜像、4 项启动测试通过，包含模拟节点延迟和故障。构建步骤见 [receiver-package](../../tools/gnss/receiver-package.md)。
+
+gnss01 启动 37de4ab3，执行 `bash tools/gnss/hdi/trial.sh "$serial" out/trio2/receiver-broker12 twice`。两轮共用 location_host 21524、broker 21550，均为 1000 ms，各收到 7 次空星表，定位数 0，停止及禁用均返回 0。原服务恢复，host_ready=21811，system_restored=1。日志 out/trio2/receiver-broker12/live-twice.log。未更改定位开关。启动竞态仅离线覆盖，out/trio2/gnss-broker-super12 尚未刷入。

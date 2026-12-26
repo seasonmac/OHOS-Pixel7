@@ -9,7 +9,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = (HERE/'check-managed.sh').read_text()
-IMAGE = HERE.parents[2]/'out/trio2/gnss-broker-super11'
+IMAGE = HERE.parents[2]/'out/trio2/gnss-broker-super12'
 
 
 class ManagedTest(unittest.TestCase):
@@ -67,7 +67,7 @@ class ManagedTest(unittest.TestCase):
 
     def test_image(self):
         if not (IMAGE/'vendor.img').is_file():
-            self.skipTest('requires broker11 images')
+            self.skipTest('requires broker12 images')
         def read(path):
             debugfs = os.getenv('DEBUGFS') or shutil.which('debugfs') or '/usr/local/opt/e2fsprogs/sbin/debugfs'
             part = 'system' if path.startswith('/system/') else 'vendor'

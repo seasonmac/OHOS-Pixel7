@@ -19,10 +19,10 @@ class BrokerImageTest(unittest.TestCase):
 
     def test_expiry_manifest(self):
         root = Path(__file__).resolve().parents[3]/'out/trio2'
-        full = root/'receiver-broker11'
-        short = root/'receiver-broker11-8s'
+        full = root/'receiver-broker12'
+        short = root/'receiver-broker12-8s'
         if not full.exists() or not short.exists():
-            self.skipTest('needs private broker11 and test-limit packages')
+            self.skipTest('needs private broker12 and test-limit packages')
         hashes, deps = b.expected(full)
         self.assertEqual(hashes[b.SERVICE], b.INTERVAL_SERVICE)
         self.assertEqual(deps[b.SERVICE], b.STOCK_SERVICE)
@@ -33,6 +33,21 @@ class BrokerImageTest(unittest.TestCase):
         self.assertEqual(a['external'], c['external'])
         self.assertEqual(a['needed'], c['needed'])
         self.assertEqual({k for k in a['members'] if a['members'][k] != c['members'][k]}, {'gps-client'})
+
+    def test_limited_broker_upgrade(self):
+        root = Path(__file__).resolve().parents[3]/'out/trio2'
+        old = root/'receiver-broker11'
+        new = root/'receiver-broker12'
+        if not old.exists() or not new.exists():
+            self.skipTest('needs broker11 and broker12 packages')
+        before, dependencies = b.expected(old)
+        after, deps = b.expected(new)
+        self.assertEqual(dependencies, deps)
+        self.assertEqual({k for k in after if before[k] != after[k]}, {b.DIR+'/broker', b.DIR+'/SHA256SUMS'})
+        check = Path(__file__).with_name('check-managed.sh').read_text()
+        for data in (before, after):
+            self.assertIn(data[b.DIR+'/SHA256SUMS'], check)
+            self.assertIn(b.CFG, b.managed_overlay(data))
 
     def test_install_scope(self):
         b.validate_base(self.before, {})

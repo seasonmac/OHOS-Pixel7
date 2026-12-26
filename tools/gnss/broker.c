@@ -72,6 +72,16 @@ static int recovered(void)
     return !readNode("/sys/power/wake_lock", buf, sizeof(buf)) && !strstr(buf, "panther_gnss_");
 }
 
+// The boot-complete trigger also starts module loading. A valid request
+// can arrive before probe and ueventd have created both character devices.
+// Read metadata only. Do not touch the receiver or retain a pending request.
+static int receiverReady(void)
+{
+    struct stat st;
+    return !stat("/dev/ttyBCM", &st) && S_ISCHR(st.st_mode) &&
+        !stat("/dev/bbd_control", &st) && S_ISCHR(st.st_mode) && recovered();
+}
+
 static int waitSession(pid_t child, int fd)
 {
     // This bounds the entire handle, including cold start and recovery. The
@@ -181,6 +191,14 @@ static int serveMany(void)
         if (fd < 0) { close(listener); return 3; }
         int rate = brokerPeer(fd, LOCATION_UID) ? readStart(fd) : -1;
         if (rate < 0 || quitting) { close(fd); continue; }
+        if (!receiverReady() || quitting) {
+            // No child or hardware state to recover yet. Keep the listener
+            // so the next explicit START can retry after driver discovery.
+            Header unavailable = {ERROR_REPORT, 0};
+            (void)send(fd, &unavailable, sizeof(unavailable), MSG_NOSIGNAL | MSG_DONTWAIT);
+            close(fd);
+            continue;
+        }
         // Close admission completely while busy. Queued requests are
         // discarded; nothing received during cleanup may start a new fix.
         close(listener);

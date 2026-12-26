@@ -22,7 +22,11 @@ package = Path(sys.argv[1])
 if sys.argv[2] == 'expiry':
     # The shortened timer is valid only here, never in a managed image.
     manifest = package/b.DIR[1:]/'SHA256SUMS'
-    test_sha = '08d58f2e46b8afce63d0667791a15d8a667ecb24ca73f6665c0f9297930801fe'
+    test_sha = b.image.digest(manifest)
+    b.require(test_sha in {
+        '08d58f2e46b8afce63d0667791a15d8a667ecb24ca73f6665c0f9297930801fe',  # broker11
+        '1aae8b984d532fc59f7d737cdfa5381714b52bf5a35b803c453113ebf37765bf',  # broker12
+    }, 'pinned 8s expiry test package required')
     hashes, _ = b.parse_manifest(manifest, test_sha, b.INTERVAL_SERVICE)
 else:
     hashes, _ = b.expected(package)

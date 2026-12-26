@@ -62,6 +62,12 @@ static int observePoll(struct pollfd *p, nfds_t count, int ms)
     if (ms >= 100000 && !access("stall", F_OK)) ms = 300;
     return poll(p, count, ms);
 }
+static int deviceStat(const char *path, struct stat *st)
+{
+    assert(!strcmp(path, "/dev/ttyBCM") || !strcmp(path, "/dev/bbd_control"));
+    return lstat(path + 5, st) ? stat("/dev/null", st) : stat(path + 5, st);
+}
+#define stat(path,st) deviceStat(path,st)
 #define poll observePoll
 #define main broker_main
 #define geteuid() 0
@@ -155,6 +161,45 @@ class MultiBrokerTest(unittest.TestCase):
         self.finish()
         self.assertEqual(self.proc.returncode, 0)
         self.assertFalse((self.root/'periodic').exists())
+
+    def test_driver_startup_race_retries_only_on_explicit_request(self):
+        self.start()
+        def unavailable():
+            sock = self.connect()
+            sock.sendall(frame(START, 1000))
+            self.assertEqual(sock.recv(8), frame(ERROR))
+            self.assertFalse(sock.recv(8))
+            self.assertIsNone(self.proc.poll())
+            self.assertFalse((self.root/'starts').exists())
+        for device in ('ttyBCM', 'bbd_control'):
+            path = self.root/device
+            path.symlink_to('absent')
+            unavailable()
+            path.unlink()
+            path.touch()  # A regular file is also invalid.
+            unavailable()
+            path.unlink()
+        idle = self.root/'idle'
+        idle.unlink()
+        unavailable()
+        idle.write_text('1\n')
+        unavailable()
+        idle.write_text('0\n')
+        time.sleep(.08)
+        self.assertFalse((self.root/'starts').exists())
+        sock = self.request(2000)
+        sock.sendall(frame(STOP))
+        self.assertEqual(sock.recv(8), frame(STOPPED))
+        self.assertEqual((self.root/'starts').read_text(), '2000\n')
+        self.assertFalse((self.root/'periodic').exists())
+
+    def test_driver_disappears_after_start_still_disarms(self):
+        self.start()
+        sock = self.request()
+        (self.root/'idle').unlink()
+        sock.sendall(frame(STOP))
+        self.assertEqual(sock.recv(8), frame(ERROR))
+        self.assertEqual(self.proc.wait(timeout=3), 4)
 
     def test_success_with_residual_resources_is_not_acknowledged(self):
         self.start()

@@ -6,7 +6,12 @@
 #include <string.h>
 #include <stdlib.h>
 int main(int argc, char **argv) {
-    if (argc != 2 || (strcmp(argv[1],"query") && strcmp(argv[1],"sync-off"))) return 1;
+#ifdef PANTHER_WAKE_TEST
+    bool test = argc == 2 && !strcmp(argv[1], "request-on");
+#else
+    const bool test = false;
+#endif
+    if (!test && (argc != 2 || (strcmp(argv[1],"query") && strcmp(argv[1],"sync-off")))) return 1;
     void *dm = dlopen("/system/lib64/libdm.z.so", RTLD_NOW);
     if (!dm) { puts(dlerror()); return 2; }
     void *(*instance)(void) = dlsym(dm, "_ZN4OHOS5Rosen21DisplayManagerAdapter11GetInstanceEv");
@@ -29,10 +34,10 @@ int main(int argc, char **argv) {
     }
     int power = -1;
     FILE *f = fopen("/sys/class/backlight/panel0-backlight/bl_power","r");
-    if (!f || fscanf(f,"%d",&power)!=1 || power!=4 || state!=2) return 5;
+    if (!f || fscanf(f,"%d",&power)!=1 || power!=4 || state!=(test ? 1u : 2u)) return 5;
     fclose(f);
-    int result = set(obj, 1);
-    printf("off=%d dms=%u\n", result, get(obj,0));
+    int result = set(obj, test ? 2 : 1);
+    printf("request=%s result=%d dms=%u\n", test ? "on" : "off", result, get(obj,0));
     fflush(stdout);
     _Exit(result ? 0 : 6);
 }

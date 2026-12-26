@@ -16,11 +16,15 @@ static int syntheticWorker(unsigned frames)
 #endif
     for (unsigned id : {0u, 1u}) {
         for (unsigned step = 0; step < frames + 3; ++step) {
-            const unsigned op = step == 0 ? 1 : step == 1 ? 3 : step == frames + 2 ? 2 : 4;
+            unsigned op = step == 0 ? 1 : step == 1 ? 3 : step == frames + 2 ? 2 : 4;
             panther::Packet p {};
             if (!panther::receive(p)) return 92;
 #ifdef HWL_KIT_SYNTH
             printf("synthetic_command=%u camera=%u step=%u\n", p.op, p.id, step);
+#endif
+#ifdef HWL_KIT_STREAM
+            if (step >= 3 && p.op == 2) op = 2;
+            if (op == 4) usleep(33000);
 #endif
             if (p.op != op || p.id != id || p.status) return 92;
             if (op == 4) {
@@ -47,6 +51,7 @@ static int syntheticWorker(unsigned frames)
                 printf("synthetic_display camera=%u frame=%u pattern=gray4\n", id, step - 1);
 #endif
             } else if (!panther::sendPacket({panther::magic, op, id, op == 3 ? 4u : 1u})) return 94;
+            if (op == 2) break;
         }
     }
     return 0;

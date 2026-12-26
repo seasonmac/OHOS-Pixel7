@@ -23,6 +23,10 @@ if [[ ${HWL_CONFIGURE:-0} == 1 ]]; then
     extra=("$(dirname "$0")/hwl_power.cpp" "$dir/../stage/android.hardware.power-V1-ndk.so"
            "$dir/../stage/pixel-power-ext-V1-ndk.so")
 fi
+if [[ ${HWL_KIT_STREAM:-0} == 1 ]]; then
+    [[ ${HWL_PREVIEW:-0} == 1 && ${HWL_CONFIGURE:-0} == 1 && ${HWL_KIT_CP2A:-0} == 1 && ${HWL_FRAME:-0} == 0 ]]
+    extra+=(-DHWL_KIT_STREAM -DHWL_KIT_CP2A)
+fi
 if [[ ${HWL_FRAME:-0} == 1 || ${HWL_PREVIEW:-0} == 1 ]]; then
     extra+=("$(dirname "$0")/hwl_frame.cpp")
 fi

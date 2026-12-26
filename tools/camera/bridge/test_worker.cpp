@@ -12,13 +12,28 @@ static void interrupted(int) {}
 
 int main()
 {
+#ifdef HWL_KIT_STREAM
+    static_assert(KitRun::minimum == 1 && KitRun::maximum == 120);
+    // Test every stop point, including asymmetric front/back durations.
+    for (unsigned first = 1; first <= 120; ++first) {
+        KitRun stream;
+        for (unsigned id = 0; id < 2; ++id) {
+            assert(stream.Open(id) && !stream.Close(id));
+            for (unsigned i = 0; i < (id ? 121 - first : first); ++i) assert(stream.Delivered(id));
+            assert(stream.Close(id) && !stream.Delivered(id));
+        }
+        assert(stream.Complete());
+    }
+#else
+    static_assert(KitRun::minimum == 8 && KitRun::maximum == 8);
+#endif
     KitRun run;
     assert(!run.Open(1) && !run.Delivered(0) && !run.Close(0));
     for (unsigned id = 0; id < 2; ++id) {
         assert(!run.Complete() && run.Open(id) && !run.Open(id));
         assert(!run.Delivered(1 - id));
-        for (unsigned i = 0; i < 8; ++i) {
-            assert(!run.Close(id));
+        for (unsigned i = 0; i < KitRun::maximum; ++i) {
+            if (i < KitRun::minimum) assert(!run.Close(id));
             assert(run.Delivered(id));
         }
         assert(!run.Delivered(id) && !run.Close(1 - id));

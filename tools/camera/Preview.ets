@@ -11,6 +11,7 @@ import { BusinessError } from '@ohos.base'
 struct PreviewProbe {
   @State status: string = 'Ready'
   @State busy: boolean = false
+  private stream: boolean = AppStorage.get<boolean>('kitStream') ?? false
   private live: boolean = AppStorage.get<boolean>('kitLive') ?? false
   private display: boolean = this.live || (AppStorage.get<boolean>('kitDisplay') ?? false)
   private controller: XComponentController = new XComponentController()
@@ -82,6 +83,11 @@ struct PreviewProbe {
       session.addOutput(output)
       this.report('commit=' + side)
       await session.commitConfig()
+      if (this.stream) {
+        output.on('frameEnd', (err: BusinessError) => {
+          if (err || ended) { bad++ } else { ended = true }
+        })
+      }
       if (receiver) {
         const sink = receiver
         sink.on('imageArrival', () => {
@@ -137,11 +143,28 @@ struct PreviewProbe {
           if (!matched) { break }
         }
       }
-      for (let i = 0; !this.display && i < 400 && this.visible && released < 8 && !bad; ++i) {
+      const target = this.stream ? 24 : 8
+      for (let i = 0; !this.display && i < 400 && this.visible && released < target && !bad; ++i) {
         await new Promise<void>((resolve) => { setTimeout(resolve, 20) })
+      }
+      if (this.stream) {
+        this.report('stopping=' + side + ' released=' + released)
+        if (!this.visible || released < target) { bad++ }
       }
     } finally {
       try { if (session && started) { await session.stop() } } catch (e) { this.report('stop_error=' + (e as BusinessError).code); bad++ }
+      if (this.stream && started) {
+        // CancelCapture returns before an outstanding Shot reaches the queue.
+        // Keep the receiver alive through frameEnd and queued JS completions.
+        let quiet = 0
+        for (let i = 0; i < 150 && quiet < 6; i++) {
+          const before = frames
+          await new Promise<void>((resolve) => { setTimeout(resolve, 10) })
+          quiet = ended && before === frames && released === frames ? quiet + 1 : 0
+        }
+        this.report('drained=' + side + ' ended=' + Number(ended) + ' released=' + released)
+        if (quiet < 6) { bad++ }
+      }
       try { await output?.release() } catch (e) { bad++ }
       try { await session?.release() } catch (e) { bad++ }
       try { if (input && opened) { await input.close() } } catch (e) { bad++ }
@@ -153,7 +176,7 @@ struct PreviewProbe {
         this.report('side=' + side + ' frames=' + frames + ' errors=' + bad)
       }
     }
-    return (this.display ? matched : frames === 8) && bad === 0
+    return (this.display ? matched : (this.stream ? frames >= 24 && frames < 120 : frames === 8)) && bad === 0
   }
 
   build() {

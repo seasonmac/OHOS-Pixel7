@@ -149,7 +149,13 @@ int enumerate_hwl(void *provider, void *expected_base);
 int collect_factory_stack(void);
 int start_factory_sampler(void);
 int hwl_private_binder;
-#if defined(HWL_PREVIEW_COUNT) && HWL_PREVIEW_COUNT == 8
+#ifdef HWL_KIT_STREAM
+#if !defined(HWL_KIT_CP2A) || !defined(HWL_PREVIEW) || !defined(HWL_BRIDGE) || HWL_PREVIEW_COUNT != 120
+#error "Streaming requires a CP2A CameraKit bridge with a 120-frame ceiling"
+#endif
+// The frame ceiling is not a reason to extend the host's wall clock budget.
+#define HWL_TIMEOUT 120
+#elif defined(HWL_PREVIEW_COUNT) && HWL_PREVIEW_COUNT == 8
 // Two devices, up to three bounded repeat sequences, and HAL teardown.
 #define HWL_TIMEOUT 120
 #elif defined(HWL_COMPILER) || defined(HWL_BRIDGE)

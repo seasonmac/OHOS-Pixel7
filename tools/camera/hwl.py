@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 
-def check_metadata(block, ids, session, configure, frame, burst=False):
+def check_metadata(block, ids, session, configure, frame, burst=False, counts=None):
     rows = iter(line for line in block if line.startswith((
         'hwl configure', 'hwl frame ', 'hwl buffer ', 'hwl request ', 'hwl pool ',
         'hwl id ', 'hwl session ', 'hwl wrapped ', 'hwl device ', 'hwl characteristics ', 'hwl tags ', 'hwl metadata ', 'hwl output ')))
@@ -51,7 +51,7 @@ def check_metadata(block, ids, session, configure, frame, burst=False):
                 if int(result[1]) != 1 - camera:
                     raise ValueError('unexpected panther lens facing')
                 managed = None
-                for _ in range(8 if burst else 1):
+                for _ in range(counts[camera] if counts else (8 if burst else 1)):
                     allocated = expect(f'hwl buffer id={camera} allocation=0 managed=([01])')
                     if managed is not None and managed != allocated[1]:
                         raise ValueError('buffer management changed within session')
@@ -76,7 +76,7 @@ def check_metadata(block, ids, session, configure, frame, burst=False):
 
 
 def check(log, config=False, lwis=False, binder=False, mali=False, janeiro=False, gxp=False, cl=False,
-          metadata=False, session=False, mapper=False, configure=False, frame=False, burst=False):
+          metadata=False, session=False, mapper=False, configure=False, frame=False, burst=False, stream=False):
     if burst and not frame:
         raise ValueError("burst requires frame validation")
     if frame and not configure:
@@ -96,9 +96,14 @@ def check(log, config=False, lwis=False, binder=False, mali=False, janeiro=False
         raise ValueError('missing service PIDs')
     if len(lines) == 3:
         raise ValueError('device preparation stopped before HWL execution')
+    counts = None
+    if stream:
+        counts = [sum(row.startswith(f'hwl frame id={side} ') for row in lines) for side in (0, 1)]
+        if not (burst and metadata and all(24 <= n < 120 for n in counts)):
+            raise ValueError('invalid variable preview length')
     if frame:
         for prefix in ('hwl pool ', 'hwl request ', 'hwl buffer ', 'hwl frame '):
-            if sum(line.startswith(prefix) for line in lines) != (16 if burst else 2):
+            if sum(line.startswith(prefix) for line in lines) != (sum(counts) if counts else (16 if burst else 2)):
                 raise ValueError(f'unexpected number of {prefix.strip()} records')
     isolated = "private" if binder else "absent"
     required = [
@@ -165,7 +170,7 @@ def check(log, config=False, lwis=False, binder=False, mali=False, janeiro=False
         if (gxp or metadata) and set(values) != {0, 1}:
             raise ValueError('unexpected panther camera IDs')
         if metadata:
-            check_metadata(block, values, session, configure, frame, burst)
+            check_metadata(block, values, session, configure, frame, burst, counts)
         if mapper:
             first = block.index(f'hwl session begin id={values[0]}')
             end = block.index(f'hwl session id={values[0]} rc=0 valid=1')
@@ -182,4 +187,4 @@ if __name__ == '__main__':
           mode in ('--binderfs', '--mali', '--janeiro'), mode in ('--mali', '--janeiro'), mode == '--janeiro',
           '--gxp' in sys.argv[3:], '--cl' in sys.argv[3:], '--metadata' in sys.argv[3:], '--session' in sys.argv[3:],
           '--mapper' in sys.argv[3:], '--configure' in sys.argv[3:], '--frame' in sys.argv[3:],
-          '--burst' in sys.argv[3:])
+          '--burst' in sys.argv[3:], '--stream' in sys.argv[3:])

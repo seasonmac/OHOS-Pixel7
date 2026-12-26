@@ -4,8 +4,8 @@ from pathlib import Path
 import re
 
 
-def verify(text, synthetic=False, display=False, live=False):
-    if display and live:
+def verify(text, synthetic=False, display=False, live=False, stream=False):
+    if sum((display, live, stream)) > 1:
         raise ValueError('incompatible surface modes')
     synthetic = synthetic or display
     lines = text.splitlines()
@@ -27,6 +27,13 @@ def verify(text, synthetic=False, display=False, live=False):
         if not match or match[1] != ids[0]:
             raise ValueError('unrelated KitProbe output')
         app.append(match[2])
+    counts = [8, 8]
+    if stream:
+        prefix = 'synthetic_command=4 camera=' if synthetic else 'bridge transfer='
+        counts = [sum(row.startswith(f'{prefix}{side} ') for row in lines) for side in range(2)]
+        if not all(24 <= n < 120 for n in counts):
+            raise ValueError('stream stopped too early or hit frame limit')
+    sides = [side for side in range(2) for _ in range(counts[side])]
     if synthetic:
         if any(s.startswith(('hwl ', 'bridge transfer=')) for s in lines):
             raise ValueError('mixed producer')
@@ -36,21 +43,44 @@ def verify(text, synthetic=False, display=False, live=False):
                 raise ValueError('missing or reordered display frames')
         elif markers:
             raise ValueError('unexpected display markers')
-        stamps = [(n // 8, 1000000000 + n) for n in range(16)]
+        if stream:
+            commands = [f'synthetic_command={op} camera={side} step={step}' for side in range(2)
+                        for step, op in enumerate([1, 3] + [4] * counts[side] + [2])]
+            if [row for row in lines if row.startswith('synthetic_command=')] != commands:
+                raise ValueError('bad stream commands')
+        stamps = [(side, 1000000000 + side * (120 if stream else 8) + n)
+                  for side in range(2) for n in range(counts[side])]
     else:
         if any(s.startswith('synthetic_') for s in lines) or lines.count('hwl exit=0') != 1:
             raise ValueError('wrong producer or worker failure')
         stamps = [(int(i), int(ns)) for i, ns in re.findall(
             r'^hwl frame id=([01]) count=1 timestamp_ns=([1-9][0-9]*) ready=1 error=0 flush=0$', text, re.M)]
         transfers = [s for s in lines if s.startswith('bridge transfer=')]
-        if transfers != [f'bridge transfer={n // 8} rc=0' for n in range(16)]:
+        if transfers != [f'bridge transfer={side} rc=0' for side in sides]:
             raise ValueError('incomplete transfer')
-    if len(stamps) != 16 or any(side != n // 8 or not 0 < ns < 2**53 or (n and ns <= stamps[n-1][1])
+    if len(stamps) != len(sides) or any(side != sides[n] or not 0 < ns < 2**53 or (n and ns <= stamps[n-1][1])
                                 for n, (side, ns) in enumerate(stamps)):
         raise ValueError('invalid source stamps')
     expected = []
     for side in range(2):
         expected.extend(f'{step}={side}' for step in ('receiver', 'input', 'opened', 'commit', 'start'))
+        if stream:
+            stopped = False
+            index = 0
+            for _, ns in (pair for pair in stamps if pair[0] == side):
+                row = app[len(expected)] if len(expected) < len(app) else ''
+                if row.startswith('stopping='):
+                    if stopped or index < 24 or row != f'stopping={side} released={index}':
+                        raise ValueError('unexpected stop')
+                    expected.append(row)
+                    stopped = True
+                expected.append(f'stamp={side} index={index} ns={ns}')
+                index += 1
+            if not stopped:
+                expected.append(f'stopping={side} released={index}')
+            expected.append(f'drained={side} ended=1 released={index}')
+            expected.append(f'side={side} frames={index} errors=0')
+            continue
         if live:
             expected.extend([f'live={side} began=1 ended=1', f'display_side={side} errors=0'])
             continue
@@ -76,8 +106,9 @@ if __name__ == '__main__':
     group.add_argument('--synthetic', action='store_true')
     group.add_argument('--display', action='store_true')
     parser.add_argument('--live', action='store_true')
+    parser.add_argument('--stream', action='store_true')
     args = parser.parse_args()
-    verify(args.log.read_text(), args.synthetic, args.display, args.live)
+    verify(args.log.read_text(), args.synthetic, args.display, args.live, args.stream)
     if args.live:
         print('KIT_SURFACE_CALLBACKS_OK source=' + ('synthetic' if args.synthetic else 'cp2a'))
         raise SystemExit(0)

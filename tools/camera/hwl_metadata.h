@@ -107,8 +107,16 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
 #ifdef HWL_BRIDGE
     if (!panther::connected()) return 80;
 #ifdef HWL_KIT_CP2A
+    static_assert(HWL_PREVIEW_COUNT == panther::KitRun::maximum);
+#ifdef HWL_KIT_STREAM
+    void *allocator = dlopen("/vendor/panther/hwl-allocator.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!allocator) return 72;
+    auto streamLimit = reinterpret_cast<unsigned (*)()>(dlsym(allocator, "camera_stream_limit"));
+    const bool matched = streamLimit && streamLimit() == panther::KitRun::maximum;
+    dlclose(allocator);
+    if (!matched) return 73;
+#endif
     if (!panther::sendReady(true)) return 80;
-    static_assert(HWL_PREVIEW_COUNT == 8);
     panther::KitRun run;
 #else
     bool closedOnce = false;

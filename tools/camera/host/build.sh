@@ -12,6 +12,10 @@ tmp=$(mktemp -d)
 trap 'rm -f "$tmp"/*; rmdir "$tmp"' EXIT
 ninja="$ref/out/panther/obj/drivers/peripheral/camera/hdi_service/v1_0/camera_host_service_1.0.ninja"
 flags=()
+if [[ ${HWL_KIT_STREAM:-0} == 1 ]]; then
+    [[ ${HWL_KIT_DISPLAY:-0} == 0 && ( ${HWL_KIT_CP2A:-0} == 1 || ${HWL_KIT_SYNTH:-0} == 1 ) ]]
+    flags+=(-DHWL_KIT_STREAM)
+fi
 while read -r flag; do
     dir="$ref/out/panther/${flag#-I}"
     if [[ -d $dir ]]; then flags+=(-isystem "$dir"); fi

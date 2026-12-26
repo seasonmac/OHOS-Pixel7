@@ -13,10 +13,13 @@ display=${HWL_KIT_DISPLAY:-0}
 [[ $display == 0 || ( $display == 1 && $mode == kit ) ]]
 live=${HWL_KIT_LIVE:-0}
 [[ $live == 0 || ( $live == 1 && $mode == kit && $display == 0 ) ]]
+stream=${HWL_KIT_STREAM:-0}
+[[ $stream == 0 || ( $stream == 1 && $mode == kit && $display == 0 && $live == 0 ) ]]
 trial=enum-trial
 if [[ $mode == kit ]]; then
     [[ $hap == 0 ]]
     trial=kit-trial
+    if [[ $stream == 1 ]]; then trial=kit-stream; fi
     if [[ $display == 1 ]]; then trial=kit-display; fi
     "$sdk/llvm/bin/llvm-readelf" --wide --dyn-syms "$out/$vdi" | grep 'GLOBAL .* pantherCameraKitSynthetic$'
 else
@@ -69,6 +72,7 @@ if test $mode != check; then
     if grep -qx 'publish=0' trial.log; then
         timeout 3 ./list || echo during=\$?
         if test $mode = kit; then
+            kit_stream=$stream
             kit_live=$live
             kit_display=$display
             kit_app || echo app_failed=1
@@ -95,13 +99,14 @@ echo CLEAN" |tee "$log"
 grep -qx CLEAN "$log"
 if [[ $mode == kit ]]; then
     source=(--synthetic)
+    if [[ $stream == 1 ]]; then source+=(--stream); fi
     if [[ $live == 1 ]]; then source+=(--live); fi
     if [[ $display == 1 ]]; then source=(--display); fi
     python3 -B "$(dirname "$0")/../bridge/check_kit.py" "${source[@]}" "$log"
     grep -qx 'synthetic_reaped=1' "$log"
     test "$(grep -c 'KitProbe: completed=2$' "$log")" = 1
     if grep -Eq 'app_failed=|KitProbe: (error|stop_error)=' "$log"; then exit 1; fi
-    test "$(grep -c '^synthetic_command=4 ' "$log")" = 16
+    if [[ $stream == 0 ]]; then test "$(grep -c '^synthetic_command=4 ' "$log")" = 16; fi
 else
     grep -qx 'enum_released=1 rc=0' "$log"
 fi

@@ -7,9 +7,17 @@ namespace nv12 {
 // conversion or unlock leaves the sequence terminal until session teardown.
 class Sequence {
 public:
+    // A sequence reuses the same HAL buffers. Its request count must not
+    // change the size of the pool, return mask, or the one-shot path.
+    static constexpr unsigned bufferLimit = 8;
+#ifdef HWL_KIT_STREAM
+    static constexpr unsigned frameLimit = 120;
+#else
+    static constexpr unsigned frameLimit = 8;
+#endif
     uint32_t begin(unsigned camera, uint64_t usage, bool managed, unsigned maximum, bool preview)
     {
-        if (pending_ || number_ >= 8 || camera > 1 || !maximum || maximum > 8) return 0;
+        if (pending_ || number_ >= frameLimit || camera > 1 || !maximum || maximum > bufferLimit) return 0;
         if (number_ && (!preview || !preview_ || !last_ || camera != camera_ || usage != usage_ ||
             managed != managed_ || maximum != maximum_)) return 0;
         camera_ = camera;

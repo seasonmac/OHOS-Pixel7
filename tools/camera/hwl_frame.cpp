@@ -75,6 +75,7 @@ struct Callbacks {
 };
 static_assert(sizeof(Callbacks) == 7 * 48 && sizeof(Request) == 136 && sizeof(Result) == 96);
 static_assert(sizeof(Buffer) == 48 && sizeof(Notice) == 56 && sizeof(Granted) == 40);
+static_assert(nv12::Returns::limit == nv12::Sequence::bufferLimit);
 struct State {
     void *session = nullptr, *hal = nullptr, *native = nullptr;
     std::mutex captureMutex, callbackMutex;
@@ -159,6 +160,15 @@ struct State {
 };
 std::shared_ptr<State> state;
 }
+
+#ifdef HWL_KIT_STREAM
+// The worker checks the loaded allocator before publishing readiness, so
+// an older eight-request plugin cannot fail halfway through a live stream.
+extern "C" unsigned camera_stream_limit()
+{
+    return nv12::Sequence::frameLimit;
+}
+#endif
 
 extern "C" int camera_callbacks(void *hal, void *session)
 {

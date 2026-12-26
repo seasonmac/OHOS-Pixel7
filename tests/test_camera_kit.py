@@ -3,7 +3,7 @@ import unittest
 from tools.camera.bridge.check_kit import verify
 
 
-def fixture(synth, display=False, live=False):
+def fixture(synth, display=False, live=False, counts=None):
     kind = 'synthetic' if synth else 'cp2a'
     absent = 'hdf_camera=0 total=13'
     lines = [absent, 'kit_app_pid=302', 'kit_ready='+kind, absent, 'publish=0', 'hdf_camera=1 total=14']
@@ -16,8 +16,12 @@ def fixture(synth, display=False, live=False):
                     for i in (1, 8)]
             app.append(f'display_side={side} errors=0')
             continue
-        for i in range(8):
-            stamp = (1000000000 if synth else 2000000000) + side * 8 + i
+        length = counts[side] if counts else 8
+        if synth and counts:
+            lines.extend(f'synthetic_command={op} camera={side} step={step}'
+                         for step, op in enumerate([1, 3] + [4] * length + [2]))
+        for i in range(length):
+            stamp = (1000000000 if synth else 2000000000) + side * (120 if counts else 8) + i
             if not synth:
                 lines += [f'hwl frame id={side} count=1 timestamp_ns={stamp} ready=1 error=0 flush=0',
                           f'bridge transfer={side} rc=0']
@@ -26,7 +30,10 @@ def fixture(synth, display=False, live=False):
         if live:
             app.extend([f'live={side} began=1 ended=1', f'display_side={side} errors=0'])
             continue
-        app.append(f'side={side} frames=8 errors=0')
+        if counts:
+            app.append(f'stopping={side} released={length}')
+            app.append(f'drained={side} ended=1 released={length}')
+        app.append(f'side={side} frames={length} errors=0')
     lines += [kind+'_reaped=1', 'remove=0', absent]
     lines += ['01-01 00:00:00.001 302 302 I A01200/KitProbe: '+s for s in app+['completed=2']]
     lines += [absent]
@@ -63,6 +70,19 @@ class KitTest(unittest.TestCase):
                 verify(data, synth)
         with self.assertRaises(ValueError):
             verify(fixture(False, live=True).replace('transfer=1 rc=0','transfer=1 rc=1'), live=True)
+
+    def test_client_stops_stream(self):
+        for synth in (True, False):
+            data = fixture(synth, counts=(24, 31))
+            verify(data, synth, stream=True)
+            for old in ['stopping=1', 'index=23 ', 'released=24', 'frames=31']:
+                with self.subTest(old=old), self.assertRaises(ValueError):
+                    verify(data.replace(old, 'invalid', 1), synth, stream=True)
+            for n in (0, 8, 23, 120):
+                with self.assertRaises(ValueError):
+                    verify(fixture(synth, counts=(n, 24)), synth, stream=True)
+            with self.assertRaises(ValueError):
+                verify(data, synth)
 
     def test_both_sources(self):
         for synth in (False, True):

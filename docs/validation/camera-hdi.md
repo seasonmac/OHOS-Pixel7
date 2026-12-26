@@ -444,3 +444,11 @@ OpenHarmony 7.0.0.39，6.1.162，启动 37de4ab3。按 kit14 安装新版前台 
 原厂路径在上述 kit14 构建命令中对 hwl.sh 额外设置 HWL_KIT_LIVE=1。保留 --check 只构建，结果见 out/trio2/live18/compile.log。必须配套更新 hwl 和 hwl-allocator.so。切镜头等待受同一个 22 秒截止时间约束。Kit 模式下两路各需交付 8 帧，提前关闭返回 89，会话销毁后仍有未完成帧或迟到错误时拒绝通过。真实运行仍需核对原厂帧、缓冲区归还、传输、前台回调及注册清理，未在本次启动加载相机模块。
 
 `bash tools/camera/bridge/test-device.sh "$serial" out/trio2/live18/transport` 返回 CHANNEL_OK 和 WORKER_OK。在手机本地套接字测试信号中断、超时、异常命令、提前关闭和完整双路状态，不打开传感器。
+
+## 2026-12-26 应用主动停止连续预览
+
+OpenHarmony 7.0.0.39，6.1.162，启动 37de4ab3。在 kit14 的 host 和 vdi 构建及 run-enum.sh kit 命令上同时增加 HWL_KIT_STREAM=1，不启用 DISPLAY 或 LIVE。使用新版 CAMERA_PREVIEW 测试包。此模式把采集上限和缓冲池容量分开，每路最多 120 帧，缓冲池仍最多 8 个。验收要求应用实际收到至少 24 帧、主动停止、未触及上限、两路逐帧时间戳匹配、释放全部图像并结束会话。
+
+首次 out/trio2/stream19/run.log 中，前摄停止时释放了 24 帧，但生产端已在交付第 25 帧，接收器提前释放，报错一次。现在等 frameEnd 以及已收图像全部释放后再关闭，要求稳定 6 次，每次间隔 10 ms，最多检查 150 次。out/trio2/stream20/run.log、run2.log、run3.log 的普通 HAP 均在第 24 帧主动停止，两路各收到并释放 25 帧。三轮合计 150 帧合成数据，时间戳全部匹配，camera_service PID 962 未变，卸载后回到桌面并保持亮屏。
+
+原厂模式在 kit14 原厂三个构建命令同时增加 HWL_KIT_STREAM=1。必须配套重建 host、VDI、hwl 和分配器，见 out/trio2/stream19/compile.log。仅通过 --check 和离线测试，真实连续成像尚未验证。

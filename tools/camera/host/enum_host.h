@@ -23,6 +23,11 @@ static int listed()
 static int enumHost(HdfDriverEntry &entry)
 {
     auto *lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+#ifdef HWL_KIT_STREAM
+    if (!lib || !dlsym(lib, "pantherCameraKitStream")) return 50;
+#else
+    if (lib && dlsym(lib, "pantherCameraKitStream")) return 50;
+#endif
 #ifdef HWL_KIT_CP2A
     if (!lib || !dlsym(lib, "pantherCameraKitCp2a") || !entry.Init) return 50;
 #elif defined(HWL_KIT_SYNTH)

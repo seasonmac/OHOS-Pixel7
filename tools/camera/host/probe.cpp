@@ -104,7 +104,9 @@ int main(int argc, char **argv)
     if (kitWorker < 0 || !panther::waitReady(true, 30000)) return 112;
     puts("kit_ready=cp2a");
 #elif defined(HWL_KIT_SYNTH)
-#ifdef HWL_KIT_DISPLAY
+#ifdef HWL_KIT_STREAM
+    if (strcmp(argv[1], "kit-stream")) return 2;
+#elif defined(HWL_KIT_DISPLAY)
     if (strcmp(argv[1], "kit-display")) return 2;
 #else
     if (strcmp(argv[1], "kit-trial")) return 2;

@@ -27,10 +27,15 @@ inline bool sessionCommand(Packet &p, unsigned camera)
     return nextCommand(p) == Command::Packet && p.id == camera;
 }
 
-// Only the CameraKit acceptance run requires both cameras and eight actual
-// transfers each. Diagnostic clients may still open/configure/close early.
+// Both CameraKit runs require two cameras, in order. In stream mode the
+// app can stop after the first transfer. The host must still request Close.
 class KitRun {
 public:
+#ifdef HWL_KIT_STREAM
+    static constexpr unsigned minimum = 1, maximum = 120;
+#else
+    static constexpr unsigned minimum = 8, maximum = 8;
+#endif
     bool Open(unsigned id)
     {
         if (open_ || id != next_ || next_ >= 2) return false;
@@ -40,13 +45,13 @@ public:
     }
     bool Delivered(unsigned id)
     {
-        if (!open_ || id != next_ || frames_ == 8) return false;
+        if (!open_ || id != next_ || frames_ >= maximum) return false;
         ++frames_;
         return true;
     }
     bool Close(unsigned id)
     {
-        if (!open_ || id != next_ || frames_ != 8) return false;
+        if (!open_ || id != next_ || frames_ < minimum || frames_ > maximum) return false;
         open_ = false;
         ++next_;
         return true;

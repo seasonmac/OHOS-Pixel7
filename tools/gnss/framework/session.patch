@@ -1,0 +1,66 @@
+--- a/base/location/location/services/location_gnss/gnss/source/gnss_ability.cpp
++++ b/base/location/location/services/location_gnss/gnss/source/gnss_ability.cpp
+@@ -72,4 +72,13 @@
+ namespace Location {
+ namespace {
++// The bounded Pixel 7 receiver powers down without disabling its HDI registration.
++// These states are private to the normal session and never cross IPC.
++constexpr int PANTHER_STOP_PENDING = -1;
++constexpr int PANTHER_START_PENDING = -2;
++bool IsPantherReceiver()
++{
++    return system::GetParameter("ohos.boot.hardware", "") == "panther";
++}
++
+ constexpr uint32_t WAIT_MS = 200;
+ const uint32_t EVENT_INTERVAL_UNITE = 1000;
+@@ -497,4 +506,12 @@
+             WriteLocationInnerEvent(HDI_EVENT, {"ret", std::to_string(ret), "type", "ConnectHdi",
+                     "startTime", std::to_string(startTime), "endTime", std::to_string(endTime)});
++        }
++        // Only a new work record may drain an expired session and request
++        // another start. Do not wait for the broker on its callback thread.
++        if (gnssWorkingStatus_.load() == PANTHER_STOP_PENDING) {
++            StopGnss();
++            if (gnssWorkingStatus_.load() != GNSS_WORKING_STATUS_SESSION_END) {
++                return;
++            }
+         }
+         EnableGnss();
+@@ -1684,2 +1701,12 @@ void GnssAbility::ReportGnssSessionStatus(int status)
+ {
++    // SESSION_END alone may be transient. The CP2A broker reports ENGINE_OFF
++    // after powering down. Preserve disabled states and never restart here.
++    if (status != GNSS_WORKING_STATUS_ENGINE_OFF || !IsPantherReceiver()) {
++        return;
++    }
++    int expected = PANTHER_START_PENDING;
++    if (!gnssWorkingStatus_.compare_exchange_strong(expected, PANTHER_STOP_PENDING) &&
++        expected == GNSS_WORKING_STATUS_SESSION_BEGIN) {
++        gnssWorkingStatus_.compare_exchange_strong(expected, PANTHER_STOP_PENDING);
++    }
+ }
+@@ -1876,8 +1903,22 @@
+         return;
+     }
++    const bool panther = IsPantherReceiver();
++    int previous = gnssWorkingStatus_.load();
++    if (panther && ((previous != GNSS_WORKING_STATUS_ENGINE_ON &&
++        previous != GNSS_WORKING_STATUS_SESSION_END) ||
++        !gnssWorkingStatus_.compare_exchange_strong(previous, PANTHER_START_PENDING))) {
++        return;
++    }
+     SetPositionMode();
+     int ret = gnssInterface->StartGnss(GNSS_START_TYPE_NORMAL);
++    if (panther) {
++        // A synchronous terminal callback or disable wins over a late reply.
++        int pending = PANTHER_START_PENDING;
++        gnssWorkingStatus_.compare_exchange_strong(pending,
++            ret == 0 ? static_cast<int>(GNSS_WORKING_STATUS_SESSION_BEGIN) : previous);
++    } else if (ret == 0) {
++        gnssWorkingStatus_.store(GNSS_WORKING_STATUS_SESSION_BEGIN);
++    }
+     if (ret == 0) {
+-        gnssWorkingStatus_.store(GNSS_WORKING_STATUS_SESSION_BEGIN);
+         WriteLocationInnerEvent(START_GNSS, {});
+     } else {

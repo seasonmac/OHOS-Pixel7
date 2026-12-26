@@ -27,3 +27,38 @@ SDK 23 的 llvm-objdump -d、llvm-nm -D 和 llvm-readelf -r 可复核以下虚�
 - system 中 RegisterHook 的定位专用符号、GetLocationExtHookMgr 和 locationHookMgr 各一处，全部位于 liblbsservice_common.z.so。vendor 中均无命中。
 - common 的 RegisterHook 入口 0x270d4 跳到 0x38bb0。唯一调用 HookMgrAdd 的位置是该函数内的 0x38c04。未发现内部调用 RegisterHook 的分支或函数指针重定位。GNSS 和 locator 导入的 LocationProcessStage 方法均为 ExecuteHook。
 - 裸 system 中 HookMgrAdd 前缀共 18 处，包含 AddEx。按命中偏移除以 4096 后用 debugfs 的 icheck、ncheck 映射，归属 common、libbegetutil、init、五个 spawn 程序、三个 init 模块、libsys_installer 和 libupdater_shared。其余组件均未引用定位钩子管理器的名字或获取接口。
+
+## 限时接收机的框架状态候选补丁
+
+`session.patch` 是独立候选，已隔离链接并装入实验镜像，未加入常规构建。只处理 Pixel 7 普通定位的关机状态。网络、搜星、批处理、诊断和 60 秒限制均保持原行为。无卫星或无有效定位时不会补造定位结果。现有上游 ReportLocation 在收到定位后仍可能调用 SendDummySvInfo，应用层显示的卫星数不能替代 HDI 原始计数。
+
+上游 GnssEventCallback::ReportGnssWorkingStatus 调用空的 GnssAbility::ReportGnssSessionStatus。gnss01 的 liblbsservice_gnss.z.so 文件偏移 0x79710 处回调指针为 0x68974，0x689b8 调到 0x2f12c 的空实现。StartGnss 成功后 0x39e8c 将会话状态设为 1，后续启动在 0x39be0 检查该值并跳过。正常 StopGnss 成功才在 0x3a4f4 写入 2。接收机自行到期时，仍注册的应用会留下过期的运行标记。
+
+候选补丁只对 `ohos.boot.hardware=panther` 生效。收到 ENGINE_OFF 后记录需要清理，不从回调线程调用 HDI，不处理临时 SESSION_END。SubAbility::HandleAddRecord 使用 UID、名称和 UUID 去重。新增工作记录经过开关及权限检查后，先通过 StopGnss 等待接收机清理确认，再允许显式 StartGnss。已有记录仍需取消后重新订阅，未实现自动重试或延长时限。若工作状态回调完全缺失，补丁不能单独发现通道断开。
+
+从仓库根目录运行下列命令。输入目录应包含原始 `base/location/location/services/location_gnss/gnss/source/gnss_ability.cpp`，可通过 GNSS_FRAMEWORK_SOURCE 指定。输出目录必须尚不存在且位于输入树之外。
+
+```sh
+export GNSS_FRAMEWORK_SOURCE=out/trio2/gnss-framework/reference
+python3 -B tools/gnss/framework/test_session.py
+python3 -B tools/gnss/framework/stage_session.py --product panther "$GNSS_FRAMEWORK_SOURCE" out/trio2/gnss-framework/session-candidate
+```
+
+测试直接编译隔离副本中的状态回调、请求处理、启停和使能查询方法，使用本地状态接口替代平台依赖。覆盖权限拒绝、清理失败、新增和撤销请求、同步回调抢先返回、禁用状态及其他设备。缺少匹配源码时跳过编译测试。已完成平台目标隔离编译。完整 OHOS 构建、定位服务参数读取权限和应用多订阅仍需单独验证。
+
+### 单目标编译与镜像
+
+在保留 panther 编译中间文件的 Linux 服务器上，从临时目录运行。需要同目录下的 build_session.py、stage_session.py 和 session.patch。第一个参数是含 out/panther 的源码根目录。第二个参数须为源码树外的新目录。脚本固定 gnss01 库和上游源码哈希，读取 Ninja 编译和链接规则，只重编 gnss_ability.cpp。用 Clang 虚拟文件系统覆盖该编译单元以保持原文件名，重定向目标、依赖文件和 ThinLTO 缓存。独立链接的对照库与候选库均未添加平台 mini-debug 段，不能拿整文件哈希与已打包的原库比较。
+
+```sh
+python3 -B build_session.py "$OHOS_SOURCE" "$PWD/work"
+sha256sum work/{baseline,candidate}/liblbsservice_gnss.z.so
+```
+
+取回两份库到 out/trio2/gnss-framework 下同名子目录。候选整文件哈希 4803ec76763ee5d784ff1fa1de1127e913fe829360b7ca3eba4bef140752d931，两次独立编译字节一致。打包脚本严格匹配 broker12 的原始镜像、分区元数据和该候选。比较全部 /system 文件内容、文件类型、属主、权限和安全标签，仅接受目标库内容变化。
+
+```sh
+d=out/trio2/gnss-session-super14
+PATH="/usr/local/opt/e2fsprogs/sbin:$PATH" python3 -B tools/gnss/framework/session_super.py out/trio2/gnss-broker-super12 ../out/jsvm01/rollback/lp.bin out/trio2/gnss-framework/candidate/liblbsservice_gnss.z.so "$d"
+(cd "$d" && LC_ALL=C shasum -a256 -c SHA256SUMS)
+```

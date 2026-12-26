@@ -288,3 +288,11 @@ out/trio2/gnss-broker-super11 五个镜像校验通过。vendor.img SHA256 de823
 开机早期收到 Start 时，先核对 ttyBCM、bbd_control 字符设备和空闲状态。未就绪时仅返回错误，不启动接收机，也不在后台补发请求。后续显式 Start 可重试。已经启动过硬件且恢复失败时仍停止服务。10 项套接字、7 项镜像、4 项启动测试通过，包含模拟节点延迟和故障。构建步骤见 [receiver-package](../../tools/gnss/receiver-package.md)。
 
 gnss01 启动 37de4ab3，执行 `bash tools/gnss/hdi/trial.sh "$serial" out/trio2/receiver-broker12 twice`。两轮共用 location_host 21524、broker 21550，均为 1000 ms，各收到 7 次空星表，定位数 0，停止及禁用均返回 0。原服务恢复，host_ready=21811，system_restored=1。日志 out/trio2/receiver-broker12/live-twice.log。未更改定位开关。启动竞态仅离线覆盖，out/trio2/gnss-broker-super12 尚未刷入。
+
+### 会话结束与新订阅候选 super14
+
+gnss01 的定位框架收到接收机关闭回调后未更新运行标记。候选仅在 panther 收到 ENGINE_OFF 后标记需要清理，由下一条显式新请求先执行 StopGnss，成功后允许再次启动。不延长 60 秒上限，不自动重启旧订阅。未修改应用定位权限和系统开关。
+
+真机、gnss01 与构建服务器的 liblbsservice_gnss.z.so 哈希均为 9511eb00aec0d67dc9b216bc6131db7d0f883fe98761a87904b814fb423ec3a0。按[隔离构建说明](../../tools/gnss/framework/README.md)在两个独立目录完成编译链接，取回的候选库逐字节一致，动态导入、导出及依赖与原版一致。三项离线测试通过。记录见 out/trio2/gnss-framework 下的 stable1/remote.log 和 remote.log。
+
+out/trio2/gnss-session-super14/super.img SHA-256 为 56e997abbf907d65fd3cf677fec74473325211642814c39246f19ea50b0ff98f。相比 broker12 仅 system 分区的目标库内容变化，文件权限和标签保持不变。稀疏镜像回读和 SHA256SUMS 五项均通过。未刷入。待真机验证冷启动时代理就绪、到期后旧请求不自启、新订阅可启动、取消后恢复待机。室外搜星及首次有效定位仍待测。

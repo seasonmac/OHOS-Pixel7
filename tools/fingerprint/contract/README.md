@@ -25,3 +25,13 @@
 2. 在现有隔离 HDI 链中接入供应商给出的只读身份查询。由框架校验身份，确认缺失或不受信任时明确失败。不能把配置常量填作执行器等级或将普通进程产生的公钥当成厂商可信身份。
 3. 确认可信端能够在合法用户验证后处理本次 Android 挑战，且能验证原厂结果并生成绑定 OHOS 调度的结果。两项均获支持前保持全局服务未发布，不调用注册、录入、认证或模板接口。
 4. 条件齐备后再由系统框架完成真实注册，验证断连撤销、重启恢复和应用可用性。版本查询、HAP 类型可用和认证成功分别验收，任何一项都不能替代下一项。
+
+## CP3A 传感器初始化和身份的区别
+
+现有 goodix-init 在 HalContextExt::init 成功、初始化线程 join 完成并校验 Goodix 与 Trusty 两个设备句柄后检查传感器对象，再调用原有面板选择器，最终通过原厂析构释放并核对句柄。以下地址和布局仅适用于 build-goodix-init.sh 固定散列的 CP3A libgf_hal.so。更换厂商版本后必须重审。
+
+- 0x71028 将上下文偏移 56 交给 SensorDetector::detectSensor。0x5caf0 的 createSensor 只为该字段值 3 构造 CustomizedSensor。0x71204 将返回的传感器对象存入上下文偏移 16。检查此选择值和实际对象主虚表，二者都匹配才读取 UI 状态。数值 3 是该库选择实现的依据，不能当作 UserIAM sensorId、ESL 或 ATL。
+- 0x6aae0 的 Thread::isRunning 只读取线程运行标志。0x6e710 的 Sensor::isSensorUIReady 只读取对象上的 UI 标志。此阶段未请求光斑，要求两个标志均为 0。UI 标志并不证明背光状态，外层脚本独立检查 local_hbm_mode 和设备引用数。
+- mHalVersion 是该动态库导出的版本字符串，CP3A 固定为 V26.02.01.86。它只能说明用户态库版本，不能替代 getTaVersion、传感器固件版本或受信任身份。本次检查不读取序列号，不执行额外的设备或 TA 指令。
+
+离线运行 `python3 -B -m unittest discover -s tests -p 'test_fingerprint_sensor.py'`，检查真实 ELF 的布局、查询函数及交叉链接导入。真机仍沿用原有 storage-live.sh 的 init 模式，需符合其全部存储、固件、TA 和授权条件。新增读取步骤不改变原有初始化与存储代理可能产生持久化写入的性质。

@@ -131,7 +131,13 @@ case "$mode" in
     deps) exit 0 ;;
     storage) expect STORAGE_OK ;;
     app) expect APP_OK ;;
-    init) expect 'hal_init=0 ready=1'; expect hal_released=1; expect HAL_INIT_OK ;;
+    init)
+        expect 'hal_init=0 ready=1'
+        expect 'hal_version=V26[.]02[.]01[.]86'
+        expect 'sensor_family=3 customized_sensor=1 init_thread_running=0'
+        expect 'sensor_ui_ready=0'
+        expect hal_released=1
+        expect HAL_INIT_OK ;;
     version) expect GOODIX_VERSION_OK; expect VERSION_QUERY_OK ;;
 esac
 expect SESSION_EXIT_OK

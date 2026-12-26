@@ -335,3 +335,7 @@ OHOS 7.0.0.39、6.1.162。[构建与复测](../../tools/fingerprint/availability
 ### CP3A 接口核验
 
 [接口对照及复测](../../tools/fingerprint/contract/README.md)覆盖 17 项编译期断言和四个原厂库的 14 个导出方法。现有接口未提供可直接对接 UserIAM 的可信执行器注册和结果签发路径。不能将 Android HAT 当成 OHOS 调度结果。未注册模拟执行器，未录入或认证。
+
+### CP3A 传感器状态
+
+Goodix init 探针现在核对版本、传感器类型、对象以及线程和 UI 标志，限定在已核验的 CP3A 二进制。见[读取范围](../../tools/fingerprint/contract/README.md)。40 项离线测试通过。新增断言尚未上机，旧版 HAL 初始化成功不能证明这些断言通过。

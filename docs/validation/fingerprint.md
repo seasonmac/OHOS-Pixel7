@@ -327,3 +327,7 @@ UserAuth 和 PIN 远端实例分别返回 4.1、3.0，fingerprint_auth_interface
 [光斑控制库与构建步骤](../../tools/fingerprint/illumination/README.md)。仅在亮屏后运行独立只读 fp-preflight。见 out/trio2/fp-spot01/live.log。CRTC 175 的计数推进两帧，间隔 33,142,212 ns，局部高亮为 0，内核超时 3000 ms。此样本符合约 60 Hz，即使系统报告 90 Hz 档位，也不能按 90 Hz 固定延时。测试后息屏，Goodix 引用和局部高亮均为 0。
 
 控制库按实际帧数检查，未接入全局服务，未在真机上点亮光斑或采集指纹。主机策略测试不能证明实际高亮退出和故障恢复。
+
+## 37de4ab3 普通应用 UserAuth 查询
+
+OHOS 7.0.0.39、6.1.162。[构建与复测](../../tools/fingerprint/availability/README.md)仅使用 ACCESS_BIOMETRIC。out/trio2/fp-hap03 和 fp-hap04 下的 start.log、live.log 和 uninstall.log 记录两次安装、冷启动与卸载。冷启动 TotalTime 分别为 257 和 275 ms，core=true，pinControl=recognized，指纹 ATL1 至 ATL4 均为 12500005。按 SDK 23 getAvailableStatus 定义，系统不支持该认证类型，与指纹执行器未注册一致。未进入录入或认证。

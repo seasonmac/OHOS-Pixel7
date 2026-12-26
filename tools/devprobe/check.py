@@ -23,6 +23,8 @@ def check(path):
         expected = []
     if os.environ.get('WITH_GNSS') == '1':
         expected = ['ohos.permission.APPROXIMATELY_LOCATION', 'ohos.permission.LOCATION']
+    if os.environ.get('WITH_USERIAM') == '1':
+        expected = ['ohos.permission.ACCESS_BIOMETRIC']
     with zipfile.ZipFile(path) as hap:
         names = hap.namelist()
         if len(names) != len(set(names)) or hap.testzip() is not None:

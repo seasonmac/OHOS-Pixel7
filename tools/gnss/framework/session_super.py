@@ -1,4 +1,4 @@
-"""Offline only. Add the session-state candidate to the verified broker12 image."""
+"""Offline only. Add the session-state candidate to broker12 or wake-pair23."""
 import argparse
 from pathlib import Path
 import sys
@@ -16,6 +16,12 @@ CANDIDATE = '888c26fb603ab94e43ae2be2f43474185d2595be8a9333c898fd4880731deae4'
 
 
 trial = LibraryTrial('gnss-broker-super12', BASELINE, PATH, STOCK, CANDIDATE)
+recovery = LibraryTrial('wake-pair23/candidate', {
+    **BASELINE,
+    'system.img': 'abf4fdf5cbde69423aa70e7a1f7689c5351f0848fa7699382363417dca8a3f0a',
+    'vendor.img': '859292c4988c5f76e346be1a37254d590245367897591e3147e6a3d142d12598',
+    'super.img': '9a8770aa6c4498a229faeb7fe2af9d404017bbe027460675eb9733a03ea76fe2',
+}, PATH, STOCK, '1c4cee4cc32ae6cb7c4671bb27c2800b6a82bc35b0c615850515e4e677546702')
 compare = trial.compare
 build = trial.build
 
@@ -24,4 +30,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ('current', 'lp', 'library', 'dest'):
         parser.add_argument(arg, type=Path)
-    build(**vars(parser.parse_args()))
+    parser.add_argument('--recover-stop', action='store_true', help='use wake-pair23 and both patches')
+    args = parser.parse_args()
+    selected = recovery if args.recover_stop else trial
+    selected.build(args.current, args.lp, args.library, args.dest)

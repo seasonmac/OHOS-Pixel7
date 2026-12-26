@@ -7,7 +7,10 @@ import re
 import shlex
 import subprocess
 
-from stage_session import SOURCE, stage
+if __package__:
+    from .stage_session import PIN, SOURCE, patch_series, stage
+else:
+    from stage_session import PIN, SOURCE, patch_series, stage
 
 LIB = 'liblbsservice_gnss.z.so'
 STOCK = '9511eb00aec0d67dc9b216bc6131db7d0f883fe98761a87904b814fb423ec3a0'
@@ -28,7 +31,9 @@ def build(root, output, recover_stop=False):
     output.mkdir(parents=True, exist_ok=False)
     ninja = root/'prebuilts/build-tools/linux-x86/bin/ninja'
     llvm = root/'prebuilts/clang/ohos/linux-x86_64/llvm/bin'
-    patched = stage(root, output/'src', 'panther', recover_stop)
+    patches = [{'file': path.name, 'sha256': digest(path), 'result_sha256': expected}
+               for path, expected in patch_series(recover_stop)]
+    patched = stage(root, output/'src', 'panther', recover_stop=recover_stop)
     rules = (cwd/'toolchain.ninja').read_text()
     # Ask Ninja to expand response files, without building any in-tree targets.
     subset = output/'subset.ninja'
@@ -53,6 +58,9 @@ def build(root, output, recover_stop=False):
     compile_cmd = args(OBJECT)
     if compile_cmd[0] == '/usr/bin/ccache':
         compile_cmd.pop(0)
+    inputs = [(cwd/arg).resolve() for arg in compile_cmd if not arg.startswith('-') and arg.endswith('.cpp')]
+    if '-c' not in compile_cmd or inputs != [root/SOURCE]:
+        raise ValueError('expected gnss_ability.cpp as the only compile input')
     link = args(TARGET)
     link = link[link.index('--')+1:]
     if any(Path(cmd[0]).name != 'clang++' for cmd in (compile_cmd, link)):
@@ -98,6 +106,14 @@ def build(root, output, recover_stop=False):
         print(variant, digest(so), 'exports', len(symbols(so)), 'dynamic entries', len(needed(so)))
     if digest(output/'baseline'/LIB) == digest(output/'candidate'/LIB) or digest(cwd/TARGET) != STOCK:
         raise ValueError('expected an isolated change')
+    if digest(root/SOURCE) != PIN or digest(patched) != patches[-1]['result_sha256']:
+        raise ValueError('source changed during build')
+    manifest = {
+        'recover_stop': recover_stop, 'source_sha256': PIN, 'patches': patches,
+        'installed_sha256': STOCK, 'library': LIB,
+        'baseline_sha256': digest(output/'baseline'/LIB), 'candidate_sha256': digest(output/'candidate'/LIB)
+    }
+    (output/'build.json').write_text(json.dumps(manifest, sort_keys=True, indent=2)+'\n')
 
 
 if __name__ == '__main__':

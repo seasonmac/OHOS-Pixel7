@@ -87,3 +87,20 @@ panther 的 location_host 预加载 GNSS，未配置 AGNSS 与围栏。原逻辑
 若接收机报告启动后异常断开，未上报 ENGINE_OFF，适配器首次 Stop 会回收读线程并返回 -EIO。候选 17 此时仍保留 SESSION_BEGIN，导致再次订阅跳过 Start。补丁在 Panther 的 Stop 入口将运行中或启动中的会话标为待清理。只有 Stop 成功才转到 SESSION_END。下一次通过开关及权限检查的新增请求会先重试清理，仍失败就拒绝启动。没有主动取消或终止回调时仍无法感知静默断链。保持单次 60 秒上限，无自动续期。
 
 在同目录保留两份补丁，给 stage_session.py 或 build_session.py 附加 --recover-stop 即可构建修复版。命令示例为 `python3 -B build_session.py --recover-stop "$OHOS_SOURCE" "$PWD/work-recovery"`。使用新输出目录，勿混用候选 17 的摘要。本轮通过本地框架方法和适配器的 9 项对照测试，未在服务器编译该变体，也未刷写。
+
+隔离脚本按顺序校验原始源码、应用 `session.patch` 后的源码、可选的 `stop_recovery.patch` 应用结果。补丁即使成功应用，输出内容偏离已测版本也会拒绝构建。成功后保留输出目录的 `build.json`，其中 `recover_stop` 表明构建选项，`patches` 按应用顺序记录文件名、补丁及源码摘要，并单独记录原库、重链接对照库、候选库的 SHA-256。该清单不替代镜像工具的独立校验。
+
+在此目录运行 `python3 -B -m unittest test_session test_build_session`。前者用本机 C++ 编译器测试两版真实框架方法，后者用 Ninja 展开编译规则，记录编译、链接及剥离命令，核对候选源文件映射、输出隔离和清单。后者使用测试替身模拟 LLVM 工具，不产出真机可加载的系统库。
+
+### wake-pair23 的接收机候选
+
+本轮已用 p0-1223 的源码树在隔离目录完成真实交叉编译，使用上述 --recover-stop，结果取回 out/trio2/gnss-recovery27。仓库根目录执行以下命令。第一步仅更新框架库，仍沿用 gnss01 的厂商分区，不包含开机代理。第二步使用已核对的 broker12 厂商分区。两个构建都拒绝覆盖已有目录。
+
+```sh
+export PATH="/usr/local/opt/e2fsprogs/sbin:$PATH" LC_ALL=C
+python3 -B tools/gnss/framework/session_super.py --recover-stop out/trio2/wake-pair23/candidate ../out/jsvm01/rollback/lp.bin out/trio2/gnss-recovery27/candidate/liblbsservice_gnss.z.so out/trio2/gnss-recovery-super27
+python3 -B tools/gnss/framework/receiver_super.py out/trio2/gnss-recovery-super27 out/trio2/gnss-broker-super12/vendor.img ../out/jsvm01/rollback/lp.bin out/trio2/gnss-receiver28
+(cd out/trio2/gnss-receiver28 && shasum -a 256 -c SHA256SUMS)
+```
+
+第二步锁定本次生成的中间镜像摘要。重新生成的文件系统元数据若不同，应重新核对内容和差异，再单独更新摘要。回退使用未经改动的 wake-pair23/candidate，不能直接回退到缺少唤醒修复的 broker12。

@@ -8,6 +8,14 @@ import tempfile
 SOURCE = Path('base/location/location/services/location_gnss/gnss/source/gnss_ability.cpp')
 PIN = '31a10e85f0af933cfdb36c78a809f7404a838e502b2756f822c4b03da236f4b8'
 PATCH = Path(__file__).with_name('session.patch').resolve()
+SESSION_SOURCE = '61bd8f7623a27c22534929b3abf964797e1f560ee9588ce3db47a99f44b91bb8'
+RECOVERY_SOURCE = '1cda35640928c2cc3cf2163502cc754f1b2c8a47f3da77c455fb2f0b89f09954'
+
+
+def patch_series(recover_stop):
+    yield PATCH, SESSION_SOURCE
+    if recover_stop:
+        yield PATCH.with_name('stop_recovery.patch'), RECOVERY_SOURCE
 
 
 def stage(root, output, product, recover_stop=False):
@@ -21,10 +29,10 @@ def stage(root, output, product, recover_stop=False):
         tree = Path(tmp)/'candidate'
         (tree/SOURCE).parent.mkdir(parents=True)
         (tree/SOURCE).write_bytes(data)
-        subprocess.run(['patch', '-p1', '-f', '-F0', '-i', PATCH], cwd=tree, check=True)
-        if recover_stop:
-            subprocess.run(['patch', '-p1', '-f', '-F0', '-i', PATCH.with_name('stop_recovery.patch')],
-                           cwd=tree, check=True)
+        for patch, expected in patch_series(recover_stop):
+            subprocess.run(['patch', '-p1', '-f', '-F0', '-i', patch], cwd=tree, check=True)
+            if hashlib.sha256((tree/SOURCE).read_bytes()).hexdigest() != expected:
+                raise ValueError('unexpected source after '+patch.name)
         tree.rename(output)
     return output/SOURCE
 

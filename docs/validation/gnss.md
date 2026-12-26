@@ -311,3 +311,13 @@ out/trio2/gnss-standalone-super17/super.img SHA-256 为 a70c62540378eedade0bd272
 启动 37de4ab3。使用 WITH_GNSS=1 构建和签名 DevProbe，安装后以前台 EntryAbility 启动。out/trio2/gnss-hap18/disabled.log 记录 PID 28330，启动 332 ms，enabled=false allowed=false capable=true。未触发权限申请或订阅，随后卸载并恢复熄屏。
 
 页面离开、定位关闭和 20 秒超时先使旧回调失效，再逐项撤销监听。撤销失败时保留相应句柄，自动重试最多两次，未完成前禁止新订阅。执行 `python3 -B -m unittest discover -s tests -p test_gnss_hap.py` 验证异常路径。真实订阅及释放仍需在开关打开且已授权时复测。
+
+## 2026-12-26 GNSS 接收机镜像 28
+
+OpenHarmony 7.0.0.39，内核 6.1.162。构建方法见 tools/gnss/framework/README.md。远端 p0-1223 的 liblbsservice_gnss.z.so 与启动 e040a64d 回读相同。以 session.patch、stop_recovery.patch 顺序隔离构建，对照库与候选 17 的对照库一致。新候选 1c4cee4cc32ae6cb7c4671bb27c2800b6a82bc35b0c615850515e4e677546702 通过导出符号与动态依赖比对，取回后复核补丁、库及清单摘要，服务器临时目录已清理。本地 GNSS 测试 27 项中通过 26 项、跳过 1 项，框架 12 项全部通过。
+
+gnss-recovery-super27 是中间镜像，以 wake-pair23 为基线，只更新框架 GNSS 库。gnss-receiver28 保留其 system 和两个 DLKM 分区，厂商分区使用 gnss-broker-super12 的 vendor.img，含代理、自启动配置、接收机包和 HDI 适配库。稀疏镜像回读及候选、回退镜像各五项摘要通过。候选 super.img 为 229ad01ffa10b36346ac92eb6d0e6d83905301bb436dff408a8b63e5b42fa118。回退镜像为 wake-pair23/candidate。证据目录为本机 out/trio2/gnss-recovery27。
+
+启动 78749edb，fastboot 写入 super 七段，原内核与 boot_a 的 Build ID 一致。system 和 vendor 从 dm-0 和 dm-1 回读，两个 DLKM 未建立 dm-2、dm-3，改按 super 的 LP 扇区偏移直接读取。四个摘要均匹配，GNSS 库、显示库和 HAP 校验库与预期一致。开机后 location_host 896、broker 2225 就绪，未发起定位时 nstandby、sspmcureq 和模块引用均为零。
+
+室内对照使用 20 秒版普通 DevProbe，进程 2662。通过系统控制中心的位置信息开关临时启用定位，仅授予使用期间精确位置。14:20:26.509 和 14:20:50.378 先后订阅成功，两次运行各收到 12 张空星表，均未出现有效 GNSS 或其他来源回调。第 5 秒 nstandby 两次均为 1，停止约 3 秒后两次均为 0，引用归零，应用两次均为 released=true。开关已恢复关闭。证据见 active1.log、end1.log、active2.log、end2.log、disabled.log。不据此判定异常断开恢复或有效定位已通过。

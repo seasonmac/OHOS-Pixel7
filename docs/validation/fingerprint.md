@@ -331,3 +331,7 @@ UserAuth 和 PIN 远端实例分别返回 4.1、3.0，fingerprint_auth_interface
 ## 37de4ab3 普通应用 UserAuth 查询
 
 OHOS 7.0.0.39、6.1.162。[构建与复测](../../tools/fingerprint/availability/README.md)仅使用 ACCESS_BIOMETRIC。out/trio2/fp-hap03 和 fp-hap04 下的 start.log、live.log 和 uninstall.log 记录两次安装、冷启动与卸载。冷启动 TotalTime 分别为 257 和 275 ms，core=true，pinControl=recognized，指纹 ATL1 至 ATL4 均为 12500005。按 SDK 23 getAvailableStatus 定义，系统不支持该认证类型，与指纹执行器未注册一致。未进入录入或认证。
+
+### CP3A 接口核验
+
+[接口对照及复测](../../tools/fingerprint/contract/README.md)覆盖 17 项编译期断言和四个原厂库的 14 个导出方法。现有接口未提供可直接对接 UserIAM 的可信执行器注册和结果签发路径。不能将 Android HAT 当成 OHOS 调度结果。未注册模拟执行器，未录入或认证。

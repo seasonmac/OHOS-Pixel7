@@ -17,8 +17,11 @@ struct Gnss {
   @State other: number = 0
   private visible: boolean = false
   private timer: number = -1
-  private satellite: boolean = false
-  private location: boolean = false
+  private generation: number = 0
+  private retries: number = 0
+  private onSat?: (info: geo.SatelliteStatusInfo) => void
+  private onFix?: (fix: geo.Location) => void
+  private onSwitch?: (enabled: boolean) => void
   private started: number = 0
 
   private log(value: string): void {
@@ -60,42 +63,48 @@ struct Gnss {
     }
   }
 
-  private onSat = (info: geo.SatelliteStatusInfo): void => {
-    if (!this.visible || !this.satellite) { return }
-    this.tables++
-    this.peak = Math.max(this.peak, info.satellitesNumber)
-  }
-
-  private onFix = (fix: geo.Location): void => {
-    if (!this.visible || !this.location) { return }
-    if (fix.sourceType === geo.LocationSourceType.GNSS && fix.timeStamp >= this.started) {
-      this.fixes++
-    } else {
-      this.other++
-    }
+  private pending(): boolean {
+    return !!this.onFix || !!this.onSat || !!this.onSwitch
   }
 
   private stop(reason: string): void {
-    if (!this.satellite && !this.location && this.timer < 0) { return }
+    if (!this.pending() && this.timer < 0) { return }
+    // Invalidate queued callbacks before off(), even when a handle cannot be released.
+    const cleanup = ++this.generation
     if (this.timer >= 0) { clearTimeout(this.timer); this.timer = -1 }
-    if (this.location) {
+    if (this.onFix) {
       try {
         geo.off('locationChange', this.onFix)
-        this.location = false
+        this.onFix = undefined
       } catch (err) {
         this.log('location_off_error=' + (err as BusinessError).code)
       }
     }
-    if (this.satellite) {
+    if (this.onSat) {
       try {
         geo.off('satelliteStatusChange', this.onSat)
-        this.satellite = false
+        this.onSat = undefined
       } catch (err) {
         this.log('satellite_off_error=' + (err as BusinessError).code)
       }
     }
-    this.busy = this.location || this.satellite
-    this.status = this.busy ? '取消订阅失败，请重试停止' : reason === 'error' ? '启动失败' : '已停止'
+    if (this.onSwitch) {
+      try {
+        geo.off('locationEnabledChange', this.onSwitch)
+        this.onSwitch = undefined
+      } catch (err) {
+        this.log('switch_off_error=' + (err as BusinessError).code)
+      }
+    }
+    this.busy = this.pending()
+    if (this.busy && this.retries < 2) {
+      this.retries++
+      this.timer = setTimeout(() => {
+        if (this.generation === cleanup) { this.stop(reason) }
+      }, 250 * this.retries)
+    }
+    this.status = this.busy ? '取消订阅失败，请重试停止' : reason === 'error' ? '启动失败' :
+      reason === 'disabled' ? '系统定位已关闭' : '已停止'
     this.log('end=' + reason + ' reports=' + this.tables + ' peak=' + this.peak +
       ' gnss=' + this.fixes + ' other=' + this.other + ' released=' + !this.busy)
   }
@@ -108,13 +117,52 @@ struct Gnss {
     this.fixes = 0
     this.other = 0
     this.started = Date.now()
-    this.timer = setTimeout(() => this.stop('timeout'), 20000)
+    this.retries = 0
+    const session = ++this.generation
+    const timeout = (): void => {
+      if (session === this.generation) { this.stop('timeout') }
+    }
+    const live = (): boolean => {
+      if (!this.visible || session !== this.generation) { return false }
+      if (Date.now() - this.started >= 20000) { timeout(); return false }
+      return true
+    }
+    this.timer = setTimeout(timeout, 20000)
     try {
-      geo.on('satelliteStatusChange', this.onSat)
-      this.satellite = true
+      const onSwitch = (enabled: boolean): void => {
+        if (!enabled && live()) {
+          this.locationOn = false
+          this.stop('disabled')
+        }
+      }
+      geo.on('locationEnabledChange', onSwitch)
+      this.onSwitch = onSwitch
+      if (!live()) { this.stop('cancelled'); return }
+      if (!geo.isLocationEnabled()) {
+        this.locationOn = false
+        this.stop('disabled')
+        return
+      }
+      const onSat = (info: geo.SatelliteStatusInfo): void => {
+        if (!live()) { return }
+        this.tables++
+        this.peak = Math.max(this.peak, info.satellitesNumber)
+      }
+      geo.on('satelliteStatusChange', onSat)
+      this.onSat = onSat
+      if (!live()) { this.stop('cancelled'); return }
       const request: geo.LocationRequest = { priority: geo.LocationRequestPriority.ACCURACY, timeInterval: 1 }
-      geo.on('locationChange', request, this.onFix)
-      this.location = true
+      const onFix = (fix: geo.Location): void => {
+        if (!live()) { return }
+        if (fix.sourceType === geo.LocationSourceType.GNSS && fix.timeStamp >= this.started) {
+          this.fixes++
+        } else {
+          this.other++
+        }
+      }
+      geo.on('locationChange', request, onFix)
+      this.onFix = onFix
+      if (!live()) { this.stop('cancelled'); return }
       this.status = '前台测试中'
       this.log('subscribed=1')
     } catch (err) {
@@ -125,6 +173,7 @@ struct Gnss {
 
   onPageShow(): void {
     this.visible = true
+    if (this.pending() && this.timer < 0) { this.stop('retry') }
     if (!this.busy) { this.inspect() }
   }
 
@@ -142,7 +191,7 @@ struct Gnss {
     Column({ space: 16 }) {
       Text('GNSS · Pixel 7').fontSize(25)
       Text(this.status).fontSize(18)
-      Text('星表 ' + this.tables + '   最多卫星 ' + this.peak + '   GNSS 回调 ' + this.fixes)
+      Text('框架星表 ' + this.tables + '   峰值 ' + this.peak + '   GNSS 回调 ' + this.fixes)
       Button('刷新状态').enabled(!this.busy).onClick(() => { this.inspect() })
       Button('申请前台定位权限').enabled(!this.busy && !this.allowed).onClick(() => { this.grant() })
       Button('开始 20 秒测试').enabled(this.allowed && this.locationOn && !this.busy).onClick(() => this.start())

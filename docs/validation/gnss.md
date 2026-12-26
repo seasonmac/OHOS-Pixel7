@@ -305,3 +305,9 @@ out/trio2/gnss-session-super14/super.img SHA-256 为 56e997abbf907d65fd3cf677fec
 可选扩展缺失时原代码会在新增请求时重复发起连接和加载，并不直接阻止 EnableGnss。新版仅对 panther 调整就绪判断和预加载设备生命周期。按 tools/gnss/framework/README.md 复测。两次独立构建的候选库字节相同，与机上库的 477 项未定义动态符号一致。会话离线测试 4 项通过。
 
 out/trio2/gnss-standalone-super17/super.img SHA-256 为 a70c62540378eedade0bd272b0a7f8e8561c6be2fa8963614ac3be18d1e1bf6f。与 broker12 相比，系统文件仅 /system/lib64/liblbsservice_gnss.z.so 内容变化。五项 SHA256SUMS 校验通过，未刷写。下一步需在安全启动条件下验证框架首次订阅、停止和再次订阅。当前室内空星表不能验收独立冷启动定位。
+
+## 2026-12-26 前台应用的会话释放
+
+启动 37de4ab3。使用 WITH_GNSS=1 构建和签名 DevProbe，安装后以前台 EntryAbility 启动。out/trio2/gnss-hap18/disabled.log 记录 PID 28330，启动 332 ms，enabled=false allowed=false capable=true。未触发权限申请或订阅，随后卸载并恢复熄屏。
+
+页面离开、定位关闭和 20 秒超时先使旧回调失效，再逐项撤销监听。撤销失败时保留相应句柄，自动重试最多两次，未完成前禁止新订阅。执行 `python3 -B -m unittest discover -s tests -p test_gnss_hap.py` 验证异常路径。真实订阅及释放仍需在开关打开且已授权时复测。

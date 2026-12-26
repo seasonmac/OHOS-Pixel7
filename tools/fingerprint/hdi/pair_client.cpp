@@ -42,11 +42,26 @@ int main(int argc, char **argv)
     if (!executor || !executor->IsProxyObject()) return 80;
     OHOS::sptr<Watch> watch = new Watch;
     if (!executor->AddDeathRecipient(watch)) return 81;
+    // Probe the actual boundary before any OnRegisterFinish. No identity
+    // exists for this read-only endpoint. Refuse any successful response.
+    fp::ExecutorInfo info{};
+    rc = list[0]->GetExecutorInfo(info);
+    std::printf("fp_remote_info_rc=%d\n", rc);
+    if (!rc || info.sensorId || info.executorMatcher || info.maxTemplateAcl || info.executorRole ||
+        info.authType || info.esl || !info.publicKey.empty() || !info.extraInfo.empty()) return 85;
     fp::Property property{};
     rc = list[0]->GetProperty({}, {fp::SENSOR_INFO}, property);
     std::printf("fp_remote_property_rc=%d\n", rc);
     if (rc || property.sensorInfo != CP3A_WIDGET_INFO || watch->count) return 82;
     std::printf("sensorInfo=%s\n", property.sensorInfo.c_str());
+    std::vector<OHOS::sptr<fp::IAllInOneExecutor>> again;
+    rc = fp::FingerprintAuthInterfaceProxy::GetExecutorList_(again, remote);
+    if (rc || again.size() != 1 || !again[0] || !again[0]->IsProxy() ||
+        OHOS::HDI::hdi_objcast<fp::IAllInOneExecutor>(again[0]) != executor) return 86;
+    fp::Property repeated{};
+    rc = again[0]->GetProperty({}, {fp::SENSOR_INFO}, repeated);
+    if (rc || property.sensorInfo != repeated.sensorInfo || watch->count) return 87;
+    std::puts("fp_repeat_endpoint=1 fp_repeat_property=1");
     if (send(0, "A", 1, MSG_NOSIGNAL) != 1) return 83;
     for (int i = 0; i < 100 && !watch->count; ++i) usleep(50000);
     std::printf("executor_deaths=%u\n", watch->count.load());

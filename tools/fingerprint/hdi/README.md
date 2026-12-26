@@ -40,14 +40,18 @@ bash tools/fingerprint/run-display.sh "$serial" out/trio2/fp-host-check host
 ## 私有 Binder 跨进程属性验收
 
 ```bash
-bash tools/fingerprint/hdi/build-pair.sh out/trio2 out/trio2/fp-pair02
-bash tools/fingerprint/run-display.sh "$serial" out/trio2/fp-pair02 pair
-python3 tools/fingerprint/hdi/check_pair.py out/trio2/fp-pair02/display.log
+bash tools/fingerprint/hdi/build-pair.sh out/trio2 out/trio2/fp-pair03
+bash tools/fingerprint/run-display.sh "$serial" out/trio2/fp-pair03 pair
+python3 tools/fingerprint/hdi/check_pair.py out/trio2/fp-pair03/display.log
 ```
 
-使用新输出目录。启动器先创建私有挂载命名空间和独立 binderfs，核实新节点与系统 Binder 的设备号不同，才启动两个进程。UID 1115 宿主沿用只读属性交接流程，通过新 Binder 的上下文对象把两个请求转交给已安装的指纹驱动。UID 1000 测试客户端通过系统生成的代理读取版本和执行器列表，随后对返回的远端执行器只请求无模板 ID 的 SENSOR_INFO。控制套接字仅传递就绪和完成通知，属性与死亡通知均走 Binder。
+使用新输出目录。启动器先创建私有挂载命名空间和独立 binderfs，核实新节点与系统 Binder 的设备号不同，才启动两个进程。UID 1115 宿主沿用只读属性交接流程，通过新 Binder 的上下文对象把一次版本查询和两次执行器枚举请求转交给已安装的指纹驱动。UID 1000 测试客户端通过系统生成的代理读取版本和执行器列表，随后检查私有执行器对 GetExecutorInfo 的拒绝响应，并通过两次枚举返回的代理分别请求无模板 ID 的 SENSOR_INFO。控制套接字仅传递就绪和完成通知，属性与死亡通知均走 Binder。
 
-验收脚本核对驱动两次分发、服务返回列表及执行器读取属性时由 IPCSkeleton 报告的调用 UID、PID 与客户端进程一致。还要求两次独立的属性结果相同，驱动释放后客户端收到一次执行器死亡通知，两个进程正常退出，私有挂载已解除。UID 1000 是测试客户端的实际身份，测试没有启动 UserAuth 服务或向全局 HDF 注册。死亡通知只验证远端对象的生命周期，不表示已经接通认证结果回调。
+验收脚本核对驱动三次分发、服务返回列表及执行器处理请求时由 IPCSkeleton 报告的调用 UID、PID 与客户端进程一致。还要求两次枚举指向同一远程对象、两次读取结果均与独立的原厂属性查询一致，驱动释放后客户端收到一次执行器死亡通知，两个进程正常退出，私有挂载已解除。UID 1000 是测试客户端的实际身份，测试没有启动 UserAuth 服务或向全局 HDF 注册。死亡通知只验证远端对象的生命周期，不表示已经接通认证结果回调。
+
+同一宿主在生命周期内保留一个只读执行器。首次枚举绑定调用进程，后续枚举和属性查询只接受同一 UID 和 PID。阶段 3 表示已枚举，阶段 4 表示已读取属性，再次枚举不会回退阶段。宿主只保留一次原厂查询的快照，不在 Binder 线程内重新启动 HAL。显示硬件发生变化时需要重新建立宿主。
+
+按 fingerprint_auth_all_in_one_executor_hdi.cpp 中的 GetExecutorInfo 调用约定，未取得可信身份时不得返回成功。私有端点必须记录拒绝，客户端必须观察到非零返回且所有输出为空。测试不调用 OnRegisterFinish、RegisterSaCommandCallback 或任何凭据接口。早期 fp-pair02 只验证过一次枚举和一次属性读取，旧日志仅供测试用例按 legacy=True 回看。
 
 ## UserAuth 与 PIN 远端接口检查
 

@@ -351,3 +351,9 @@ OpenHarmony 7.0.0.39，6.1.162，启动 37de4ab3。熄屏时执行
 live.log 记录 version=7、input_connected=1、refs_released=1。这里只查询版本和输入绑定，没有读取手指事件。CP3A 默认区域 440,1613 至 640,1813 来自配置，不代表当前驱动状态。
 
 区域控制库仅离线验证。驱动没有旧区域读回接口，关闭文件也不会自动恢复。实际设置前必须独占设备且已知初始状态为禁用。本轮未写区域、未点亮局部高亮，未录入或认证。
+
+## 2026-12-26 私有 HDI 执行器生命周期
+
+OpenHarmony 7.0.0.39，6.1.162，启动 37de4ab3。按 tools/fingerprint/hdi/README.md 构建并执行
+`bash tools/fingerprint/run-display.sh "$serial" out/trio2/fp-pair03 pair`。
+display.log 中客户端 28588、UID 1000 经 HDI 2.0 两次枚举到同一个远端对象，两次读取相同的原厂 SENSOR_INFO。私有执行器明确返回 GetExecutorInfo=-2，不能提供可信身份。退出收到一次死亡通知，两个进程均返回 0，fp_binder_restored=1，system_unchanged=1。仅验证属性与端点生命周期，未注册全局服务，未访问指纹模板。

@@ -27,14 +27,15 @@ std::atomic<unsigned> step{0};
 
 #ifdef PANTHER_PAIR
 std::atomic<pid_t> clientPid{0};
-bool caller(bool list)
+bool caller(const char *op, bool bind = false)
 {
     int uid = OHOS::IPCSkeleton::GetCallingUid();
     pid_t pid = OHOS::IPCSkeleton::GetCallingPid();
-    std::printf("fp_%s_uid=%d fp_%s_pid=%d\n", list ? "list" : "property", uid, list ? "list" : "property", pid);
+    std::printf("fp_%s_uid=%d fp_%s_pid=%d\n", op, uid, op, pid);
     if (uid != 1000 || pid <= 1 || pid == getpid()) return false;
     pid_t empty = 0;
-    return list ? clientPid.compare_exchange_strong(empty, pid) : clientPid.load() == pid;
+    if (bind && clientPid.compare_exchange_strong(empty, pid)) return true;
+    return clientPid.load() == pid;
 }
 #endif
 
@@ -45,14 +46,23 @@ bool advance(unsigned current)
 
 class Sensor final : public panther::PropertyOnly {
 public:
+#ifdef PANTHER_PAIR
+    int32_t GetExecutorInfo(fp::ExecutorInfo &info) override
+    {
+        info = {};
+        if (!caller("info") || owner != getpid() || step.load() < 3) return HDF_FAILURE;
+        std::puts("fp_executor_info=unsupported");
+        return HDF_ERR_NOT_SUPPORT;
+    }
+#endif
     int32_t GetProperty(const panther::Ids &ids, const std::vector<int32_t> &keys, fp::Property &out) override
     {
         out = {};
 #ifdef PANTHER_PAIR
-        if (!caller(false)) return HDF_FAILURE;
+        if (!caller("property")) return HDF_FAILURE;
 #endif
         if (!ids.empty() || !panther::SensorInfoOnly(keys)) return HDF_ERR_NOT_SUPPORT;
-        if (!advance(3)) return HDF_FAILURE;
+        if (!advance(3) && (owner != getpid() || step.load() != 4)) return HDF_FAILURE;
         out.sensorInfo = snapshot.sensorInfo;
 #ifdef PANTHER_PAIR
         std::printf("property_rc=%d stage=%u\n", HDF_SUCCESS, step.load());
@@ -62,15 +72,17 @@ public:
 };
 
 class PrivateService final : public fp::IFingerprintAuthInterface {
+    // Retain a single endpoint until Release. Re-enumerating a stable device
+    // must not invalidate a client's existing proxy or death notification.
+    const sptr<fp::IAllInOneExecutor> sensor{new (std::nothrow) Sensor()};
 public:
     int32_t GetExecutorList(std::vector<sptr<fp::IAllInOneExecutor>> &out) override
     {
 #ifdef PANTHER_PAIR
-        if (!caller(true)) return HDF_FAILURE;
+        if (!caller("list", true)) return HDF_FAILURE;
 #endif
-        if (!out.empty() || !advance(2)) return HDF_FAILURE;
-        sptr<fp::IAllInOneExecutor> sensor = new (std::nothrow) Sensor();
-        if (!sensor) return HDF_FAILURE;
+        if (!out.empty() || !sensor || owner != getpid()) return HDF_FAILURE;
+        if (!advance(2) && step.load() < 3) return HDF_FAILURE;
         out.push_back(sensor);
 #ifdef PANTHER_PAIR
         std::printf("list_rc=%d stage=%u\n", HDF_SUCCESS, step.load());

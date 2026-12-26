@@ -138,6 +138,9 @@ class HdiPropertyProbe(unittest.TestCase):
             callbacks = subprocess.check_output([TOOLS/'llvm-nm', '-C', '--defined-only',
                                                  work/'fp-client'], text=True)
             self.assertIn('Watch::OnRemoteDied', callbacks)
+            self.assertIn(b'fp_repeat_endpoint=1 fp_repeat_property=1', (work/'fp-client').read_bytes())
+            self.assertIn(b'fp_executor_info=unsupported', (work/'panther-pair-host.so').read_bytes())
+            self.assertNotIn(b'fp_executor_info=unsupported', (work/'fp-client').read_bytes())
 
     def test_pair_telemetry_rejects_incomplete_or_contradictory_identity(self):
         from tools.fingerprint.hdi.check_pair import validate
@@ -153,11 +156,29 @@ class HdiPropertyProbe(unittest.TestCase):
         if not path.is_file():
             self.skipTest('needs recorded device pair log')
         log = path.read_text()
-        validate(log)
+        validate(log, legacy=True)
+        with self.assertRaises(ValueError):
+            validate(log)
         for invalid in (log.replace('fp_property_uid=1000', 'fp_property_uid=1115'),
                         log.replace('executor_deaths=1', 'executor_deaths=0'),
                         log + '\nfp_driver_call=0 sender_uid=0 sender_pid=1\n',
                         log.replace('sensorInfo=', '', 1)):
+            with self.assertRaises(ValueError):
+                validate(invalid, legacy=True)
+
+    def test_recorded_repeat_enumeration(self):
+        from tools.fingerprint.hdi.check_pair import validate
+        path = TRIO/'fp-pair03/display.log'
+        if not path.is_file():
+            self.skipTest('needs repeated enumeration log from device')
+        log = path.read_text()
+        validate(log)
+        for invalid in (re.sub(r'fp_remote_info_rc=-?\d+', 'fp_remote_info_rc=0', log),
+                        log.replace('fp_info_uid=1000', 'fp_info_uid=1115'),
+                        log.replace('fp_property_uid=1000', 'fp_property_uid=1115', 1),
+                        log.replace('fp_repeat_endpoint=1', 'fp_repeat_endpoint=0'),
+                        log.replace('fp_repeat_property=1', 'fp_repeat_property=0'),
+                        log.replace('list_rc=0 stage=4', '')):
             with self.assertRaises(ValueError):
                 validate(invalid)
 

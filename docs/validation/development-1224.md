@@ -125,3 +125,11 @@ chargingStatus=3，对应内核 Full，容量均 100%。电压 4,379,218 至
 
 24 组状态和读数均在采集容差内。已观察到补充充电时电荷增加及转满电。
 未覆盖低电量充电、插拔、无线充电和快充协商。
+
+## 2026-12-26 唤醒失败与现场恢复
+
+启动 37de4ab3，OpenHarmony 7.0.0.39，6.1.162。11:26 熄屏后，11:29 三次唤醒均失败。电源服务仍为 SLEEP，面板 bl_power=4，CRTC active=0 且 self_refresh_active=0。DMS 却对 ON 返回 state is already set，上层记录 SetDisplayState(ON) error。actual_brightness 为 2521，单看这个读数不能判断屏幕亮灭。
+
+在面板已关闭时经 libdm.z.so 的 DisplayManagerAdapter 同步 OFF 后执行 power-shell wakeup，DMS 收到 OFF、ON 并调用 SetScreenPowerForAll，状态恢复 AWAKE、bl_power=0、active=1，静止后转为 self_refresh_active=1。前台 EntryView，composer_host 917、render_service 961、启动 ID 未变。证据见 out/trio2/wake19 下 retry.log、resync.log、after.log、query.log。终端首次组合命令在后续管道引号处出错，恢复结果以 DMS 日志和独立状态查询为准。
+
+`bash tools/power/resync.sh "$serial" query` 默认只读；常规唤醒失败时用同一脚本的 wake 模式，仅在 SLEEP、面板已关且 DMS 为 ON 时同步 OFF，随后正常唤醒。工具固定验证机型与 libdm 哈希。已验证恢复动作和只读查询，尚未人为复现状态错位或验证自动恢复。初始失配原因待查。

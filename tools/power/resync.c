@@ -1,0 +1,29 @@
+// panther OHOS 7.0.0.39 only. Match DMS to an already-off panel before normal wakeup.
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+#include <stdlib.h>
+int main(int argc, char **argv) {
+    if (argc != 2 || (strcmp(argv[1],"query") && strcmp(argv[1],"sync-off"))) return 1;
+    void *dm = dlopen("/system/lib64/libdm.z.so", RTLD_NOW);
+    if (!dm) { puts(dlerror()); return 2; }
+    void *(*instance)(void) = dlsym(dm, "_ZN4OHOS5Rosen21DisplayManagerAdapter11GetInstanceEv");
+    uint32_t (*get)(void *, uint64_t) = dlsym(dm, "_ZN4OHOS5Rosen21DisplayManagerAdapter15GetDisplayStateEm");
+    bool (*set)(void *, uint32_t) = dlsym(dm, "_ZN4OHOS5Rosen21DisplayManagerAdapter15SetDisplayStateENS0_12DisplayStateE");
+    if (!instance || !get || !set) return 3;
+    void *obj = instance();
+    if (!obj) return 4;
+    uint32_t state = get(obj, 0);
+    printf("dms=%u\n",state);
+    if (!strcmp(argv[1],"query")) return 0;
+    int power = -1;
+    FILE *f = fopen("/sys/class/backlight/panel0-backlight/bl_power","r");
+    if (!f || fscanf(f,"%d",&power)!=1 || power!=4 || state!=2) return 5;
+    fclose(f);
+    int result = set(obj, 1);
+    printf("off=%d dms=%u\n", result, get(obj,0));
+    fflush(stdout);
+    _Exit(result ? 0 : 6);
+}

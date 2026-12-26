@@ -1,9 +1,9 @@
-// Only the dedicated CameraKit test build has a worker, always synthetic.
+// Restrict each diagnostic host to the matching VDI and worker.
 #include <hdf_device_node.h>
 #include <iservmgr_hdi.h>
 #include "host_init.h"
 
-#ifdef HWL_KIT_SYNTH
+#if defined(HWL_KIT_CP2A) || defined(HWL_KIT_SYNTH)
 #include <sys/wait.h>
 static pid_t kitWorker;
 #endif
@@ -23,7 +23,9 @@ static int listed()
 static int enumHost(HdfDriverEntry &entry)
 {
     auto *lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-#ifdef HWL_KIT_SYNTH
+#ifdef HWL_KIT_CP2A
+    if (!lib || !dlsym(lib, "pantherCameraKitCp2a") || !entry.Init) return 50;
+#elif defined(HWL_KIT_SYNTH)
     if (!lib || !dlsym(lib, "pantherCameraKitSynthetic") || !entry.Init) return 50;
 #else
     if (!lib || !dlsym(lib, "pantherCameraEnumerationOnly") || !entry.Init) return 50;
@@ -53,19 +55,45 @@ static int enumHost(HdfDriverEntry &entry)
                 printf("publish=%d\n", rc);
                 if (!rc) {
                     // Keep all dispatch targets alive until process exit.
-#ifdef HWL_KIT_SYNTH
-                    if (listed() == 1) sleep(10);
+                    if (listed() != 1) rc = 54;
+#if defined(HWL_KIT_CP2A) || defined(HWL_KIT_SYNTH)
+                    // Both one-shot workers exit after the second CLOSE.
+                    // Never consume frame packets here. Only the VDI reads them.
+                    int status = 0;
+                    pid_t done = 0;
+#ifdef HWL_KIT_CP2A
+                    constexpr int windowMs = 45000;
 #else
-                    if (listed() == 1) sleep(6);
+                    constexpr int windowMs = 10000;
 #endif
-                    else rc = 54;
+                    for (int t = 0; !rc && !done && t < windowMs; t += 50) {
+                        done = waitpid(kitWorker, &status, WNOHANG);
+                        if (done < 0 && errno == EINTR) done = 0;
+                        if (!done) usleep(50000);
+                    }
+                    if (done != kitWorker || !WIFEXITED(status) || WEXITSTATUS(status)) rc = 56;
+                    else {
+#ifdef HWL_KIT_CP2A
+                        puts("cp2a_reaped=1");
+#else
+                        puts("synthetic_reaped=1");
+#endif
+                        // Let the final CameraKit close callback return before removal.
+                        usleep(500000);
+                    }
+#else
+                    if (!rc) sleep(6);
+#endif
                     int removed = node->super.RemoveService(node);
                     printf("remove=%d\n", removed);
-#ifdef HWL_KIT_SYNTH
-                    int status = 0;
-                    if (waitpid(kitWorker, &status, WNOHANG) != kitWorker || !WIFEXITED(status) ||
-                        WEXITSTATUS(status)) rc = 56;
-                    else puts("synthetic_reaped=1");
+#if defined(HWL_KIT_CP2A) || defined(HWL_KIT_SYNTH)
+                    if (!done) {
+                        shutdown(panther::socketFd, SHUT_RDWR);
+                        for (int t = 0; t < 100 && !done; ++t) {
+                            done = waitpid(kitWorker, &status, WNOHANG);
+                            if (!done) usleep(50000);
+                        }
+                    }
 #endif
                     _exit(removed || listed() != 0 ? 55 : rc);
                 }

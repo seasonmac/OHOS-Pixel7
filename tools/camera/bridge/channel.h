@@ -24,9 +24,29 @@ inline bool sendPacket(const Packet &p)
 {
     return send(socketFd, &p, sizeof(p), MSG_NOSIGNAL | MSG_DONTWAIT) == sizeof(p);
 }
+// Ready is not a camera request. A stale response, truncated packet or
+// wrong peer build cannot make a new camera host publish the service.
+constexpr uint32_t readyOp = 0x4b495401;
+inline bool sendReady(bool factory)
+{
+    return sendPacket({magic, readyOp, 0, factory ? 2u : 1u});
+}
+inline bool waitReady(bool factory, int timeout)
+{
+    Packet p {};
+    return connected() && Deadline(timeout).Readable(socketFd) &&
+        recv(socketFd, &p, sizeof(p), MSG_TRUNC | MSG_DONTWAIT) == sizeof(p) &&
+        p.tag == magic && p.op == readyOp && p.id == 0 && p.status == (factory ? 2u : 1u);
+}
+#if defined(HWL_KIT_CP2A) && !defined(HWL_BRIDGE)
+// Stay below the system HDF synchronous transaction watchdog.
+constexpr int commandWaitMs = 6500;
+#else
+constexpr int commandWaitMs = 22000;
+#endif
 inline bool receive(Packet &p)
 {
-    return Deadline(22000).Readable(socketFd) &&
+    return Deadline(commandWaitMs).Readable(socketFd) &&
         recv(socketFd, &p, sizeof(p), MSG_TRUNC | MSG_DONTWAIT) == sizeof(p) &&
         p.tag == magic && p.id <= 1 && (p.op == 1 || p.op == 2 || p.op == 3 || p.op == 4);
 }

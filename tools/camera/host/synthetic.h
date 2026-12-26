@@ -5,6 +5,9 @@
 static int syntheticWorker(unsigned frames)
 {
     if (setgroups(0, nullptr) || setgid(3028) || setuid(3028)) return 91;
+#ifdef HWL_KIT_SYNTH
+    if (!panther::sendReady(false)) return 95;
+#endif
     for (unsigned id : {0u, 1u}) {
         for (unsigned step = 0; step < frames + 3; ++step) {
             const unsigned op = step == 0 ? 1 : step == 1 ? 3 : step == frames + 2 ? 2 : 4;

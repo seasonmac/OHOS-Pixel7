@@ -22,11 +22,15 @@ if [[ ${HWL_PREVIEW:-0} == 1 ]]; then
     flags+=(-DHWL_PREVIEW)
     preview_libs+=(chipset-sdk-sp/libsurface.z.so chipset-sdk/libbuffer_producer_sequenceable_1.0.z.so)
 fi
+if [[ ${HWL_KIT_CP2A:-0} == 1 ]]; then
+    [[ ${HWL_ENUM_ONLY:-0} == 0 && ${HWL_PREVIEW:-0} == 1 && ${HWL_DRIVER_BINDER:-0} == 0 && ${HWL_KIT_SYNTH:-0} == 0 ]]
+    flags+=(-DHWL_KIT_CP2A)
+fi
 if [[ ${HWL_KIT_SYNTH:-0} == 1 ]]; then
     [[ ${HWL_ENUM_ONLY:-0} == 0 && ${HWL_PREVIEW:-0} == 1 && ${HWL_DRIVER_BINDER:-0} == 0 ]]
     flags+=(-DHWL_KIT_SYNTH)
 fi
-if [[ ${HWL_ENUM_ONLY:-0} == 1 || ${HWL_KIT_SYNTH:-0} == 1 ]]; then
+if [[ ${HWL_ENUM_ONLY:-0} == 1 || ${HWL_KIT_SYNTH:-0} == 1 || ${HWL_KIT_CP2A:-0} == 1 ]]; then
     [[ ${HWL_PREVIEW:-0} == 1 && ${HWL_DRIVER_BINDER:-0} == 0 ]]
     ohos="${CAMERA_OHOS_HEADERS:-out/p1-preset/live/ohos}"
     core="$ohos/drivers/hdf_core"

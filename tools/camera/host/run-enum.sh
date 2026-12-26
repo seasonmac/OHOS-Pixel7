@@ -63,19 +63,8 @@ if test $mode != check; then
     if grep -qx 'publish=0' trial.log; then
         timeout 3 ./list || echo during=\$?
         if test $mode = kit; then
-            (
-                power-shell wakeup
-                aa start -a EntryAbility -b org.panther.devprobe -W
-                sleep 1
-                pid=\$(pidof org.panther.devprobe)
-                windows=\$(hidumper -s WindowManagerService -a '-a')
-                focus=\$(echo \"\$windows\" | sed -n 's/^Focus window: *//p')
-                if test -n \"\$focus\" && echo \"\$windows\" | grep -Eq \"^devprobe0 +0 +\$pid +\$focus +\"; then
-                    uitest uiInput click 540 1309
-                    sleep 5
-                    hilog -x -P \"\$pid\" -T KitProbe | grep KitProbe || true
-                fi
-            ) || echo app_failed=1
+            $(cat "$(dirname "$0")/kit-device.sh")
+            kit_app || echo app_failed=1
         fi
         if test $hap = 1; then
             aa start -a EntryAbility -b org.panther.devprobe -W || true
@@ -88,6 +77,7 @@ if test $mode != check; then
     fi
     wait \$child || echo trial=\$?
     cat trial.log
+    if test $mode = kit; then kit_result || echo app_failed=1; fi
     probe absent
     sleep 1
     timeout 3 ./list || echo after=\$?
@@ -97,6 +87,7 @@ test \"\$before\" = \"\$(pidof camera_service)\"
 echo CLEAN" |tee "$log"
 grep -qx CLEAN "$log"
 if [[ $mode == kit ]]; then
+    python3 -B "$(dirname "$0")/../bridge/check_kit.py" --synthetic "$log"
     for i in 0 1; do grep -q "side=$i frames=8 errors=0" "$log"; done
     grep -qx 'synthetic_reaped=1' "$log"
     test "$(grep -c 'KitProbe: completed=2$' "$log")" = 1

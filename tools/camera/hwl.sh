@@ -48,6 +48,12 @@ if [[ $driver == 1 ]]; then
 fi
 binder=${HWL_DRIVER_BINDER:-0}
 [[ $binder == 0 || ( $binder == 1 && $driver == 1 && $frames == 8 ) ]]
+kit=${HWL_KIT_CP2A:-0}
+[[ $kit == 0 || $kit == 1 ]]
+if [[ $kit == 1 ]]; then
+    [[ $driver == 1 && $binder == 0 && $frames == 8 && ${HWL_KIT_SYNTH:-0} == 0 && ${HWL_ENUM_ONLY:-0} == 0 ]]
+    extra+=(-DHWL_KIT_CP2A)
+fi
 repeat=${HWL_REPEAT:-0}
 [[ $repeat == 0 || ( $repeat == 1 && $frames == 8 ) ]]
 if [[ ${HWL_PREVIEW:-0} == 1 ]]; then
@@ -85,13 +91,21 @@ files=(hwl runtime.tar)
 if [[ ${HWL_BRIDGE:-0} == 1 ]]; then
     files+=(bridge/probe bridge/libpanther_camera_vdi.z.so)
     if [[ $driver == 1 ]]; then
-        LC_ALL=C grep -aq 'driver_source=cp2a' "$d/bridge/probe"
-        LC_ALL=C grep -aq 'driver_cp2a=' "$d/bridge/probe"
+        if [[ $kit == 1 ]]; then
+            LC_ALL=C grep -aq 'kit-cp2a' "$d/bridge/probe"
+            LC_ALL=C grep -aq 'kit_ready=cp2a' "$d/bridge/probe"
+            LC_ALL=C grep -aq 'pantherCameraKitCp2a' "$d/bridge/libpanther_camera_vdi.z.so"
+            cp tools/camera/host/kit-device.sh "$d/"
+            files+=(kit-device.sh)
+        else
+            LC_ALL=C grep -aq 'driver_source=cp2a' "$d/bridge/probe"
+            LC_ALL=C grep -aq 'driver_cp2a=' "$d/bridge/probe"
+        fi
         if [[ $binder == 1 ]]; then
             for role in host client; do LC_ALL=C grep -aq "binder-cp2a-$role" "$d/bridge/probe"; done
             LC_ALL=C grep -aq 'cp2a-repeat' "$d/bridge/camera-pair"
             files+=(bridge/camera-pair)
-        elif [[ $repeat == 1 ]]; then
+        elif [[ $repeat == 1 && $kit == 0 ]]; then
             LC_ALL=C grep -aq 'driver-cp2a-repeat' "$d/bridge/probe"
         fi
         shasum -a256 "$d/bridge/camera_host_config.hcb" |grep '^0afaeea4a2248d93f5b14570132aea57f3f7f6a159fa6cb2861a9bfc654a90db '
@@ -153,7 +167,7 @@ for f in "${files[@]}"; do
     hdc -t "$serial" file send "$d/$f" "$dir/${f##*/}"
     phone "sha256sum $dir/${f##*/}"|grep "^$hash "
 done
-phone "bridge_binder=$binder; bridge_driver=$driver; bridge_repeat=$repeat; bridge_preview=$frames; bridge_config=${HWL_CONFIGURE:-0}; mode=$mode; reuse=$reuse; cd $dir && mkdir work && cd work && tar xf ../runtime.tar || exit 1; $(cat tools/camera/hwl-device.sh)" |
+phone "bridge_kit=$kit; bridge_binder=$binder; bridge_driver=$driver; bridge_repeat=$repeat; bridge_preview=$frames; bridge_config=${HWL_CONFIGURE:-0}; mode=$mode; reuse=$reuse; cd $dir && mkdir work && cd work && tar xf ../runtime.tar || exit 1; $(cat tools/camera/hwl-device.sh)" |
     tr -d '\r' | tee "$d/hwl.log"
 checks=()
 if [[ $frames == 8 ]]; then checks+=(--burst); fi
@@ -165,7 +179,9 @@ if [[ ${HWL_MAPPER:-0} == 1 ]]; then checks+=(--mapper); fi
 if [[ ${HWL_CONFIGURE:-0} == 1 ]]; then checks+=(--configure); fi
 if [[ ${HWL_FRAME:-0} == 1 || ${HWL_PREVIEW:-0} == 1 ]]; then checks+=(--frame); fi
 python3 tools/camera/hwl.py "$d/hwl.log" "${mode:-${3:-}}" ${checks[@]+"${checks[@]}"}
-if [[ $binder == 1 ]]; then
+if [[ $kit == 1 ]]; then
+    python3 -B tools/camera/bridge/check_kit.py "$d/hwl.log"
+elif [[ $binder == 1 ]]; then
     python3 tools/camera/bridge/check_driver.py "$d/hwl.log" --repeat --binder
 elif [[ $driver == 1 ]]; then
     python3 tools/camera/bridge/check_driver.py "$d/hwl.log" "$repeat"

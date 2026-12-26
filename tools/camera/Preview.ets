@@ -52,6 +52,7 @@ struct PreviewProbe {
     let frames = 0
     let bad = 0
     let last = 0
+    let released = 0
     this.report('receiver=' + side)
     const receiver = image.createImageReceiver({ width: 640, height: 480 }, image.ImageFormat.JPEG, 4)
     try {
@@ -76,16 +77,17 @@ struct PreviewProbe {
           try {
             if (frame.size.width !== 640 || frame.size.height !== 480 || frame.timestamp <= last) { bad++ }
             last = frame.timestamp
+            this.report('stamp=' + side + ' index=' + frames + ' ns=' + last)
             frames++
           } finally {
-            frame.release().catch(() => { bad++ })
+            frame.release().then(() => { released++ }).catch(() => { bad++ })
           }
         })
       })
       this.report('start=' + side)
       await session.start()
       started = true
-      for (let i = 0; i < 100 && this.visible && frames < 8; ++i) {
+      for (let i = 0; i < 400 && this.visible && released < 8 && !bad; ++i) {
         await new Promise<void>((resolve) => { setTimeout(resolve, 20) })
       }
     } finally {
@@ -94,6 +96,7 @@ struct PreviewProbe {
       try { await session?.release() } catch (e) { bad++ }
       try { if (input && opened) { await input.close() } } catch (e) { bad++ }
       await receiver.release()
+      if (released !== frames) { bad++ }
       this.report('side=' + side + ' frames=' + frames + ' errors=' + bad)
     }
     return frames === 8 && bad === 0

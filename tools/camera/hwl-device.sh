@@ -83,6 +83,21 @@ if [ "${bridge_driver:-0}" = 1 ]; then
     mv ../camera_host_config.hcb .
     chmod 644 camera_host_config.hcb
 fi
+if [ "${bridge_kit:-0}" = 1 ]; then
+    test "$bridge_driver:$bridge_preview:$bridge_repeat:$bridge_binder" = 1:8:1:0
+    test ! -e /vendor/etc/hdfconfig/camera_host_config.hcb
+    test ! -e /vendor/lib64/libpanther_camera_vdi.z.so
+    test -z "$(pidof camera_host org.panther.devprobe || true)"
+    bm dump -a | grep -Eq '^[[:space:]]*org.panther.devprobe$'
+    . ../kit-device.sh
+    sha256sum /system/lib64/chipset-sdk-sp/libhdf_host.z.so | grep '^5d2ee26242ea481df6ddd261ed326c72b5cb91e81fff79d9898188587fb7010f '
+    chmod 700 ../probe
+    driver_action=kit-cp2a
+    kit_probe() {
+        LD_LIBRARY_PATH=/vendor/lib64:/system/lib64/chipset-sdk-sp:/system/lib64/chipset-sdk:/system/lib64/platformsdk ../probe "$1"
+    }
+    kit_probe absent
+fi
 if [ "$mode" = --janeiro ]; then
     . ../janeiro-device.sh
     if [ -f ../gxp-device.sh ]; then
@@ -101,7 +116,9 @@ if [ -f ../probe ]; then
     if [ "${bridge_preview:-0}" = 1 ]; then action=preview; fi
     if [ "${bridge_preview:-0}" = 8 ]; then action=burst; fi
     if [ "${bridge_repeat:-0}" = 1 ]; then action=repeat; fi
-    if [ "${bridge_binder:-0}" = 1 ]; then
+    if [ "${bridge_kit:-0}" = 1 ]; then
+        LD_LIBRARY_PATH=/vendor/lib64:/system/lib64/chipset-sdk-sp:/system/lib64/chipset-sdk:/system/lib64/platformsdk ../probe kit-cp2a >../kit.log 2>&1 &
+    elif [ "${bridge_binder:-0}" = 1 ]; then
         ../camera-pair cp2a-repeat 2>&1 &
     elif [ "${bridge_driver:-0}" = 1 ]; then
         LD_LIBRARY_PATH=/vendor/lib64:/system/lib64/chipset-sdk-sp:/system/lib64/chipset-sdk:/system/lib64/platformsdk ../probe "$driver_action" 2>&1 &
@@ -112,6 +129,17 @@ else
     LD_LIBRARY_PATH=/vendor/panther /vendor/panther/linker64 "$PWD/../hwl" $mode 2>&1 &
 fi
 probe=$!
+if [ "${bridge_kit:-0}" = 1 ]; then
+    remaining=34
+    while kill -0 "$probe" 2>/dev/null && [ "$remaining" -gt 0 ]; do
+        if grep -qx 'hdf_camera=1 total=14' ../kit.log && grep -qx 'kit_ready=cp2a' ../kit.log; then
+            kit_app || echo app_failed=1
+            break
+        fi
+        sleep 1
+        remaining=$((remaining - 1))
+    done
+fi
 sleep 2
 if [ -r /proc/$probe/wchan ]; then
     for t in /proc/$probe/task/*; do
@@ -119,6 +147,11 @@ if [ -r /proc/$probe/wchan ]; then
     done
 fi
 wait "$probe" || rc=$?
+if [ "${bridge_kit:-0}" = 1 ]; then
+    cat ../kit.log
+    kit_result || echo app_failed=1
+    kit_probe absent || rc=58
+fi
 echo "hwl exit=$rc"
 if [ -n "$mode" ]; then
     LD_LIBRARY_PATH=/vendor/panther /vendor/panther/linker64 "$PWD/../hwl" --check-lwis 2>&1

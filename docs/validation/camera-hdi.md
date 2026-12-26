@@ -408,3 +408,21 @@ HWL_PREVIEW=1 HWL_KIT_SYNTH=1 bash tools/camera/host/build.sh "$ref" "$d"
 cp out/trio2/camera-config01/camera_host_config.hcb "$d/"
 bash tools/camera/host/run-enum.sh "$serial" "$d" kit
 ```
+
+## CameraKit 与 CP2A 双路工作进程
+
+gnss01 启动 37de4ab3。专用 HWL_KIT_CP2A 构建保留 OHOS 的系统 Binder，仅由原厂工作进程创建独立 Android Binder。原厂 provider 准备完成后才发送带来源的就绪消息。宿主核对消息、驱动、两路能力和现有服务列表后短时发布。只按后摄 0、前摄 1 的顺序各开一次，每路至多 8 帧。第二次关闭后工作进程退出，宿主回收并移除服务。应用和工作进程的 16 个时间戳必须按顺序完全匹配。原厂验证还必须通过 hwl.py 的会话、缓冲区归还和硬件状态检查。
+
+**真机验证仅覆盖合成输入。** 沿用上一节 HAP 安装方法，重新构建 Preview.ets，授予前台相机权限，测试前停止该包。kit14 在 3 次独立冷启动中各返回 16 帧，应用 PID 24044、24193、24377，启动耗时 417、325、336 ms。每张图像释放成功，匹配 48 个时间戳，三轮均回收工作进程，HDF 注册数恢复到 13。测试后卸载应用并息屏。日志 out/trio2/kit14/live1.log 到 live3.log。桥接通道的错误来源、坏包、超时测试在手机上通过，见 channel.log。
+
+原厂路径已编译并离线校验，记录在 out/trio2/kit14/compile.log。以下只构建，使用全新目录。尚未在当前启动加载 Janeiro 或 GXP，原厂链路的应用出帧、超时和清理有待实测。上机需独占已确认可重启的工程机，测试包必须提前授权并停止。原厂模块需重启清理，禁止热卸载。
+
+```sh
+d=out/trio2/kit14/real
+mkdir -p "$(dirname "$d")"
+cp -R out/trio2/driver-multi-local "$d"
+for part in host vdi; do
+    HWL_KIT_CP2A=1 HWL_PREVIEW=1 bash tools/camera/$part/build.sh out/trio2/driver-ref "$d/bridge" || exit 1
+done
+HWL_KIT_CP2A=1 HWL_BURST=1 HWL_REPEAT=1 HWL_CP2A_DRIVER=1 HWL_BRIDGE=1 HWL_PREVIEW=1 HWL_CONFIGURE=1 HWL_COMPILER=1 HWL_NO_RECTIFACE=1 HWL_MAPPER=1 HWL_SESSION=1 HWL_METADATA=1 HWL_CL_SEGMENTER=1 HWL_GXP=1 HWL_JANEIRO=1 HWL_EDGE_RUNTIME=1 HWL_LOCAL_SENSOR=1 bash tools/camera/hwl.sh --check "$d" --mali
+```

@@ -106,10 +106,17 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
     if (!wrapped.ptr || provider) return 32;
 #ifdef HWL_BRIDGE
     if (!panther::connected()) return 80;
+#ifdef HWL_KIT_CP2A
+    if (!panther::sendReady(true)) return 80;
+    unsigned nextId = 0;
+#endif
     for (;;) {
         panther::Packet req {};
         if (!panther::receive(req) || req.op != 1 || req.status) return 81;
         unsigned id = req.id;
+#ifdef HWL_KIT_CP2A
+        if (id != nextId) return 82;
+#endif
         if (ids.size() != 2 || (ids[0] != id && ids[1] != id)) return 82;
 #else
     for (unsigned id : ids) {
@@ -178,9 +185,16 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
         if (result) return result;
 #ifdef HWL_BRIDGE
         if (!panther::sendPacket({panther::magic, 2, id, 1})) return 84;
+#ifdef HWL_KIT_CP2A
+        if (++nextId == 2) break;
+#endif
         char next;
         auto n = recv(panther::socketFd, &next, 1, MSG_PEEK);
+#ifdef HWL_KIT_CP2A
+        if (!n) return 85;
+#else
         if (!n) break;
+#endif
         if (n < 0) return 85;
 #endif
     }

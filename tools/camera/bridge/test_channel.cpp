@@ -50,6 +50,23 @@ static void testPreview(int mode)
 int main()
 {
     assert(!call(1, 0));
+    int ready[2];
+    assert(!socketpair(AF_UNIX, SOCK_SEQPACKET, 0, ready));
+    assert(dup2(ready[0], socketFd) == socketFd);
+    close(ready[0]);
+    assert(!waitReady(true, 10));
+    for (unsigned i = 0; i < 7; i++) {
+        Packet p[] = {{magic, readyOp, 0, 2}, {}};
+        if (i == 1) p[0].status = 1;
+        if (i == 2) p[0].id = 1;
+        if (i == 3) p[0].op = 1;
+        if (i == 4) p[0].tag = 0;
+        auto size = i == 5 ? sizeof(p) : i == 6 ? sizeof(Packet) - 1 : sizeof(Packet);
+        assert(send(ready[1], p, size, 0) == static_cast<ssize_t>(size));
+        assert(waitReady(true, 100) == (i == 0));
+    }
+    close(ready[1]);
+    close(socketFd);
     for (int i = 0; i < 6; ++i) testPreview(i);
     for (unsigned mode = 0; mode < 12; ++mode) {
         int pair[2];

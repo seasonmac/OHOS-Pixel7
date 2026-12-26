@@ -1,4 +1,4 @@
-// Exercise the installed HDF loader privately unless the enum-only trial is explicitly selected.
+// A public trial requires a dedicated build and matching action.
 #include <__config_site>
 #undef _LIBCPP_ABI_NAMESPACE
 #define _LIBCPP_ABI_NAMESPACE __h
@@ -96,12 +96,20 @@ int main(int argc, char **argv)
 #ifdef HWL_ENUM_HOST
     if (argc != 2) return 2;
     if (!strcmp(argv[1], "absent")) return listed() == 0 ? 0 : 3;
-#ifdef HWL_KIT_SYNTH
+#ifdef HWL_KIT_CP2A
+    if (strcmp(argv[1], "kit-cp2a")) return 2;
+    alarm(125);
+    publishEnum = true;
+    kitWorker = startWorker(false, panther::previewLimit);
+    if (kitWorker < 0 || !panther::waitReady(true, 30000)) return 112;
+    puts("kit_ready=cp2a");
+#elif defined(HWL_KIT_SYNTH)
     if (strcmp(argv[1], "kit-trial")) return 2;
     alarm(16);
     publishEnum = true;
     kitWorker = startWorker(true, panther::previewLimit);
-    if (kitWorker < 0) return 112;
+    if (kitWorker < 0 || !panther::waitReady(false, 3000)) return 112;
+    puts("kit_ready=synthetic");
 #else
     publishEnum = !strcmp(argv[1], "enum-trial");
 #endif

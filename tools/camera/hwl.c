@@ -173,6 +173,10 @@ static void private_power(void)
     if (child < 0) _exit(60);
     if (!child) {
         close(ready[0]);
+#ifdef HWL_KIT_CP2A
+        // The power shim must not keep the preview control channel alive.
+        if (close(198)) _exit(61);
+#endif
         if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent) _exit(61);
         alarm(HWL_TIMEOUT + 1);
     } else {
@@ -221,6 +225,10 @@ int main(int argc, char **argv)
     (void)argv;
     if (argc != 1) _exit(2);
 #endif
+#ifdef HWL_KIT_CP2A
+    pid_t kit_parent = getppid();
+    if (kit_parent <= 1) _exit(65);
+#endif
     if (groups[0] && capture_cmdline()) _exit(23);
     if (hwl_private_binder && collect_factory_stack()) _exit(16);
     if (chroot(".") || chdir("/") || setgroups(groups[1] ? 2 : !!groups[0], groups) || setgid(gid) || setuid(65534) ||
@@ -234,6 +242,10 @@ int main(int argc, char **argv)
         _exit(4);
     }
 #ifdef WITH_LWIS
+#ifdef HWL_KIT_CP2A
+    // Linux clears PDEATHSIG on the credential change above.
+    if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != kit_parent) _exit(65);
+#endif
     if (hwl_private_binder && check_binder()) {
         perror("private binder check");
         _exit(14);

@@ -10,7 +10,9 @@
 #if defined(HWL_ENUM_ONLY) && defined(HWL_PREVIEW)
 #error "Enumeration-only builds cannot include preview"
 #endif
-#ifdef HWL_KIT_SYNTH
+#ifdef HWL_KIT_CP2A
+extern "C" const unsigned pantherCameraKitCp2a = 1;
+#elif defined(HWL_KIT_SYNTH)
 extern "C" const unsigned pantherCameraKitSynthetic = 1;
 #endif
 #ifdef HWL_ENUM_ONLY

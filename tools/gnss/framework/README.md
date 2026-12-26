@@ -41,7 +41,7 @@ SDK 23 的 llvm-objdump -d、llvm-nm -D 和 llvm-readelf -r 可复核以下虚�
 ```sh
 export GNSS_FRAMEWORK_SOURCE=out/trio2/gnss-framework/reference
 python3 -B tools/gnss/framework/test_session.py
-python3 -B tools/gnss/framework/stage_session.py --product panther "$GNSS_FRAMEWORK_SOURCE" out/trio2/gnss-framework/session-candidate
+python3 -B tools/gnss/framework/stage_session.py --product panther "$GNSS_FRAMEWORK_SOURCE" out/trio2/gnss-standalone17/session-candidate
 ```
 
 测试直接编译隔离副本中的状态回调、请求处理、启停和使能查询方法，使用本地状态接口替代平台依赖。覆盖权限拒绝、清理失败、新增和撤销请求、同步回调抢先返回、禁用状态及其他设备。缺少匹配源码时跳过编译测试。已完成平台目标隔离编译。完整 OHOS 构建、定位服务参数读取权限和应用多订阅仍需单独验证。
@@ -55,10 +55,27 @@ python3 -B build_session.py "$OHOS_SOURCE" "$PWD/work"
 sha256sum work/{baseline,candidate}/liblbsservice_gnss.z.so
 ```
 
-取回两份库到 out/trio2/gnss-framework 下同名子目录。候选整文件哈希 4803ec76763ee5d784ff1fa1de1127e913fe829360b7ca3eba4bef140752d931，两次独立编译字节一致。打包脚本严格匹配 broker12 的原始镜像、分区元数据和该候选。比较全部 /system 文件内容、文件类型、属主、权限和安全标签，仅接受目标库内容变化。
+取回两份库到 out/trio2/gnss-standalone17 下同名子目录。候选整文件哈希 888c26fb603ab94e43ae2be2f43474185d2595be8a9333c898fd4880731deae4，两次独立编译字节一致。打包脚本严格匹配 broker12 的原始镜像、分区元数据和该候选。比较全部 /system 文件内容、文件类型、属主、权限和安全标签，仅接受目标库内容变化。
 
 ```sh
-d=out/trio2/gnss-session-super14
-PATH="/usr/local/opt/e2fsprogs/sbin:$PATH" python3 -B tools/gnss/framework/session_super.py out/trio2/gnss-broker-super12 ../out/jsvm01/rollback/lp.bin out/trio2/gnss-framework/candidate/liblbsservice_gnss.z.so "$d"
+d=out/trio2/gnss-standalone-super17
+PATH="/usr/local/opt/e2fsprogs/sbin:$PATH" python3 -B tools/gnss/framework/session_super.py out/trio2/gnss-broker-super12 ../out/jsvm01/rollback/lp.bin out/trio2/gnss-standalone17/candidate/liblbsservice_gnss.z.so "$d"
 (cd "$d" && LC_ALL=C shasum -a256 -c SHA256SUMS)
 ```
+
+## 首次订阅前的只读发现检查
+
+候选 liblbsservice_gnss.z.so 的动态导出只有 __cfi_check。装载时 GnssAbility::GetInstance 会构造单例、投递 INIT_HDI 和注册系统能力，未导出独立创建回调对象的工厂。现有私有 Binder 只有 IGnssInterface，缺少定位框架所需的服务与设备管理器。因此下面的探针仅验证必要的发现条件，不装载候选框架，不声称完成真实框架回调验收。
+
+```sh
+GNSS_DISCOVERY_ONLY=1 SYSTEM_IMG=out/trio2/gnss01/system.img bash tools/gnss/hdi/build.sh out/trio2/gnss-framework/discovery
+python3 -B tools/gnss/framework/test_discovery.py
+# 由设备操作者执行。脚本会重新构建并校验设备上的系统运行库。
+bash tools/gnss/framework/discovery.sh "$serial"
+```
+
+探针按 locationsa.cfg 降为 gps 用户和组 1021，附加组 shell、netsys_socket，未模拟 SA 的权限令牌和 SELinux 域。它读取板名与 GPS 支持参数，按 GnssAbility::IsDeviceLoaded 的逻辑查找 location_host 下的 gnss_interface_service。只对已发布的服务调用默认 Get() 和 GetVersion()，不调用 LoadDevice、注册回调、切换定位或启停接收机。
+
+结果位于 out/trio2/gnss-framework/discovery/discovery.log。退出码 10 表示降权失败，11 表示服务未列出，12 表示默认代理或版本不符，13 表示定位宿主的设备清单未列出 GNSS，14 表示参数检查失败。AGNSS 和围栏的存在性单独报告，不计作独立卫星定位通过条件。
+
+panther 的 location_host 预加载 GNSS，未配置 AGNSS 与围栏。原逻辑在两项扩展缺失时仍可执行 EnableGnss，但新增订阅会重复连接、注册死亡通知并请求加载缺失设备。session.patch 对 panther 只检查普通 GNSS 和本地回调是否就绪，保留预加载设备，跳过两项扩展。该改动不提供网络辅助，也未证明空星表由重复连接造成。

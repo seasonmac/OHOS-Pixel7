@@ -6,6 +6,10 @@
 #include <functional>
 #include <initializer_list>
 #include <string>
+#include <mutex>
+#define HDF_DRIVERS_INTERFACE_AGNSS_ENABLE
+#define HDF_DRIVERS_INTERFACE_GEOFENCE_ENABLE
+namespace ffrt { using mutex = std::mutex; }
 namespace OHOS::Location {
 enum {
     GNSS_WORKING_STATUS_NONE, GNSS_WORKING_STATUS_SESSION_BEGIN,
@@ -22,10 +26,12 @@ std::string GetParameter(std::string name, std::string) {
 #define LBSLOGD(...) ((void)0)
 #define LBSLOGI(...) ((void)0)
 #define LBSLOGE(...) ((void)0)
+enum { GNSS_BATCHING_WORKING_STATUS_NONE, GNSS_BATCHING_WORKING_STATUS_ENGINE_ON = 3 };
+enum class ServiceRunningState { STATE_RUNNING, STATE_NOT_START };
 enum { ENABLED = 1, GNSS_START_TYPE_NORMAL = 1, START_GNSS, STOP_GNSS, HDI_EVENT };
 using LocationErrCode = int;
 const int ERRCODE_SUCCESS = 0;
-enum class LocationProcessStage { GNSS_REQUEST_RECORD_PROCESS, START_GNSS_PROCESS, STOP_GNSS_PROCESS };
+enum class LocationProcessStage { ENABLE_GNSS_PROCESS, GNSS_REQUEST_RECORD_PROCESS, START_GNSS_PROCESS, STOP_GNSS_PROCESS };
 namespace HookUtils {
 int ExecuteHook(LocationProcessStage, void*, void*) { return 0; }
 }
@@ -49,20 +55,45 @@ struct WorkRecord {
 struct LocatorRequestStruct { std::string bundleName; };
 template<typename T> using sptr = T*;
 struct IGnssInterface {
+    int enables = 0, enableRc = 0;
+    int EnableGnss(int *callback) { assert(callback); ++enables; return enableRc; }
     int starts = 0, stops = 0, startRc = 0, stopRc = 0;
     std::function<void()> synchronous;
     static IGnssInterface *Get() { static IGnssInterface hdi; return &hdi; }
     int StartGnss(int) { ++starts; if (synchronous) synchronous(); return startRc; }
     int StopGnss(int) { ++stops; return stopRc; }
 };
+constexpr auto GNSS_SERVICE_NAME = "gnss_interface_service";
+constexpr auto AGNSS_SERVICE_NAME = "agnss_interface_service";
+constexpr auto GEOFENCE_SERVICE_NAME = "geofence_interface_service";
 struct GnssAbility {
-    std::atomic<int> gnssWorkingStatus_ {GNSS_WORKING_STATUS_ENGINE_ON};
+    std::atomic<int> gnssWorkingStatus_ {GNSS_WORKING_STATUS_NONE};
+    std::atomic<int> gnssBatchingWorkingStatus_ {GNSS_BATCHING_WORKING_STATUS_NONE};
+    int *gnssCallback_ = nullptr;
+    ffrt::mutex hdiMutex_;
+    int attaches = 0, extensions = 0, unloads = 0;
+    bool available = true, callbackAvailable = true, extras = false;
+    bool registerToAbility_ = true;
+    ServiceRunningState state_ = ServiceRunningState::STATE_RUNNING;
     int requests = 1;
     int GetRequestNum() { return requests; }
-    bool CheckIfHdiConnected() { return true; }
-    bool ConnectHdi() { return true; }
+    bool CheckIfHdiConnected();
+    bool ConnectHdi();
+    void OnStop();
+    bool IsDeviceLoaded(const std::string &name) { return name == GNSS_SERVICE_NAME ? available : extras; }
+    bool ConnectGnssHdi() {
+        if (!available) return false;
+        ++attaches;
+        if (callbackAvailable) gnssCallback_ = &attaches;
+        return true;
+    }
+    bool ConnectAgnssHdi() { ++extensions; return extras; }
+    bool ConnectGeofenceHdi() { ++extensions; return extras; }
+    bool RemoveHdi() { ++unloads; return true; }
+    void SetAgnssServer() {}
+    bool IsGnssBatchingEnabled() { return gnssBatchingWorkingStatus_.load() == 3; }
     bool IsSupportGps() { return true; }
-    void EnableGnss() {}
+    bool EnableGnss();
     void DisableGnss() {}
     void SetPositionMode() {}
     bool IsGnssEnabled();
@@ -80,8 +111,22 @@ int main()
     GnssAbility ability;
     auto &state = ability.gnssWorkingStatus_;
     auto *api = IGnssInterface::Get();
+    ability.available = false;
+    ability.RequestRecord(request, true);
+    assert(!api->starts && !api->enables && !ability.CheckIfHdiConnected());
+    ability.available = true;
+    ability.callbackAvailable = false;
+    ability.RequestRecord(request, true);
+    assert(!api->starts && !api->enables && !ability.CheckIfHdiConnected());
+    ability.callbackAvailable = true;
+    api->enableRc = -1;
+    ability.RequestRecord(request, true);
+    assert(!api->starts && api->enables == 1 && state == GNSS_WORKING_STATUS_NONE);
+    api->enableRc = 0;
     ability.RequestRecord(request, true);
     assert(api->starts == 1 && state == GNSS_WORKING_STATUS_SESSION_BEGIN);
+    assert(ability.CheckIfHdiConnected() && ability.extensions == 0);
+    assert(api->enables == 2 && ability.attaches == 2);
     ability.ReportGnssSessionStatus(2);
     ability.StartGnss();
     assert(api->starts == 1 && state == GNSS_WORKING_STATUS_SESSION_BEGIN);
@@ -115,7 +160,16 @@ int main()
     ability.RequestRecord(request, true);
     ability.ReportGnssSessionStatus(4);
     assert(state == GNSS_WORKING_STATUS_ENGINE_OFF && api->starts == 5);
+    assert(ability.extensions == 0 && ability.attaches == 2);
+    ability.OnStop();
+    assert(!ability.unloads);
     board = "other";
+    assert(!ability.CheckIfHdiConnected());
+    assert(!ability.ConnectHdi() && ability.extensions == 1);
+    ability.extras = true;
+    assert(ability.ConnectHdi() && ability.extensions == 3);
+    ability.OnStop();
+    assert(ability.unloads == 1);
     state = GNSS_WORKING_STATUS_ENGINE_ON;
     api->synchronous = {};
     ability.RequestRecord(request, true);

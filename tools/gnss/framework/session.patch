@@ -14,9 +14,30 @@
 +
  constexpr uint32_t WAIT_MS = 200;
  const uint32_t EVENT_INTERVAL_UNITE = 1000;
-@@ -497,4 +506,12 @@
+@@ -183,4 +192,9 @@
+         return false;
+     }
++    if (IsPantherReceiver()) {
++        // The preloaded device may precede this SA's callback registration.
++        std::unique_lock<ffrt::mutex> lock(hdiMutex_);
++        return gnssCallback_ != nullptr;
++    }
+ #ifdef HDF_DRIVERS_INTERFACE_AGNSS_ENABLE
+     if (!IsDeviceLoaded(AGNSS_SERVICE_NAME)) {
+@@ -215,5 +229,6 @@
+     state_ = ServiceRunningState::STATE_NOT_START;
+     registerToAbility_ = false;
+-    if (CheckIfHdiConnected()) {
++    // The Panther GNSS host is preloaded by HDF, not owned by this SA.
++    if (!IsPantherReceiver() && CheckIfHdiConnected()) {
+         auto startTime = CommonUtils::GetCurrentTimeStamp();
+         auto ret = false;
+@@ -497,4 +512,15 @@
              WriteLocationInnerEvent(HDI_EVENT, {"ret", std::to_string(ret), "type", "ConnectHdi",
                      "startTime", std::to_string(startTime), "endTime", std::to_string(endTime)});
++            if (!ret && IsPantherReceiver()) {
++                return;
++            }
 +        }
 +        // Only a new work record may drain an expired session and request
 +        // another start. Do not wait for the broker on its callback thread.
@@ -27,7 +48,7 @@
 +            }
          }
          EnableGnss();
-@@ -1684,2 +1701,12 @@ void GnssAbility::ReportGnssSessionStatus(int status)
+@@ -1684,2 +1710,12 @@ void GnssAbility::ReportGnssSessionStatus(int status)
  {
 +    // SESSION_END alone may be transient. The CP2A broker reports ENGINE_OFF
 +    // after powering down. Preserve disabled states and never restart here.
@@ -40,7 +61,7 @@
 +        gnssWorkingStatus_.compare_exchange_strong(expected, PANTHER_STOP_PENDING);
 +    }
  }
-@@ -1876,8 +1903,22 @@
+@@ -1876,8 +1912,22 @@
          return;
      }
 +    const bool panther = IsPantherReceiver();
@@ -64,3 +85,29 @@
 -        gnssWorkingStatus_.store(GNSS_WORKING_STATUS_SESSION_BEGIN);
          WriteLocationInnerEvent(START_GNSS, {});
      } else {
+@@ -2129,4 +2179,9 @@
+         return false;
+     }
++    if (IsPantherReceiver()) {
++        // This board publishes only the standalone GNSS interface.
++        std::unique_lock<ffrt::mutex> lock(hdiMutex_);
++        return gnssCallback_ != nullptr;
++    }
+ #ifdef HDF_DRIVERS_INTERFACE_AGNSS_ENABLE
+     if (!ConnectAgnssHdi()) {
+@@ -2177,4 +2232,7 @@
+ void GnssAbility::SetAgnssServer()
+ {
++    if (IsPantherReceiver()) {
++        return;
++    }
+     if (!IsGnssEnabled()) {
+         LBSLOGE(GNSS, "%{public}s gnss has been disabled", __func__);
+@@ -2204,4 +2262,7 @@
+ void GnssAbility::SetAgnssCallback()
+ {
++    if (IsPantherReceiver()) {
++        return;
++    }
+     LBSLOGD(GNSS, "enter SetAgnssCallback");
+     std::unique_lock<ffrt::mutex> lock(hdiMutex_);

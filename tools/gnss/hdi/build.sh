@@ -28,8 +28,23 @@ HASH
 )
 cc=("$sdk/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" -std=c++17
     -Wall -Wextra -Werror -O2 -fno-exceptions -fno-rtti -nostdlib++ -I"$(dirname "$header")")
-"${cc[@]}" -shared -fPIC -fvisibility=hidden -Wl,-z,defs,-soname,vendorGnssAdapter.so \
-    "$src/../adapter.cpp" -o "$out/vendorGnssAdapter.so"
+source_file=$src/probe.cpp
+program=$out/gnss-hdi
+if [[ ${GNSS_DISCOVERY_ONLY:-0} == 1 ]]; then
+    [[ ${GNSS_SESSION_TEST:-0} == 0 ]] || exit 2
+    params=${GNSS_PARAMS_HEADERS:-out/p2-meta/vendor-src/base/startup/init/interfaces/innerkits/include/syspara}
+    test "$(shasum -a256 "$params/parameters.h"|cut -d" " -f1)" = 4ab650637a013fccb5fb3caa93b80bbfc9aaac22c98908513a15b049eaa83e67
+    test "$(shasum -a256 "$hdf/hdi/idevmgr_hdi.h"|cut -d" " -f1)" = 53ef27df56c392fd62f8c7238e7979e87e3b1c8f08212cd801f7ee1f4650fef7
+    "$debugfs" -R "dump /system/lib64/chipset-sdk-sp/libbegetutil.z.so $tmp/libbegetutil.z.so" "$img"
+    test "$(shasum -a256 "$tmp/libbegetutil.z.so"|cut -d" " -f1)" = d22bd9210eaaf3805d7c0e3cd9fc86ff540518b8e2c51e1f360171ff656b2cdb
+    cc+=(-isystem "$params")
+    libs+=("$tmp/libbegetutil.z.so")
+    source_file=$src/../framework/discovery.cpp
+    program=$out/gnss-discovery
+else
+    "${cc[@]}" -shared -fPIC -fvisibility=hidden -Wl,-z,defs,-soname,vendorGnssAdapter.so \
+        "$src/../adapter.cpp" -o "$out/vendorGnssAdapter.so"
+fi
 if [[ ${GNSS_SESSION_TEST:-0} == 1 ]]; then
     cc+=(-DSESSION_TEST -DOHOS_PLATFORM -D__OHOS_USER__ -D__OHOS_STANDARD_SYS__ -D__MUSL__
         -isystem "$gen/location/gnss" -isystem "$ohos/drivers/hdf_core/adapter/uhdf2/ipc/include"
@@ -42,6 +57,6 @@ fi
     -isystem "$ohos/commonlibrary/c_utils/base/include" \
     -isystem "$ohos/foundation/communication/ipc/interfaces/innerkits/ipc_core/include" \
     -isystem "$ohos/third_party/bounds_checking_function/include" \
-    "$src/probe.cpp" "${libs[@]}" -ldl -Wl,-z,defs,-rpath,/system/lib64/chipset-sdk-sp \
-    -o "$out/gnss-hdi"
-"$sdk/llvm/bin/llvm-readelf" -d "$out/gnss-hdi" |grep NEEDED
+    "$source_file" "${libs[@]}" -ldl -Wl,-z,defs,-rpath,/system/lib64/chipset-sdk-sp \
+    -o "$program"
+"$sdk/llvm/bin/llvm-readelf" -d "$program" |grep NEEDED

@@ -41,6 +41,23 @@ class SessionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 trial.compare(before, changed)
 
+    def test_panther_service_names(self):
+        root = HERE.parents[2]/'out/trio2/gnss01'
+        if not (REF/SOURCE).is_file() or not all((root/n).is_file() for n in ('system.img', 'vendor.img')):
+            self.skipTest('requires pinned framework source and gnss01 images')
+        debugfs = os.environ.get('DEBUGFS', '/usr/local/opt/e2fsprogs/sbin/debugfs')
+        def read(part, path):
+            return subprocess.run([debugfs, '-R', 'cat '+path, root/(part+'.img')],
+                                  capture_output=True, check=True).stdout
+        hcb = read('vendor', '/etc/hdfconfig/hdf_default.hcb')
+        framework = (REF/SOURCE).read_text()
+        for feature in ('gnss', 'agnss', 'geofence'):
+            service = feature+'_interface_service'
+            self.assertIn(f'{feature.upper()}_SERVICE_NAME = "{service}"', framework)
+            proxy = read('system', f'/system/lib64/liblocation_{feature}_proxy_2.0.z.so')
+            self.assertIn(service.encode()+b'\0', proxy)
+            self.assertEqual(service.encode()+b'\0' in hcb, feature == 'gnss')
+
     def test_staged_session(self):
         if not (REF/SOURCE).is_file():
             self.skipTest('requires pinned gnss_ability.cpp')
@@ -52,6 +69,10 @@ class SessionTests(unittest.TestCase):
                 return staged[begin:staged.index(end, begin)]
             (root/'staged.inc').write_text(
                 method('constexpr int PANTHER_STOP_PENDING', 'constexpr uint32_t WAIT_MS') +
+                method('bool GnssAbility::CheckIfHdiConnected()', 'void GnssAbility::OnStart()') +
+                method('void GnssAbility::OnStop()', 'bool GnssAbility::Init()') +
+                method('bool GnssAbility::ConnectHdi()', 'bool GnssAbility::RemoveHdi()') +
+                method('bool GnssAbility::EnableGnss()', 'void GnssAbility::DisableGnss()') +
                 method('void GnssAbility::RequestRecord(', 'void GnssAbility::SendConnectHdiEvent') +
                 method('void GnssAbility::ReportGnssSessionStatus(', 'void GnssAbility::ReportCachedLocation') +
                 method('bool GnssAbility::IsGnssEnabled()', 'void GnssAbility::RestGnssWorkStatus') +

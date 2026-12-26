@@ -15,7 +15,7 @@ BASELINE = {**BASE,
             'super.img': '91bb7d90105f65c17ac84fa5828d67eb3b48e8065680564a0987e24d4a7baeff'}
 PATH = '/system/lib64/liblbsservice_gnss.z.so'
 STOCK = '9511eb00aec0d67dc9b216bc6131db7d0f883fe98761a87904b814fb423ec3a0'
-CANDIDATE = '4803ec76763ee5d784ff1fa1de1127e913fe829360b7ca3eba4bef140752d931'
+CANDIDATE = '888c26fb603ab94e43ae2be2f43474185d2595be8a9333c898fd4880731deae4'
 
 
 def compare(before, after):

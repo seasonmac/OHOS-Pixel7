@@ -296,3 +296,12 @@ gnss01 的定位框架收到接收机关闭回调后未更新运行标记。候�
 真机、gnss01 与构建服务器的 liblbsservice_gnss.z.so 哈希均为 9511eb00aec0d67dc9b216bc6131db7d0f883fe98761a87904b814fb423ec3a0。按[隔离构建说明](../../tools/gnss/framework/README.md)在两个独立目录完成编译链接，取回的候选库逐字节一致，动态导入、导出及依赖与原版一致。三项离线测试通过。记录见 out/trio2/gnss-framework 下的 stable1/remote.log 和 remote.log。
 
 out/trio2/gnss-session-super14/super.img SHA-256 为 56e997abbf907d65fd3cf677fec74473325211642814c39246f19ea50b0ff98f。相比 broker12 仅 system 分区的目标库内容变化，文件权限和标签保持不变。稀疏镜像回读和 SHA256SUMS 五项均通过。未刷入。待真机验证冷启动时代理就绪、到期后旧请求不自启、新订阅可启动、取消后恢复待机。室外搜星及首次有效定位仍待测。
+
+## 2026-12-26 独立 GNSS 的服务发现与候选镜像 17
+
+启动 37de4ab3，OpenHarmony 7.0.0.39，6.1.162。执行
+`bash tools/gnss/framework/discovery.sh "$serial"`，结果见 out/trio2/gnss-framework/discovery/discovery.log。UID/GID 1021 下 gps_supported=1，location_host 列出 gnss=1、agnss=0、geofence=0。默认代理成功读取 2.0，未模拟系统能力令牌或完整 SELinux 上下文，未请求位置。
+
+可选扩展缺失时原代码会在新增请求时重复发起连接和加载，并不直接阻止 EnableGnss。新版仅对 panther 调整就绪判断和预加载设备生命周期。按 tools/gnss/framework/README.md 复测。两次独立构建的候选库字节相同，与机上库的 477 项未定义动态符号一致。会话离线测试 4 项通过。
+
+out/trio2/gnss-standalone-super17/super.img SHA-256 为 a70c62540378eedade0bd272b0a7f8e8561c6be2fa8963614ac3be18d1e1bf6f。与 broker12 相比，系统文件仅 /system/lib64/liblbsservice_gnss.z.so 内容变化。五项 SHA256SUMS 校验通过，未刷写。下一步需在安全启动条件下验证框架首次订阅、停止和再次订阅。当前室内空星表不能验收独立冷启动定位。

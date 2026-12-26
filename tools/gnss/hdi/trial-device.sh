@@ -4,7 +4,7 @@ umask 077
 unset LD_PRELOAD LD_LIBRARY_PATH
 export PATH=/system/bin:/bin
 test "$#" = 1
-case "$1" in check|twice|interval) ;; *) exit 2 ;; esac
+case "$1" in check|twice|interval|expiry) ;; *) exit 2 ;; esac
 adapter=/vendor/lib64/vendorGnssAdapter.so
 service=/vendor/lib64/libgnss_interface_service_2.0.z.so
 boot=$(cat /proc/sys/kernel/random/boot_id)
@@ -111,7 +111,7 @@ done
 echo candidate_mapped=1
 ./gnss-hdi system-check
 idle
-if test "$1" = twice || test "$1" = interval; then
+if test "$1" = twice || test "$1" = interval || test "$1" = expiry; then
     ./arm >broker.log 2>&1 &
     listener=$!
     for i in 1 2 3 4 5; do
@@ -121,6 +121,8 @@ if test "$1" = twice || test "$1" = interval; then
     grep -qx receiver_broker=multi_armed broker.log
     for round in 1 2; do
         case "$1:$round" in
+            expiry:1) ./gnss-hdi system-expiry ;;
+            expiry:2) ./gnss-hdi system-short ;;
             interval:1) ./gnss-hdi system-interval ;;
             interval:2) ./gnss-hdi system-default ;;
             *) ./gnss-hdi system-session ;;

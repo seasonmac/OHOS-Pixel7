@@ -17,6 +17,23 @@ class BrokerImageTest(unittest.TestCase):
         self.before = {path: ('file', sha, *new[b.LIB][2:]) for path, sha in b.image.PAYLOAD.items()}
         self.after = {**self.before, **new}
 
+    def test_expiry_manifest(self):
+        root = Path(__file__).resolve().parents[3]/'out/trio2'
+        full = root/'receiver-broker11'
+        short = root/'receiver-broker11-8s'
+        if not full.exists() or not short.exists():
+            self.skipTest('needs private broker11 and test-limit packages')
+        hashes, deps = b.expected(full)
+        self.assertEqual(hashes[b.SERVICE], b.INTERVAL_SERVICE)
+        self.assertEqual(deps[b.SERVICE], b.STOCK_SERVICE)
+        self.assertIn(b.CFG, b.managed_overlay(hashes))
+        with self.assertRaisesRegex(ValueError, 'unrecognized'):
+            b.expected(short)
+        a, c = [(json.loads((path/'manifest.json').read_text())) for path in (full, short)]
+        self.assertEqual(a['external'], c['external'])
+        self.assertEqual(a['needed'], c['needed'])
+        self.assertEqual({k for k in a['members'] if a['members'][k] != c['members'][k]}, {'gps-client'})
+
     def test_install_scope(self):
         b.validate_base(self.before, {})
         b.compare(self.before, self.after, self.hashes)

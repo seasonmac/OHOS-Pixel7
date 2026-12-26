@@ -20,8 +20,9 @@ PATCHED_MANIFEST = '240d02775379ba6b7027326b02a3e5fdbe68d2f5887e034ccc80647e3102
 SUPERVISED_MANIFEST = '11893c25784dcb50f8056970d44bac1e5cef18d0339979c357d98229d70b6abe'
 INTERVAL_SERVICE = '2bc3c72a35b641ddb1985a44e622c30487a2cb22b4f2ca5bdbc1e188539902db'
 INTERVAL_MANIFEST = 'a9dc6e1850f760f845fceb81fdf69869951aa1f8461a4a8782ccacbd7710c0ed'
+EXPIRY_MANIFEST = 'a9a2de539be34c6f230c8ca3562f86e92f3f83d19e7b8205c8c723e4b4beb68b'
 MANIFESTS = {
-    INTERVAL_MANIFEST,
+    INTERVAL_MANIFEST, EXPIRY_MANIFEST,
     PATCHED_MANIFEST, SUPERVISED_MANIFEST,
     'a1e531f3fc9f85aaaa699d6ade6b1d432233e1402607a556b920e94e44b41ee5',  # broker02
     'e0fbc69a5eb7f307d199d6e9207af8b4effdc13c407d0490265f8fcc223bac4b',  # broker03
@@ -43,13 +44,20 @@ def expected(package):
     sha = image.digest(manifest)
     require(sha in MANIFESTS, 'unrecognized receiver package')
     service = None
-    if sha == INTERVAL_MANIFEST:
+    if sha in (INTERVAL_MANIFEST, EXPIRY_MANIFEST):
         service = INTERVAL_SERVICE
     elif sha in (PATCHED_MANIFEST, SUPERVISED_MANIFEST):
         service = PATCHED_SERVICE
+    return parse_manifest(manifest, sha, service)
+
+
+def parse_manifest(manifest, sha, service):
+    import hashlib
+    raw = manifest.read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == sha, 'receiver manifest changed')
     hashes = {DIR+'/SHA256SUMS': sha}
     dependencies = {}
-    for row in manifest.read_text().splitlines():
+    for row in raw.decode().splitlines():
         sha, name = row.split()
         path = name if name.startswith('/') else DIR+'/'+name
         if path in FILES or path == LIB:
@@ -65,7 +73,7 @@ def expected(package):
 
 
 def managed_overlay(hashes):
-    require(hashes[DIR+'/SHA256SUMS'] in (SUPERVISED_MANIFEST, INTERVAL_MANIFEST),
+    require(hashes[DIR+'/SHA256SUMS'] in (SUPERVISED_MANIFEST, INTERVAL_MANIFEST, EXPIRY_MANIFEST),
             'managed mode needs supervised broker')
     return {**hashes, CFG: image.digest(CFG_SOURCE)}
 

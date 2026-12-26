@@ -5,7 +5,7 @@ export LC_ALL=C
 serial=${1:?USB serial}
 out=${2:?broker package directory}
 mode=${3:-check}
-[[ $mode == check || $mode == twice || $mode == interval || $mode == caps ]]
+[[ $mode == check || $mode == twice || $mode == interval || $mode == caps || $mode == expiry ]]
 src=tools/gnss/hdi
 sdk=${OHOS_NATIVE_HOME:-"$HOME/Library/OpenHarmony/Sdk/23/native"}
 pkg=$out/vendor/bin/panther_gnss
@@ -19,7 +19,13 @@ from tools.gnss.hdi import broker_image as b
 from pathlib import Path
 import sys
 package = Path(sys.argv[1])
-hashes, _ = b.expected(package)
+if sys.argv[2] == 'expiry':
+    # The shortened timer is valid only here, never in a managed image.
+    manifest = package/b.DIR[1:]/'SHA256SUMS'
+    test_sha = '08d58f2e46b8afce63d0667791a15d8a667ecb24ca73f6665c0f9297930801fe'
+    hashes, _ = b.parse_manifest(manifest, test_sha, b.INTERVAL_SERVICE)
+else:
+    hashes, _ = b.expected(package)
 b.require(hashes.get(b.SERVICE) in (b.PATCHED_SERVICE, b.INTERVAL_SERVICE), 'patched package required')
 if sys.argv[2] == 'interval':
     b.require(hashes.get(b.SERVICE) == b.INTERVAL_SERVICE, 'interval-aware package required')
@@ -70,11 +76,17 @@ echo trial_exit=\$rc" |tee "$log"
 for line in 'candidate_mapped=1' 'system_trial=1' 'system_restored=1' 'trial_exit=0' 'binder_config=0 disable=0'; do
     grep -Fxq "$line" "$log"
 done
-if [[ $mode == twice || $mode == interval ]]; then
+if [[ $mode == twice || $mode == interval || $mode == expiry ]]; then
     test "$(grep -c '^system_round=' "$log")" = 2
     test "$(grep -c '^unexpected_callback_uid=0$' "$log")" = 2
     test "$(grep -cx RESTORED "$log")" = 2
 fi
 if [[ $mode == interval ]]; then
     test "$(grep '^receiver_interval_ms=' "$log")" = $'receiver_interval_ms=2000\nreceiver_interval_ms=1000'
+fi
+if [[ $mode == expiry ]]; then
+    grep -Eq '^before_stop_seconds=15 statuses=30 reports=[1-9][0-9]*$' "$log"
+    grep -Eq '^before_stop_seconds=4 statuses=10 reports=[1-9][0-9]*$' "$log"
+    test "$(grep -cx client_exit=0 "$log")" = 2
+    test "$(grep -cx STOPPED "$log")" = 2
 fi

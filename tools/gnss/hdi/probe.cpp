@@ -127,7 +127,9 @@ int main(int argc, char **argv)
     }
     bool interval = !strcmp(argv[1], "system-interval");
     bool defaults = !strcmp(argv[1], "system-default");
-    if (interval || defaults || !strcmp(argv[1], "system-check") || !strcmp(argv[1], "system-session")) {
+    bool expiry = !strcmp(argv[1], "system-expiry");
+    bool shortSession = !strcmp(argv[1], "system-short");
+    if (expiry || shortSession || interval || defaults || !strcmp(argv[1], "system-check") || !strcmp(argv[1], "system-session")) {
         alarm(65);
         if (setgroups(0, nullptr) || setgid(1000) || setuid(1000)) return 46;
         auto api = IGnssInterface::Get(std::string("gnss_interface_service"), false);
@@ -137,7 +139,8 @@ int main(int argc, char **argv)
         GN::GnssConfigPara cfg {};
         cfg.gnssBasic.minInterval = interval ? 2000 : 1000;
         cfg.gnssBasic.gnssMode = GN::GNSS_WORKING_MODE_STANDALONE;
-        return runClient(object, cfg, !strcmp(argv[1], "system-check"), false, false, defaults);
+        return runClient(object, cfg, !strcmp(argv[1], "system-check"), false, false, defaults,
+            expiry ? 15 : shortSession ? 4 : 8);
     }
     if (!strcmp(argv[1], "hold")) {
         alarm(45);

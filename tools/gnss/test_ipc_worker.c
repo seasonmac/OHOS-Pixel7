@@ -1,5 +1,31 @@
 // Host test only. Drive the real CP2A callback table with status headers
 // and zero-length lists. No sensor, coordinates or satellite entries.
+#define _GNU_SOURCE
+#include <poll.h>
+#include <assert.h>
+#include <errno.h>
+#include <unistd.h>
+
+// Control the timeout boundary without waiting for, or extending, the
+// authorized window. The first interrupted wait must use up its own time.
+static int gate = -1, firstTimeout;
+static int waitTest(struct pollfd *fds, nfds_t count, int timeout)
+{
+    if (gate < 0) return poll(fds, count, timeout);
+    if (!firstTimeout) {
+        firstTimeout = timeout;
+        assert(timeout > 0 && timeout <= 60000);
+        usleep(10000);
+        errno = EINTR;
+        return -1;
+    }
+    assert(timeout < firstTimeout);
+    char go;
+    assert(read(gate, &go, 1) == 1);
+    return 0;
+}
+void expireClient(int fd) { gate = fd; }
+#define poll waitTest
 #define main gps_client_main
 #include "gps_client.c"
 #undef main

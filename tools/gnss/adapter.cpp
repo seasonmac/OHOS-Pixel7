@@ -120,15 +120,32 @@ void *receive(void *)
 {
     inReader = true;
     bool acknowledged = false;
+#ifdef GNSS_BROKER
+    bool expired = false;
+#endif
     for (;;) {
         Packet p {};
         ssize_t n = recv(channel, &p, sizeof(p), MSG_TRUNC);
         if (n < 0 && errno == EINTR) continue;
         if (n < (ssize_t)sizeof(Header) || n > (ssize_t)sizeof(p)) break;
+#ifdef GNSS_BROKER
+        // The client can report expiry only after HAL stop and cleanup.
+        // It does not own the outer recovery: still require broker STOPPED.
+        if (expired && p.h.kind != STOPPED) break;
+        if (p.h.kind == LIMIT_REACHED) {
+            if (n != sizeof(Header) || p.h.value || !ready) break;
+            expired = true;
+            continue;
+        }
+#endif
         if (n == sizeof(Header) && p.h.value == 0 && (p.h.kind == READY || p.h.kind == STOPPED)) {
             Guard guard(&state);
             if (p.h.kind == READY && !ready) ready = true;
-            else if (p.h.kind == STOPPED && ready && stopping) { acknowledged = true; break; }
+            else if (p.h.kind == STOPPED && ready && (stopping
+#ifdef GNSS_BROKER
+                || expired
+#endif
+                )) { acknowledged = true; break; }
             else break;
             pthread_cond_broadcast(&changed);
         } else if (!dispatch(p, n)) break;
@@ -219,7 +236,7 @@ bool waitEvent(bool starting)
 int finish()
 {
     if (worker <= 0) return 0;
-    bool sent = false;
+
     {
         Guard guard(&state);
         if (channel >= 0) {
@@ -228,10 +245,16 @@ int finish()
             do {
                 n = send(channel, &stop, sizeof(stop), MSG_NOSIGNAL | MSG_DONTWAIT);
             } while (n < 0 && errno == EINTR);
-            sent = stopping = n == sizeof(stop);
+            stopping = n == sizeof(stop);
         }
     }
-    bool ok = sent && waitEvent(false);
+#ifdef GNSS_BROKER
+    // At the limit the peer may have closed with both acknowledgements
+    // queued. Let the reader drain them even if STOP raced with that close.
+    bool ok = waitEvent(false);
+#else
+    bool ok = stopping && waitEvent(false);
+#endif
     if (!ok) {
         Guard guard(&state);
         if (channel >= 0) shutdown(channel, SHUT_RDWR);

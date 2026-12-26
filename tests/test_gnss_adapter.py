@@ -39,10 +39,10 @@ int main(void)
     check_control(pair[1], READY, 0);
     Header h = {READY, 0};
     assert(send(pair[1], &h, sizeof(h), 0) == sizeof(h));
-    assert(!awaitStop());
+    assert(!awaitStop(ms()));
     h = (Header){STOP, 0};
     assert(send(pair[1], &h, sizeof(h), 0) == sizeof(h));
-    assert(awaitStop());
+    assert(awaitStop(ms()));
     control(STOPPED, 0);
     check_control(pair[1], STOPPED, 0);
     assert(!channelFailed);

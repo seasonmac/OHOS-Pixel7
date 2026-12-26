@@ -47,7 +47,7 @@ struct SessionCallbacks final : GN::IGnssCallback {
     int32_t ReportGnssNiNotification(const GN::GnssNiNotificationRequest &) override { return -1; }
 };
 
-static int runClient(const sptr<OHOS::IRemoteObject> &, const GN::GnssConfigPara &, bool, bool = false, bool = false, bool = false);
+static int runClient(const sptr<OHOS::IRemoteObject> &, const GN::GnssConfigPara &, bool, bool = false, bool = false, bool = false, unsigned = 8);
 
 static int session(const sptr<IGnssInterface> &api, const GN::GnssConfigPara &cfg, bool serve)
 {
@@ -68,7 +68,7 @@ static int session(const sptr<IGnssInterface> &api, const GN::GnssConfigPara &cf
     return runClient(stub, cfg, false);
 }
 
-static int runClient(const sptr<OHOS::IRemoteObject> &stub, const GN::GnssConfigPara &cfg, bool dry, bool die, bool hold, bool skipConfig)
+static int runClient(const sptr<OHOS::IRemoteObject> &stub, const GN::GnssConfigPara &cfg, bool dry, bool die, bool hold, bool skipConfig, unsigned waitSeconds)
 {
     using Proxy = GN::GnssInterfaceProxy;
     sptr<SessionCallbacks> cb = new SessionCallbacks;
@@ -96,7 +96,14 @@ static int runClient(const sptr<OHOS::IRemoteObject> &stub, const GN::GnssConfig
         // No explicit Stop, Disable, remote-object destruction, or atexit.
         _exit(cb->statuses == 10 && cb->reports && !cb->unexpected ? 0 : 45);
     }
-    if (!start) sleep(8);
+    if (!start) {
+        auto deadline = monotonicMs() + waitSeconds * 1000;
+        while (monotonicMs() < deadline) usleep(10000);
+        if (waitSeconds != 8) {
+            printf("before_stop_seconds=%u statuses=%u reports=%u\n",
+                waitSeconds, cb->statuses.load(), cb->reports.load());
+        }
+    }
     before = monotonicMs();
     int stop = start ? -1 : Proxy::StopGnss_(GN::GNSS_START_TYPE_NORMAL, stub);
     printf("stop_ms=%lld\n", monotonicMs() - before);

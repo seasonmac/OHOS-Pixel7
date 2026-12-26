@@ -85,6 +85,8 @@ SERVICE_SHA = '2bc3c72a35b641ddb1985a44e622c30487a2cb22b4f2ca5bdbc1e188539902db'
 
 
 def build(inputs, vendor, out, broker=False, patched_service=False):
+    if not broker and os.getenv('GNSS_BROKER_TEST_SECONDS', '60') != '60':
+        raise ValueError('short test limit requires --broker')
     if patched_service and (not broker or os.getenv('GNSS_BROKER_MODE') != 'multi'):
         raise ValueError('patched service requires --broker and GNSS_BROKER_MODE=multi')
     if out.exists():

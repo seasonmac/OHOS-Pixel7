@@ -263,3 +263,18 @@ out/trio2/gnss-broker-super10 五个镜像校验通过，vendor.img SHA256 aa6cc
 ## gnss01 定位事件钩子
 
 [只读镜像核查](../../tools/gnss/framework/README.md)确认框架把位置字符串传入阶段 15。固定的 gnss01 system 和 vendor 镜像中未发现该钩子的注册者。未检查运行时扩展及其他日志路径，不能据此断言系统无位置记录。本轮未开启系统定位，未申请应用定位权限。
+
+## 37de4ab3 broker11 到期与显式重新启动
+
+OHOS 7.0.0.39、6.1.162。原实现将到期与传输失败都映射成 22。新客户端在 HAL 已清理时发送到期标记，适配器仍需收到外层恢复成功的 STOPPED 才接受延迟的停止请求。到期不会自动续期。按[接收机包说明](../../tools/gnss/receiver-package.md)通过系统 location_host 临时验证。
+
+| 包与轮次 | 启动 ms | 停止 ms | 空星表 | 有效位置 |
+|---|---:|---:|---:|---:|
+| 八秒测试包，启动后第 15 秒调用 Stop | 7052 | 3 | 7 | 0 |
+| 八秒测试包，重开后第 4 秒主动停止 | 7009 | 3415 | 3 | 0 |
+| 正式包，请求 2000 ms | 7059 | 3456 | 7 | 0 |
+| 正式包，恢复默认 1000 ms | 6978 | 3464 | 7 | 0 |
+
+out/trio2/expiry11.log 中系统宿主 19264 和代理 19288 两轮复用。第一轮在发出 Stop 前已收到完整状态 3、1、2、4，第二轮发出 Stop 前仅有 3、1。四轮 Stop 和 Disable 均返回 0。out/trio2/interval11.log 中正式包两轮使用宿主 19808、代理 19832。复原后宿主 20325，两个系统库与 gnss01 摘要一致，bcm47765 引用和 nstandby 均为 0。未打开系统定位。正式包只做短时复测，未实测完整 60 秒到期。
+
+out/trio2/gnss-broker-super11 五个镜像校验通过。vendor.img SHA256 de8233e8cc8dce171e78cdec60d3bab140f38e717ee36be8375926c9de2ccf0d，super.img SHA256 02e2d8bce7082f06b45a7799633ad01fa19fb3425d6a9e9f731f18db14c0ad9b。未刷写或验证系统重启后监听。

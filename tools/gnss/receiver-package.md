@@ -105,17 +105,29 @@ bash tools/gnss/hdi/trial.sh "$serial" "$d" twice
 
 脚本要求唯一指定的 USB panther、匹配的原厂库和配置、空闲接收机。通过目标挂载空间和进程映射核对库，结束后恢复原宿主配置并复查待机。若未出现 system_restored=1，先检查宿主与挂载状态并保留打印的 trial_dir。详见[真机记录](../../docs/validation/gnss.md)。
 
-## broker10 可选开机监听
+## broker11 可选开机监听
 
 ```sh
-d=out/trio2/receiver-broker10
+d=out/trio2/receiver-broker11
 GNSS_BROKER_MODE=multi python3 -B tools/gnss/package_receiver.py --broker --patched-service out/cp2a ../out/rcp01/candidate/vendor.img "$d"
-python3 -B tools/gnss/hdi/broker_super.py --managed out/trio2/gnss01 ../out/jsvm01/rollback/lp.bin "$d" out/trio2/gnss-broker-super10
-(cd out/trio2/gnss-broker-super10 && LC_ALL=C shasum -a256 -c SHA256SUMS)
+python3 -B tools/gnss/hdi/broker_super.py --managed out/trio2/gnss01 ../out/jsvm01/rollback/lp.bin "$d" out/trio2/gnss-broker-super11
+(cd out/trio2/gnss-broker-super11 && LC_ALL=C shasum -a256 -c SHA256SUMS)
 ```
 
-默认仍为手动启动。--managed 接受 broker07 和 broker10 清单，增加 vendor/etc/init/panther_gnss.cfg，开机完成后启动一次 broker --multi。监听进程以 root 运行，隔离挂载和网络需要 SYS_ADMIN，访问 power_host 持有的唤醒锁节点及申请唤醒锁使用 DAC_OVERRIDE 和 BLOCK_SUSPEND。等待请求时阻塞，收到经校验的 location_host 请求后才启动接收机。客户端上限 60 秒，外层进程组看门狗 105 秒，清理检查失败时退出。此配置尚未刷写，init 权限、自动启动、空闲待机和重启后的双轮启停需另行验证。手动临时挂载复测沿用 broker06 的 trial.sh。
+默认仍为手动启动。--managed 接受 broker07、10 和 11 清单，增加 vendor/etc/init/panther_gnss.cfg，开机完成后启动一次 broker --multi。监听进程以 root 运行，隔离挂载和网络需要 SYS_ADMIN，访问 power_host 持有的唤醒锁节点及申请唤醒锁使用 DAC_OVERRIDE 和 BLOCK_SUSPEND。等待请求时阻塞，收到经校验的 location_host 请求后才启动接收机。客户端上限 60 秒，外层进程组看门狗 105 秒，清理检查失败时退出。此配置尚未刷写，init 权限、自动启动、空闲待机和重启后的双轮启停需另行验证。手动临时挂载复测沿用 broker06 的 trial.sh。
 
 在 gnss01 上执行 `bash tools/gnss/hdi/trial.sh "$serial" "$d" caps`，在私有子进程中限制能力集，对照旧版与修正后的权限。此模式不重启系统服务，不请求定位。twice 模式也将代理限制到上述三项能力，从根目录启动，仍会重启 location_host 和短时启用接收机。
 
-当前 --patched-service 会依次应用 gnss-death.patch 和 interval.patch。broker06、07 对应历史产物，新的构建请用 broker10 目录。在 gnss01 上执行 `bash tools/gnss/hdi/trial.sh "$serial" "$d" interval`，将临时重启 location_host 并短时启用接收机两轮。第一轮请求 2000 ms，Stop 和 Disable 后第二轮只 Enable 和 Start，检查代理实际收到的两个值。代理日志不记录坐标，间隔参数不代表实际位置回调频率。
+当前 --patched-service 会依次应用 gnss-death.patch 和 interval.patch。broker06、07 对应历史产物，新的构建请用 broker11 目录。在 gnss01 上执行 `bash tools/gnss/hdi/trial.sh "$serial" "$d" interval`，将临时重启 location_host 并短时启用接收机两轮。第一轮请求 2000 ms，Stop 和 Disable 后第二轮只 Enable 和 Start，检查代理实际收到的两个值。代理日志不记录坐标，间隔参数不代表实际位置回调频率。
+
+## 限时结束和重开验证
+
+正式版本保持 60 秒上限。到期后 HAL 清理与外层恢复均成功才确认正常结束。重复收到到期标记、未收到恢复确认或进程异常仍视为错误。下一轮需要显式发起 Start。下面的缩短时间版本仅用于真机测试，expiry 模式只接受指定的 8 秒版本清单，镜像构建拒绝该清单。会临时重启定位宿主，两轮短时访问接收机。
+
+```sh
+d=out/trio2/receiver-broker11-8s
+GNSS_BROKER_TEST_SECONDS=8 GNSS_BROKER_MODE=multi python3 -B tools/gnss/package_receiver.py --broker --patched-service out/cp2a ../out/rcp01/candidate/vendor.img "$d"
+bash tools/gnss/hdi/trial.sh "$serial" "$d" expiry
+```
+
+第一轮等 15 秒再发出 Stop，此时应已收到关闭状态。第二轮显式重开，4 秒后主动停止。核对同一宿主和代理、两次 client_exit=0、STOPPED、RESTORED 和最终 system_restored=1。仅 gps-client 采用 8 秒测试时限，正式与测试包的适配库相同。

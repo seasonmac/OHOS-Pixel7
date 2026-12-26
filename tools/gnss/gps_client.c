@@ -199,13 +199,13 @@ static int session(const Api *api, Extension send, unsigned seconds)
     }
     rc = api->start();
     dprintf(output, "start=%d\n", rc);
-    bool requested = false;
+    enum StopReason reason = TRANSPORT_FAILED;
     if (!rc && ipc) {
         pthread_mutex_lock(&lock);
         const bool ready = !s.bad && !channelFailed;
         if (ready) control(READY, 0);
         pthread_mutex_unlock(&lock);
-        if (ready && !channelFailed) requested = awaitStop();
+        if (ready && !channelFailed) reason = awaitStop(s.start);
     } else if (!rc) sleep(seconds);
     pthread_mutex_lock(&lock);
     s.active = false;
@@ -225,8 +225,10 @@ static int session(const Api *api, Extension send, unsigned seconds)
     if (ipc) {
         // No STOP is expected after a failed start or a rejected callback.
         // Preserve those errors rather than overwriting them with a timeout.
-        if (!result || result == 18 || result == 19)
-            result = requested && !channelFailed ? 0 : 22; // IPC transport only
+        if (!result || result == 18 || result == 19) {
+            if (reason == BROKER_LIMIT) control(LIMIT_REACHED, 0);
+            result = reason != TRANSPORT_FAILED && !channelFailed ? 0 : 22; // IPC transport only
+        }
         if (!result && !broker) control(STOPPED, 0);
     }
     pthread_mutex_unlock(&lock);

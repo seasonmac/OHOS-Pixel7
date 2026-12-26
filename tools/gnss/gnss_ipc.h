@@ -4,7 +4,7 @@
 
 // Single private inherited SOCK_SEQPACKET, never a filesystem socket.
 // Packets contain only the fields consumed by the HDI adapter.
-enum { WORKER_FD = 3, READY = 1, STATUS, STOP, STOPPED, ERROR_REPORT, FIX, SATELLITES };
+enum { WORKER_FD = 3, READY = 1, STATUS, STOP, STOPPED, ERROR_REPORT, FIX, SATELLITES, LIMIT_REACHED };
 typedef struct { uint32_t kind, value; } Header;
 typedef struct {
     Header h;

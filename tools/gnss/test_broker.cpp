@@ -46,19 +46,31 @@ static int testConnect(int, sockaddr *addr, socklen_t len)
 static int events[6], count;
 extern "C" int exerciseClient(int error, int report);
 
-static void sessionTest(bool recovery)
+extern "C" void expireClient(int gate);
+enum Expiry { NONE, AFTER, RACING, FAILED, DISABLE };
+
+static void sessionTest(bool recovery, Expiry expiry = NONE)
 {
-    int pair[2], report[2];
+    int pair[2], report[2], gate[2];
+    assert(!pipe(gate));
     assert(!socketpair(AF_UNIX, SOCK_DGRAM, 0, pair) && !pipe(report));
     client = pair[0];
     pid_t pid = fork();
     assert(pid >= 0);
     if (!pid) {
         close(pair[0]);
+        close(gate[1]);
+        if (expiry != NONE) expireClient(dup(gate[0]));
         close(report[0]);
         assert(readStart(pair[1]) == 1000);
         assert(dup2(pair[1], WORKER_FD) == WORKER_FD);
         assert(!exerciseClient(-1, report[1]));
+        if (expiry == RACING) {
+            // An explicit STOP overlaps expiry, before recovery completes.
+            Header h {};
+            assert(recv(pair[1], &h, sizeof(h), 0) == sizeof(h));
+            assert(h.kind == STOP && !h.value);
+        }
         // HDI must not accept the HAL's cleanup alone if daemon recovery failed.
         Header result {recovery ? STOPPED : ERROR_REPORT, 0};
         assert(send(pair[1], &result, sizeof(result), 0) == sizeof(result));
@@ -68,7 +80,20 @@ static void sessionTest(bool recovery)
     close(report[1]);
     assert(!start(1));
     assert(start(1) == -EBUSY);
-    assert(stop(1) == (recovery ? 0 : -EIO));
+    close(gate[0]);
+    if (expiry != NONE) {
+        int before = attempts;
+        assert(write(gate[1], "x", 1) == 1);
+        if (expiry != RACING) {
+            Guard guard(&state);
+            while (!done) assert(!testWait(&changed, &state, nullptr));
+            assert(stopped == recovery && channel == -1);
+            assert(attempts == before);
+        }
+    }
+    close(gate[1]);
+    int rc = expiry == DISABLE ? disable() : stop(1);
+    assert(rc == (recovery ? 0 : -EIO));
     assert(!stop(1));
     int exitCode, result;
     assert(waitpid(pid, &exitCode, 0) == pid && exitCode == 0);
@@ -116,5 +141,15 @@ int main()
     authenticated = true;
     sessionTest(false);
     sessionTest(true);
-    assert(!disable() && attempts == 3);
+    assert(attempts == 3);
+    for (int i = 0; i < 4; ++i) {
+        sessionTest(true, AFTER);
+        sessionTest(true, RACING);
+        sessionTest(false, FAILED);
+        sessionTest(true, DISABLE);
+        assert(start(1) == -EINVAL);
+        assert(!enable(&callbacks));
+        sessionTest(true);
+    }
+    assert(!disable() && attempts == 23);
 }

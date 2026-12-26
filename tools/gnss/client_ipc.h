@@ -69,16 +69,32 @@ static bool publishSatellites(const void *p, unsigned count, bool legacy)
     return true;
 }
 
-static bool awaitStop(void)
+// Only the broker owns the recovery acknowledgement. A clean deadline
+// is distinct from transport loss, cancellation or a failed HAL stop.
+enum StopReason { TRANSPORT_FAILED, REQUESTED_STOP, BROKER_LIMIT };
+#ifdef GNSS_TEST_LIMIT_8S
+enum { BROKER_LIMIT_MS = 8000 };
+#else
+enum { BROKER_LIMIT_MS = 60000 };
+#endif
+static int64_t ms(void);
+static enum StopReason awaitStop(int64_t started)
 {
     Header h;
     struct pollfd fd = {WORKER_FD, POLLIN, 0};
-    int rc;
-    do { rc = poll(&fd, 1, broker ? 60000 : 65000); } while (rc < 0 && errno == EINTR);
-    if (rc <= 0 || !(fd.revents & POLLIN)) return false;
+    const int64_t deadline = broker ? started + BROKER_LIMIT_MS : ms() + 65000;
+    for (;;) {
+        // An interrupted poll must not restart the authorization window.
+        int64_t remaining = deadline - ms();
+        int rc = poll(&fd, 1, remaining > 0 ? (int)remaining : 0);
+        if (!rc) return broker ? BROKER_LIMIT : TRANSPORT_FAILED;
+        if (rc < 0 && errno == EINTR && remaining > 0) continue;
+        if (rc < 0 || fd.revents != POLLIN) return TRANSPORT_FAILED;
+        break;
+    }
     ssize_t n;
     do {
         n = recv(WORKER_FD, &h, sizeof(h), MSG_TRUNC | MSG_DONTWAIT);
     } while (n < 0 && errno == EINTR);
-    return n == sizeof(h) && h.kind == STOP && h.value == 0;
+    return n == sizeof(h) && h.kind == STOP && h.value == 0 ? REQUESTED_STOP : TRANSPORT_FAILED;
 }

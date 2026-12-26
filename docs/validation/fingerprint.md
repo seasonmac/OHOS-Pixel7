@@ -58,7 +58,7 @@ out/p1-trio/peripherals-hap.log 中三个独立进程均返回 fingerprint=error
 
 ## 触摸输入路径
 
-仓库基线 pantah-stock 的 gs201-panther-common.dtsi:20 引入 gs201-ravenclaw-fingerprint.dtsi:31 的 fps_touch_handler。private/google-modules/fingerprint/goodix/fps_touch_handler/fps_touch_handler.c:115、253、863 确认平台驱动在 probe 时创建字符设备并注册 input handler。仅匹配支持 EV_ABS 且 uniq 前 18 字节为 google_touchscreen 的输入设备，绑定名为 fth_touch。该驱动接收多点触摸事件，用户态需配置 V6 触摸区域。它与 goodixfp 的传感器中断通道分开。
+仓库基线 pantah-stock 的 gs201-panther-common.dtsi:20 引入 gs201-ravenclaw-fingerprint.dtsi:31 的 fps_touch_handler。private/google-modules/fingerprint/goodix/fps_touch_handler/fps_touch_handler.c:115、253、863 确认平台驱动在 probe 时创建字符设备并注册 input handler。仅匹配支持 EV_ABS 且 uniq 前 18 字节为 google_touchscreen 的输入设备，绑定名为 fth_touch。该驱动接收多点触摸事件，旧源码采用 V6 触摸区域，当前真机模块使用 V7。它与 goodixfp 的传感器中断通道分开。
 
 从仓库根目录只读复查。脚本仅检查路径、设备树和输入设备元数据，不打开字符设备，不读取事件，不输出设备唯一标识。
 
@@ -339,3 +339,7 @@ OHOS 7.0.0.39、6.1.162。[构建与复测](../../tools/fingerprint/availability
 ### CP3A 传感器状态
 
 Goodix init 探针现在核对版本、传感器类型、对象以及线程和 UI 标志，限定在已核验的 CP3A 二进制。见[读取范围](../../tools/fingerprint/contract/README.md)。40 项离线测试通过。新增断言尚未上机，旧版 HAL 初始化成功不能证明这些断言通过。
+
+### 触摸处理器 V7 真机查询
+
+gnss01 启动 37de4ab3，屏幕关闭。按[原厂触摸参数核验](../../tools/fingerprint/touch/README.md)执行 `bash tools/fingerprint/touch/run.sh "$serial" out/trio2/fp-fth01`，109 号查询成功，返回 7，引用计数恢复为 0，局部高亮保持关闭。见 out/trio2/fp-fth01/live.log 和 paths.log。按下区域 (440,1613) 到 (640,1813) 和抬起区域 (340,1513) 到 (740,1913) 来自离线推导，见 out/trio2/fp-fth02/profile.json。未写入配置，未读取触摸事件或启动认证。

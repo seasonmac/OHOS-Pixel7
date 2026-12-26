@@ -22,7 +22,7 @@ struct HwlEntry {
 };
 static_assert(sizeof(HwlEntry) == 32 && offsetof(HwlEntry, data) == 24);
 
-static int characteristics(void *metadata, unsigned id, void *utils)
+static int characteristics(void *metadata, unsigned id, void *utils, unsigned *partialCount)
 {
     using Get = int (*)(const void *, uint32_t, HwlEntry *);
     using Count = size_t (*)(const void *);
@@ -31,6 +31,15 @@ static int characteristics(void *metadata, unsigned id, void *utils)
     auto count = reinterpret_cast<Count>(dlsym(utils,
         "_ZNK7android17google_camera_hal17HalCameraMetadata13GetEntryCountEv"));
     if (!get || !count) return 33;
+#ifdef HWL_KIT_STREAM
+    HwlEntry parts{};
+    if (get(metadata, ACAMERA_REQUEST_PARTIAL_RESULT_COUNT, &parts) || parts.type != 1 ||
+        parts.count != 1 || !parts.data.ints || *parts.data.ints < 1 || *parts.data.ints > 32) return 34;
+    *partialCount = static_cast<unsigned>(*parts.data.ints);
+    std::fprintf(stderr, "hwl partial_count id=%u count=%u\n", id, *partialCount);
+#else
+    (void)partialCount;
+#endif
     HwlEntry facing{}, angle{}, active{}, streams{};
     int a = get(metadata, ACAMERA_LENS_FACING, &facing);
     int b = get(metadata, ACAMERA_SENSOR_ORIENTATION, &angle);
@@ -143,7 +152,8 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
         void *metadata = nullptr;
         rc = get(device, &metadata);
         std::fprintf(stderr, "hwl characteristics id=%u rc=%d valid=%d\n", id, rc, metadata != nullptr);
-        int result = rc || !metadata ? 36 : characteristics(metadata, id, hal);
+        unsigned partialCount = 0;
+        int result = rc || !metadata ? 36 : characteristics(metadata, id, hal, &partialCount);
         if (metadata) destroy_metadata(metadata);
 #ifdef HWL_SESSION
         if (!result) {
@@ -160,6 +170,7 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
                 uint32_t limit = 0;
 #ifdef HWL_PREVIEW
                 PreviewRequest preview;
+                preview.partialCount = partialCount;
                 result = configure(hal, session, id, &limit, &preview);
 #else
                 result = configure(hal, session, id, &limit);

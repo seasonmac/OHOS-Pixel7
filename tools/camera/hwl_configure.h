@@ -40,6 +40,7 @@ static_assert(sizeof(PixelHalStream) == 80 && offsetof(PixelHalStream, max_buffe
 #ifdef HWL_PREVIEW
 #include "bridge/preview.h"
 struct PreviewRequest {
+    unsigned partialCount = 0;
     using Capture = int (*)(void *, void *, unsigned, uint64_t, bool, unsigned, int, uint64_t *);
     Capture capture = nullptr;
     uint64_t usage = 0;
@@ -76,7 +77,14 @@ static int configure(void *hal, void *session, unsigned camera, uint32_t *limit 
     auto frame = reinterpret_cast<Frame>(dlsym(plugin, "camera_frame"));
     if (!attach || !frame) return 73;
 #endif
+#ifdef HWL_KIT_STREAM
+    using StreamAttach = int (*)(void *, void *, unsigned);
+    auto streamAttach = reinterpret_cast<StreamAttach>(dlsym(plugin, "camera_stream_callbacks"));
+    if (!streamAttach) return 73;
+    int status = streamAttach(hal, session, request->partialCount);
+#else
     int status = attach(hal, session);
+#endif
     if (status) return status;
 #endif
     PixelStream stream{};

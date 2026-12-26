@@ -81,6 +81,15 @@ struct State {
     std::mutex captureMutex, callbackMutex;
     nv12::Sequence sequence;
     uint32_t current = 0;
+    uint32_t partialCount = 0, partial = 0;
+    std::atomic<unsigned> phase{0};
+
+    void fail(const char *source, unsigned frame, unsigned detail) {
+        if (!error.exchange(true)) {
+            std::fprintf(stderr, "hwl callback_failure source=%s frame=%u current=%u phase=%u partial=%u/%u detail=%u\n",
+                         source, frame, current, phase.load(), partial, partialCount, detail);
+        }
+    }
     std::atomic<bool> error{false}, ready{false};
     std::atomic<unsigned> output{0};
     std::atomic<unsigned> available{0}, issued{0};
@@ -100,6 +109,8 @@ struct State {
         std::lock_guard<std::mutex> guard(callbackMutex);
         if (current || error) return false;
         current = frame;
+        partial = 0;
+        phase = 1;
         ready = false;
         output = 0;
         timestamp = 0;
@@ -112,7 +123,7 @@ struct State {
     void awaitOutput(const panther::Deadline &frameBudget) {
         std::unique_lock<std::mutex> guard(callbackMutex);
         changed.wait_for(guard, std::chrono::milliseconds(std::min(2500, frameBudget.Remaining())),
-            [&] { return error || (timestamp && ready); });
+            [&] { return error || (timestamp && ready && (!partialCount || partial == partialCount)); });
     }
 
     bool drain(const panther::Deadline &frameBudget, unsigned &mask) {
@@ -121,7 +132,7 @@ struct State {
             std::unique_lock<std::mutex> guard(callbackMutex);
             available = 0;
             changed.wait_for(guard, std::chrono::milliseconds(deadline.Remaining()),
-                [&] { return error || returns.Complete(issued); });
+                [&] { return returns.Complete(issued); });
             current = 0; // Freeze the return set before waiting outside the lock.
             mask = returns.Mask();
         }
@@ -138,13 +149,17 @@ struct State {
     void returned(const Result *result) {
         std::lock_guard<std::mutex> guard(callbackMutex);
         if (!result || !current || result->frame != current) {
-            error = true;
+            fail("result", result ? result->frame : 0, result ? result->partial : 0);
             changed.notify_all();
             return;
         }
+        if (partialCount && result->settings) {
+            if (!result->partial || result->partial > partialCount) fail("partial", result->frame, result->partial);
+            else partial = std::max(partial, result->partial);
+        }
         for (const auto &out : result->outputs) {
             if (!reclaim(out) || out.status || output.exchange(static_cast<unsigned>(out.id))) {
-                error = true;
+                fail("output", result->frame, out.status);
             } else {
                 ready = true;
             }
@@ -154,7 +169,7 @@ struct State {
     void notified(const Notice &n) {
         std::lock_guard<std::mutex> guard(callbackMutex);
         if (n.type == 1 && current && n.frame == current && n.timestamp > 0 && !timestamp) timestamp = n.timestamp;
-        else error = true;
+        else fail("notice", n.frame, n.type);
         changed.notify_all();
     }
 };
@@ -194,7 +209,7 @@ extern "C" int camera_callbacks(void *hal, void *session)
     callbacks.request = [s](const std::vector<Need> &needs, std::vector<Granted> *out) -> uint32_t {
         std::lock_guard<std::mutex> guard(s->callbackMutex);
         if (!out || needs.size() != 1 || needs[0].stream || !needs[0].count) {
-            s->error = true;
+            s->fail("request", s->current, needs.size());
             s->changed.notify_all();
             return 3;
         }
@@ -211,7 +226,7 @@ extern "C" int camera_callbacks(void *hal, void *session)
     callbacks.returned = [s](const Buffers &unused) {
         // Prefetched buffers returned unused are not capture results.
         std::lock_guard<std::mutex> guard(s->callbackMutex);
-        for (const auto &b : unused) if (!s->reclaim(b)) s->error = true;
+        for (const auto &b : unused) if (!s->reclaim(b)) s->fail("unused", s->current, b.id);
         s->changed.notify_all();
     };
     // CP2A SetSessionCallback calls registration unconditionally. The
@@ -228,6 +243,18 @@ extern "C" int camera_callbacks(void *hal, void *session)
     attach(session, callbacks, &thermal);
     return 0;
 }
+
+#ifdef HWL_KIT_STREAM
+extern "C" int camera_stream_callbacks(void *hal, void *session, unsigned count)
+{
+    if (!count || count > 32) return 65;
+    int rc = camera_callbacks(hal, session);
+    if (rc) return rc;
+    std::lock_guard<std::mutex> guard(state->callbackMutex);
+    state->partialCount = count;
+    return 0;
+}
+#endif
 
 // Keep callbacks and hardware buffers alive until after the session destructor.
 extern "C" int camera_finish_checked()
@@ -301,7 +328,9 @@ static int capture(void *hal, void *session, unsigned id, uint64_t usage, bool m
     rc = submit(session, requests, &accepted);
     std::fprintf(stderr, "hwl request id=%u rc=%d accepted=%u\n", id, rc, accepted);
     if (!rc && accepted == 1) s->awaitOutput(frameBudget);
+    s->phase = 2;
     int flushed = flush(session);
+    s->phase = 3;
     unsigned mask = 0;
     const bool complete = s->drain(frameBudget, mask);
     std::fprintf(stderr, "hwl pool id=%u capacity=%u issued=%u returned_mask=%u\n", id, count,
@@ -310,7 +339,10 @@ static int capture(void *hal, void *session, unsigned id, uint64_t usage, bool m
         std::fprintf(stderr, "hwl drain failed id=%u frame=%u output=%u remaining_ms=%d\n",
             id, frame, s->output.load(), frameBudget.Remaining());
     }
-    bool ok = !rc && accepted == 1 && !flushed && !s->error && s->timestamp && s->ready && complete;
+    const bool finalResult = !s->partialCount || s->partial == s->partialCount;
+    if (!finalResult) std::fprintf(stderr, "hwl incomplete_metadata frame=%u partial=%u/%u\n",
+                                  frame, s->partial, s->partialCount);
+    bool ok = finalResult && !rc && accepted == 1 && !flushed && !s->error && s->timestamp && s->ready && complete;
     std::fprintf(stderr, "hwl frame id=%u count=%d timestamp_ns=%llu ready=%d error=%d flush=%d\n",
                  id, ok, static_cast<unsigned long long>(s->timestamp.load()), s->ready.load(),
                  s->error.load(), flushed);

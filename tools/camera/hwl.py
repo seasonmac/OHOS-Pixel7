@@ -6,7 +6,7 @@ from pathlib import Path
 
 def check_metadata(block, ids, session, configure, frame, burst=False, counts=None):
     rows = iter(line for line in block if line.startswith((
-        'hwl configure', 'hwl frame ', 'hwl buffer ', 'hwl request ', 'hwl pool ',
+        'hwl partial_count ', 'hwl configure', 'hwl frame ', 'hwl buffer ', 'hwl request ', 'hwl pool ',
         'hwl id ', 'hwl session ', 'hwl wrapped ', 'hwl device ', 'hwl characteristics ', 'hwl tags ', 'hwl metadata ', 'hwl output ')))
 
     def expect(pattern):
@@ -24,6 +24,8 @@ def check_metadata(block, ids, session, configure, frame, burst=False, counts=No
     for camera in ids:
         expect(f'hwl device id={camera} rc=0 valid=1')
         expect(f'hwl characteristics id={camera} rc=0 valid=1')
+        if counts is not None:
+            expect(f'hwl partial_count id={camera} count=(?:[1-9]|[12][0-9]|3[0-2])')
         expect(f'hwl tags id={camera} rc=0/0/0/0')
         result = expect(f'hwl metadata id={camera} facing=([01]) orientation=(?:0|90|180|270) '
                         'active=[0-9]+,[0-9]+,[1-9][0-9]*,[1-9][0-9]* '

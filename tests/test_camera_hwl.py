@@ -186,13 +186,16 @@ class HwlTest(unittest.TestCase):
         check(burst, True, True, True, True, frame=True, burst=True, **flags)
         streaming = frames
         for i, count in enumerate((25, 26)):
+            tags = f'hwl tags id={i}'
+            streaming = streaming.replace(tags, f'hwl partial_count id={i} count=2\n{tags}')
             a = streaming.index(f'hwl buffer id={i}')
             b = streaming.index(f'hwl session released id={i}')
             group = streaming[a:b]
             streaming = streaming[:a] + ''.join(group.replace(str(987654321+i), str(100+120*i+j))
                                                    for j in range(count)) + streaming[b:]
         check(streaming, True, True, True, True, frame=True, burst=True, stream=True, **flags)
-        for bad in (burst, streaming.replace('124 ready', '123 ready'), streaming.replace('returned_mask=3', 'returned_mask=1', 1)):
+        for bad in (burst, streaming.replace('partial_count id=1 count=2', 'partial_count id=1 count=0'),
+                    streaming.replace('hwl partial_count id=0 count=2\n', ''), streaming.replace('124 ready', '123 ready'), streaming.replace('returned_mask=3', 'returned_mask=1', 1)):
             with self.assertRaises(ValueError):
                 check(bad, True, True, True, True, frame=True, burst=True, stream=True, **flags)
 

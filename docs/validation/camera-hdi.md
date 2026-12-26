@@ -451,4 +451,15 @@ OpenHarmony 7.0.0.39，6.1.162，启动 37de4ab3。在 kit14 的 host 和 vdi �
 
 首次 out/trio2/stream19/run.log 中，前摄停止时释放了 24 帧，但生产端已在交付第 25 帧，接收器提前释放，报错一次。现在等 frameEnd 以及已收图像全部释放后再关闭，要求稳定 6 次，每次间隔 10 ms，最多检查 150 次。out/trio2/stream20/run.log、run2.log、run3.log 的普通 HAP 均在第 24 帧主动停止，两路各收到并释放 25 帧。三轮合计 150 帧合成数据，时间戳全部匹配，camera_service PID 962 未变，卸载后回到桌面并保持亮屏。
 
-原厂模式在 kit14 原厂三个构建命令同时增加 HWL_KIT_STREAM=1。必须配套重建 host、VDI、hwl 和分配器，见 out/trio2/stream19/compile.log。仅通过 --check 和离线测试，真实连续成像尚未验证。
+原厂模式在 kit14 原厂三个构建命令同时增加 HWL_KIT_STREAM=1。必须配套重建 host、VDI、hwl 和分配器，见 out/trio2/stream19/compile.log。当时只完成 --check 和离线测试，后续实测见下节。
+
+## 2026-12-26 原厂前后摄连续送帧
+
+wake-pair23，OpenHarmony 7.0.0.39，内核 6.1.162，启动 989748ac。沿用 stream19 的原厂构建与运行参数，使用临时注册的 HDF 驱动，普通前台 DevProbe 通过 CameraKit ImageReceiver 接收 640×480 YUV。只处理内存帧，不保存照片或视频。证据目录为本机 out/trio2/stream19/real。
+
+- run23.log 和 hwl23.log 中后摄交付 20 帧，第 21 帧已有快门时间戳和输出，两个缓冲区均归还，Flush 返回 0，但回调错误标志已置位，未进前摄。旧日志没有首个异常回调类型，不能断言具体错误码。
+- 连续模式现读取 ACAMERA_REQUEST_PARTIAL_RESULT_COUNT。两颗摄像头都报告 2。每帧最多等待 2500 ms 收齐快门时间戳、输出及末批元数据，再 Flush 并等预取缓冲归还。缺末批、回调错误、释放不全或时间戳不匹配均不能通过。固定八帧接口保持原样。
+- run24.log 和 hwl24.log 中 HAP PID 4499 从后摄切到前摄，分别在释放第 24 帧时主动停止，最终各释放 25 帧，errors=0、completed=2。每帧 issued=2、returned_mask=3，KIT_TIMESTAMPS_OK source=cp2a。原厂工作进程回收，临时服务注销，24 个 LWIS 节点空闲，固件路径恢复。
+- run25.log 和 hwl25.log 中 HAP PID 5579 再次完成后摄和前摄各 25 帧，逐帧时间戳匹配，零错误，两轮合计 100 帧。确认服务注销、节点空闲及固件路径恢复后卸载 DevProbe。
+
+该测试仅覆盖短时真实图像传输。每帧仍单独 Flush，尚未验证连续实时帧率、真实 XComponent 上屏、拍照、录像或开机常驻。

@@ -463,3 +463,11 @@ wake-pair23，OpenHarmony 7.0.0.39，内核 6.1.162，启动 989748ac。沿用 s
 - run25.log 和 hwl25.log 中 HAP PID 5579 再次完成后摄和前摄各 25 帧，逐帧时间戳匹配，零错误，两轮合计 100 帧。确认服务注销、节点空闲及固件路径恢复后卸载 DevProbe。
 
 该测试仅覆盖短时真实图像传输。每帧仍单独 Flush，尚未验证连续实时帧率、真实 XComponent 上屏、拍照、录像或开机常驻。
+
+## 2026-12-26 原厂前后摄接入 XComponent
+
+wake-pair23，启动 191efb74。按 live18 构建并签名 CAMERA_LIST=1 CAMERA_PREVIEW=1 的 DevProbe，确认权限弹窗只涉及相机。原厂八帧模式也使用末批元数据等待，验收增加 --kit 检查。执行 kit14 原厂命令时增加 HWL_KIT_LIVE=1，不启用 DISPLAY、STREAM 或合成源。第二次先停止应用，再用同一启动 ID 设置 HWL_REUSE_BOOT。
+
+out/trio2/live18/real 的 run26.log、hwl26.log 和 run27.log、hwl27.log 均通过 KIT_SURFACE_CALLBACKS_OK source=cp2a。两个前台进程 3189 和 3637 各完成后摄到前摄切换。两轮共 32 帧 640×480 YUV，双方各 8 帧每轮，返回掩码与发放数匹配。两路每次均为 began=1 ended=1、errors=0，completed=2。回收工作进程、注销服务、24 个 LWIS 节点空闲并恢复固件路径。卸载后正常重启至 e040a64d，临时驱动消失，桌面重新获焦，见 reboot27.log 和 desktop27.log。
+
+此处只证明真实帧传输和预览开始、结束回调。未读取窗口像素、未截屏，未验证画面方向、颜色或每帧实际呈现。仍需常驻驱动和应用长时间预览。

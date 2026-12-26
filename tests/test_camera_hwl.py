@@ -184,6 +184,13 @@ class HwlTest(unittest.TestCase):
             burst = burst[:a] + ''.join(group.replace(str(987654321+i), str(100+8*i+j))
                                         for j in range(8)) + burst[b:]
         check(burst, True, True, True, True, frame=True, burst=True, **flags)
+        kit = burst
+        for i in (0, 1):
+            tags = f'hwl tags id={i}'
+            kit = kit.replace(tags, f'hwl partial_count id={i} count=2\n{tags}')
+        check(kit, True, True, True, True, frame=True, burst=True, kit=True, **flags)
+        with self.assertRaises(ValueError):
+            check(burst, True, True, True, True, frame=True, burst=True, kit=True, **flags)
         streaming = frames
         for i, count in enumerate((25, 26)):
             tags = f'hwl tags id={i}'

@@ -25,7 +25,10 @@ if [[ ${HWL_CONFIGURE:-0} == 1 ]]; then
 fi
 if [[ ${HWL_KIT_STREAM:-0} == 1 ]]; then
     [[ ${HWL_PREVIEW:-0} == 1 && ${HWL_CONFIGURE:-0} == 1 && ${HWL_KIT_CP2A:-0} == 1 && ${HWL_FRAME:-0} == 0 ]]
-    extra+=(-DHWL_KIT_STREAM -DHWL_KIT_CP2A)
+    extra+=(-DHWL_KIT_STREAM)
+fi
+if [[ ${HWL_KIT_CP2A:-0} == 1 ]]; then
+    extra+=(-DHWL_KIT_CP2A)
 fi
 if [[ ${HWL_FRAME:-0} == 1 || ${HWL_PREVIEW:-0} == 1 ]]; then
     extra+=("$(dirname "$0")/hwl_frame.cpp")

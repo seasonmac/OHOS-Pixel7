@@ -77,7 +77,7 @@ static int configure(void *hal, void *session, unsigned camera, uint32_t *limit 
     auto frame = reinterpret_cast<Frame>(dlsym(plugin, "camera_frame"));
     if (!attach || !frame) return 73;
 #endif
-#ifdef HWL_KIT_STREAM
+#ifdef HWL_KIT_CP2A
     using StreamAttach = int (*)(void *, void *, unsigned);
     auto streamAttach = reinterpret_cast<StreamAttach>(dlsym(plugin, "camera_stream_callbacks"));
     if (!streamAttach) return 73;

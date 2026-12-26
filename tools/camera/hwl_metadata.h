@@ -31,7 +31,7 @@ static int characteristics(void *metadata, unsigned id, void *utils, unsigned *p
     auto count = reinterpret_cast<Count>(dlsym(utils,
         "_ZNK7android17google_camera_hal17HalCameraMetadata13GetEntryCountEv"));
     if (!get || !count) return 33;
-#ifdef HWL_KIT_STREAM
+#ifdef HWL_KIT_CP2A
     HwlEntry parts{};
     if (get(metadata, ACAMERA_REQUEST_PARTIAL_RESULT_COUNT, &parts) || parts.type != 1 ||
         parts.count != 1 || !parts.data.ints || *parts.data.ints < 1 || *parts.data.ints > 32) return 34;

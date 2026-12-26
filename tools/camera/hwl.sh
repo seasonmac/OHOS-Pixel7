@@ -185,6 +185,7 @@ done
 phone "kit_stream=$stream; kit_live=$live; bridge_kit=$kit; bridge_binder=$binder; bridge_driver=$driver; bridge_repeat=$repeat; bridge_preview=$frames; bridge_config=${HWL_CONFIGURE:-0}; mode=$mode; reuse=$reuse; cd $dir && mkdir work && cd work && tar xf ../runtime.tar || exit 1; $(cat tools/camera/hwl-device.sh)" |
     tr -d '\r' | tee "$d/hwl.log"
 checks=()
+if [[ $kit == 1 ]]; then checks+=(--kit); fi
 if [[ $stream == 1 ]]; then checks+=(--stream); fi
 if [[ $frames == 8 ]]; then checks+=(--burst); fi
 if [[ ${HWL_GXP:-0} == 1 ]]; then checks+=(--gxp); fi

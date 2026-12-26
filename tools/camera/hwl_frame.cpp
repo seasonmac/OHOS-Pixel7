@@ -244,7 +244,7 @@ extern "C" int camera_callbacks(void *hal, void *session)
     return 0;
 }
 
-#ifdef HWL_KIT_STREAM
+#ifdef HWL_KIT_CP2A
 extern "C" int camera_stream_callbacks(void *hal, void *session, unsigned count)
 {
     if (!count || count > 32) return 65;

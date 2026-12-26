@@ -150,7 +150,8 @@ int serve(int socket)
     if (pending(socket, 1000) != 1 || !receive(socket, cmd) ||
         cmd.id != fp::ENABLE_SENSOR_ILLUMINATION) return 5;
     const auto &area = cmd.param.enableSensorIllumination;
-    if (area.centerX != CP3A_X || area.centerY != CP3A_Y || area.radius != CP3A_RADIUS) return 6;
+    constexpr PixelArea target{CP3A_X, CP3A_Y, CP3A_RADIUS};
+    if (!matchesPanelArea(area.centerX, area.centerY, area.radius, target)) return 6;
     Panel panel;
     Lease lease;
     if (!panel.connect() || !lease.acquire()) return 7;

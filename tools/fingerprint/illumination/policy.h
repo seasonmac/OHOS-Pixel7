@@ -8,6 +8,19 @@ enum Mode : uint32_t { Off = 0, On = 1, Enabling = 2 };
 // These are local safety bounds. Never change the kernel's timeout.
 constexpr int64_t LeaseMs = 200, PrepareMs = 100, FailsafeMs = 3000;
 constexpr uint64_t PeakFrames = 2; // CP3A vendor.primarydisplay.lhbm.frames_to_reach_peak_brightness
+// FingerprintAuth 2.0 uses thousandths for the center and pixels for
+// the radius. Mirror SensorIlluminationTask's integer truncation on the
+// only display mode accepted by eligible(). Never accept raw pixel input.
+struct PixelArea {
+    uint32_t x, y, radius;
+};
+constexpr bool matchesPanelArea(uint32_t x, uint32_t y, uint32_t radius, PixelArea expected)
+{
+    return x < 1000 && y < 1000 && radius > 0 && radius < 300 &&
+        uint64_t{x} * 1080 / 1000 == expected.x &&
+        uint64_t{y} * 2400 / 1000 == expected.y &&
+        radius == expected.radius;
+}
 struct Snapshot {
     char state[40]{};
     uint32_t op{}, global{}, timeout{}, local{};

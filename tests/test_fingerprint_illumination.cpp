@@ -4,6 +4,21 @@
 using namespace panther::spot;
 int main()
 {
+    constexpr PixelArea target{540, 1713, 100};
+    static_assert(matchesPanelArea(500, 714, 100, target)); // 1713.6 truncates to 1713
+    static_assert(!matchesPanelArea(540, 1713, 100, target));
+    for (uint32_t n = 0; n <= 1000; ++n) {
+        assert(matchesPanelArea(n, 714, 100, target) == (n == 500));
+        assert(matchesPanelArea(500, n, 100, target) == (n == 714));
+        assert(matchesPanelArea(500, 714, n, target) == (n == 100));
+    }
+    assert(!matchesPanelArea(UINT32_MAX, 714, 100, target));
+    assert(!matchesPanelArea(500, UINT32_MAX, 100, target));
+    assert(!matchesPanelArea(500, 714, UINT32_MAX, target));
+    assert(!matchesPanelArea(500, 714, 0, {540, 1713, 0}));
+    assert(!matchesPanelArea(500, 714, 300, {540, 1713, 300}));
+    assert(!matchesPanelArea(1000, 714, 100, {1080, 1713, 100}));
+    assert(!matchesPanelArea(500, 1000, 100, {540, 2400, 100}));
     Snapshot base{"On: 1080x2400@90\n", 90, 0, 3000, On, 100, 100000};
     Snapshot s = base;
     assert(evaluate(s, base, 0, false) == Step::Wait);

@@ -278,3 +278,7 @@ OHOS 7.0.0.39、6.1.162。原实现将到期与传输失败都映射成 22。新
 out/trio2/expiry11.log 中系统宿主 19264 和代理 19288 两轮复用。第一轮在发出 Stop 前已收到完整状态 3、1、2、4，第二轮发出 Stop 前仅有 3、1。四轮 Stop 和 Disable 均返回 0。out/trio2/interval11.log 中正式包两轮使用宿主 19808、代理 19832。复原后宿主 20325，两个系统库与 gnss01 摘要一致，bcm47765 引用和 nstandby 均为 0。未打开系统定位。正式包只做短时复测，未实测完整 60 秒到期。
 
 out/trio2/gnss-broker-super11 五个镜像校验通过。vendor.img SHA256 de8233e8cc8dce171e78cdec60d3bab140f38e717ee36be8375926c9de2ccf0d，super.img SHA256 02e2d8bce7082f06b45a7799633ad01fa19fb3425d6a9e9f731f18db14c0ad9b。未刷写或验证系统重启后监听。
+
+### broker11 安装后检查
+
+`python3 -B tools/gnss/hdi/test_managed.py` 在本地通过 4 项检查，含候选镜像配置。broker 与 bcm47765、bbd_pps_gpio 都由开机完成事件触发，不能据此假定监听就绪时驱动已就绪。刷入 broker11 后，首次请求前在设备上运行 `sh check-managed.sh`，脚本位于 tools/gnss/hdi。检查 UID、能力、命名空间、监听套接字归属、固件清单和接收机空闲状态，不开启定位。尚未刷入，未验证开机常驻。当前设备在室内，空星表不能确认接收机灵敏度，离线首次定位仍待室外验收。

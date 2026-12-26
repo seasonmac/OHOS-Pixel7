@@ -20,7 +20,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def build(root, output):
+def build(root, output, recover_stop=False):
     root, output = root.resolve(), output.resolve()
     cwd = root/'out/panther'
     if digest(cwd/TARGET) != STOCK or output.is_relative_to(root):
@@ -28,7 +28,7 @@ def build(root, output):
     output.mkdir(parents=True, exist_ok=False)
     ninja = root/'prebuilts/build-tools/linux-x86/bin/ninja'
     llvm = root/'prebuilts/clang/ohos/linux-x86_64/llvm/bin'
-    patched = stage(root, output/'src', 'panther')
+    patched = stage(root, output/'src', 'panther', recover_stop)
     rules = (cwd/'toolchain.ninja').read_text()
     # Ask Ninja to expand response files, without building any in-tree targets.
     subset = output/'subset.ninja'
@@ -104,5 +104,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--recover-stop', action='store_true')
     options = parser.parse_args()
-    build(options.root, options.output)
+    build(options.root, options.output, options.recover_stop)

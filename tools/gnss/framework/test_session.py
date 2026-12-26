@@ -59,11 +59,18 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(service.encode()+b'\0' in hcb, feature == 'gnss')
 
     def test_staged_session(self):
+        self.compile_session(False)
+
+    def test_stop_recovery(self):
+        self.compile_session(True)
+
+    def compile_session(self, recovery):
         if not (REF/SOURCE).is_file():
             self.skipTest('requires pinned gnss_ability.cpp')
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            staged = stage(REF, root/'candidate', 'panther').read_text()
+            source = stage(REF, root/'candidate', 'panther', recover_stop=recovery)
+            staged = source.read_text()
             def method(start, end):
                 begin = staged.index(start)
                 return staged[begin:staged.index(end, begin)]
@@ -79,6 +86,7 @@ class SessionTests(unittest.TestCase):
                 method('void GnssAbility::StartGnss()', 'int64_t GnssAbility::GetReportingPeriodSecParam'))
             exe = root/'session'
             subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-Wno-unused-variable',
+                            '-DTEST_STOP_RECOVERY=' + str(int(recovery)),
                             '-I'+str(root), HERE/'session_test.cpp', '-o', exe], check=True)
             subprocess.run([exe], check=True, timeout=5)
 

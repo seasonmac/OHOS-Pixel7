@@ -104,6 +104,30 @@ static void sessionTest(bool recovery, Expiry expiry = NONE)
     count = 0;
 }
 
+// The broker can signal a failed receiver without forwarding ENGINE_OFF.
+// The framework should see one failed Stop, then a successful drain.
+static void lostEngineOff()
+{
+    int pair[2];
+    assert(!socketpair(AF_UNIX, SOCK_DGRAM, 0, pair));
+    client = pair[0];
+    Header frames[] = {{STATUS, 3}, {STATUS, 1}, {READY, 0}};
+    for (const auto &h : frames) assert(send(pair[1], &h, sizeof(h), 0) == sizeof(h));
+    assert(!start(1));
+    assert(readStart(pair[1]) == 1000);
+    Header error {ERROR_REPORT, 0};
+    assert(send(pair[1], &error, sizeof(error), 0) == sizeof(error));
+    {
+        Guard guard(&state);
+        while (!done) assert(!testWait(&changed, &state, nullptr));
+    }
+    close(pair[1]);
+    assert(stop(1) == -EIO);
+    assert(worker == -1 && channel == -1 && !stop(1));
+    assert(count == 2 && events[0] == 3 && events[1] == 1);
+    count = 0;
+}
+
 int main()
 {
     alarm(10);
@@ -151,5 +175,7 @@ int main()
         assert(!enable(&callbacks));
         sessionTest(true);
     }
-    assert(!disable() && attempts == 23);
+    lostEngineOff();
+    sessionTest(true);
+    assert(!disable() && attempts == 25);
 }

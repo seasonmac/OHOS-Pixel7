@@ -79,3 +79,11 @@ bash tools/gnss/framework/discovery.sh "$serial"
 结果位于 out/trio2/gnss-framework/discovery/discovery.log。退出码 10 表示降权失败，11 表示服务未列出，12 表示默认代理或版本不符，13 表示定位宿主的设备清单未列出 GNSS，14 表示参数检查失败。AGNSS 和围栏的存在性单独报告，不计作独立卫星定位通过条件。
 
 panther 的 location_host 预加载 GNSS，未配置 AGNSS 与围栏。原逻辑在两项扩展缺失时仍可执行 EnableGnss，但新增订阅会重复连接、注册死亡通知并请求加载缺失设备。session.patch 对 panther 只检查普通 GNSS 和本地回调是否就绪，保留预加载设备，跳过两项扩展。该改动不提供网络辅助，也未证明空星表由重复连接造成。
+
+### 可选的异常停止恢复补丁
+
+`stop_recovery.patch` 是在候选 17 的 `session.patch` 之后应用的独立补丁。默认构建未启用，现有镜像不含此修复。用 `python3 -B tools/gnss/framework/test_session.py` 编译并对照两版框架方法，用 `python3 -B -m unittest discover -s tests -p test_gnss_adapter.py` 检查真实适配器在本地套接字上的退出路径。两组测试均需本地参考源码或头文件。
+
+若接收机报告启动后异常断开，未上报 ENGINE_OFF，适配器首次 Stop 会回收读线程并返回 -EIO。候选 17 此时仍保留 SESSION_BEGIN，导致再次订阅跳过 Start。补丁在 Panther 的 Stop 入口将运行中或启动中的会话标为待清理。只有 Stop 成功才转到 SESSION_END。下一次通过开关及权限检查的新增请求会先重试清理，仍失败就拒绝启动。没有主动取消或终止回调时仍无法感知静默断链。保持单次 60 秒上限，无自动续期。
+
+在同目录保留两份补丁，给 stage_session.py 或 build_session.py 附加 --recover-stop 即可构建修复版。命令示例为 `python3 -B build_session.py --recover-stop "$OHOS_SOURCE" "$PWD/work-recovery"`。使用新输出目录，勿混用候选 17 的摘要。本轮通过本地框架方法和适配器的 9 项对照测试，未在服务器编译该变体，也未刷写。

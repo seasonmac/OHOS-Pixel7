@@ -177,4 +177,38 @@ int main()
     ability.ReportGnssSessionStatus(4);
     ability.StartGnss();
     assert(state == GNSS_WORKING_STATUS_SESSION_BEGIN && api->starts == 6 && api->stops == 4);
+
+    // Reader gone and no ENGINE_OFF. The last unsubscribe sees -EIO,
+    // and only an explicit new subscription may try to drain and restart.
+    api->stopRc = -5;
+    ability.requests = 0;
+    ability.RequestRecord(request, false);
+    assert(api->stops == 5 && state == GNSS_WORKING_STATUS_SESSION_BEGIN); // other board
+    board = "panther";
+    ability.RequestRecord(request, false);
+    assert(api->stops == 6 && api->starts == 6);
+    ability.requests = 1;
+    LocationConfigManager::GetInstance()->allowed = false;
+    ability.RequestRecord(request, true);
+    assert(api->stops == 6 && api->starts == 6);
+    LocationConfigManager::GetInstance()->allowed = true;
+    ability.RequestRecord(request, true);
+#if TEST_STOP_RECOVERY
+    assert(state == PANTHER_STOP_PENDING && api->starts == 6 && api->stops == 7);
+    api->stopRc = 0;
+    ability.RequestRecord(request, true);
+    assert(state == GNSS_WORKING_STATUS_SESSION_BEGIN && api->starts == 7 && api->stops == 8);
+    ability.RequestRecord(request, true);
+    assert(api->starts == 7 && api->stops == 8);
+    // A stop racing a late StartGnss reply must retain pending cleanup.
+    state = GNSS_WORKING_STATUS_SESSION_END;
+    api->stopRc = -5;
+    api->synchronous = [&] { ability.StopGnss(); };
+    ability.StartGnss();
+    assert(state == PANTHER_STOP_PENDING && api->starts == 8 && api->stops == 9);
+#else
+    api->stopRc = 0;
+    ability.RequestRecord(request, true);
+    assert(state == GNSS_WORKING_STATUS_SESSION_BEGIN && api->starts == 6 && api->stops == 6);
+#endif
 }

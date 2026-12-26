@@ -10,7 +10,7 @@ PIN = '31a10e85f0af933cfdb36c78a809f7404a838e502b2756f822c4b03da236f4b8'
 PATCH = Path(__file__).with_name('session.patch').resolve()
 
 
-def stage(root, output, product):
+def stage(root, output, product, recover_stop=False):
     if product != 'panther' or output.exists() or output.is_symlink() or output.resolve().is_relative_to(root.resolve()):
         raise ValueError('requires panther and a fresh output outside the input tree')
     data = (root/SOURCE).read_bytes()
@@ -22,6 +22,9 @@ def stage(root, output, product):
         (tree/SOURCE).parent.mkdir(parents=True)
         (tree/SOURCE).write_bytes(data)
         subprocess.run(['patch', '-p1', '-f', '-F0', '-i', PATCH], cwd=tree, check=True)
+        if recover_stop:
+            subprocess.run(['patch', '-p1', '-f', '-F0', '-i', PATCH.with_name('stop_recovery.patch')],
+                           cwd=tree, check=True)
         tree.rename(output)
     return output/SOURCE
 
@@ -31,5 +34,6 @@ if __name__ == '__main__':
     parser.add_argument('--product', choices=['panther'], required=True)
     parser.add_argument('root', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--recover-stop', action='store_true')
     args = parser.parse_args()
-    print(stage(args.root, args.output, args.product))
+    print(stage(args.root, args.output, args.product, args.recover_stop))

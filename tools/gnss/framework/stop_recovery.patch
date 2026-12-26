@@ -1,0 +1,18 @@
+--- a/base/location/location/services/location_gnss/gnss/source/gnss_ability.cpp
++++ b/base/location/location/services/location_gnss/gnss/source/gnss_ability.cpp
+@@ -1943,5 +1943,15 @@
+ void GnssAbility::StopGnss()
+ {
++    // A disconnected broker can lose the final ENGINE_OFF callback. Its
++    // reader is reclaimed even when StopGnss reports an I/O error. Require
++    // a successful stop before another work record may start the receiver.
++    if (IsPantherReceiver()) {
++        int expected = PANTHER_START_PENDING;
++        if (!gnssWorkingStatus_.compare_exchange_strong(expected, PANTHER_STOP_PENDING) &&
++            expected == GNSS_WORKING_STATUS_SESSION_BEGIN) {
++            gnssWorkingStatus_.compare_exchange_strong(expected, PANTHER_STOP_PENDING);
++        }
++    }
+     sptr<IGnssInterface> gnssInterface = IGnssInterface::Get();
+     if (gnssInterface == nullptr) {
+         LBSLOGE(GNSS, "gnssInterface is nullptr");

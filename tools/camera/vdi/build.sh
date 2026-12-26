@@ -20,6 +20,10 @@ trap 'rm -f "$tmp"/*; rmdir "$tmp"' EXIT
 python3 -B "$src/manifest.py" "$log" > "$tmp/report.h"
 ninja="$ref/out/panther/obj/drivers/peripheral/camera/hdi_service/v1_0/camera_host_service_1.0.ninja"
 flags=()
+if [[ ${HWL_KIT_SYNTH:-0} == 1 ]]; then
+    [[ $enum_only == 0 && ${HWL_PREVIEW:-0} == 1 ]]
+    flags+=(-DHWL_KIT_SYNTH)
+fi
 if [[ $enum_only == 1 ]]; then flags+=(-DHWL_ENUM_ONLY); fi
 while read -r flag; do
     dir="$ref/out/panther/${flag#-I}"

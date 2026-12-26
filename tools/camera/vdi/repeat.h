@@ -22,7 +22,7 @@ public:
             running_ = true;
         }
         active_ = true;
-        cancelled_ = false;
+        cancelled_ = stopPending_ = false;
         token_ = token;
         capture_ = capture;
         work_.swap(work);
@@ -39,7 +39,9 @@ public:
     Result Cancel(uint64_t token, int32_t capture)
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!active_ || token != token_ || capture != capture_ || cancelled_) return Result::Invalid;
+        if (token != token_ || capture != capture_ || cancelled_ ||
+            (!active_ && !stopPending_)) return Result::Invalid;
+        stopPending_ = false;
         cancelled_ = true;
         return Result::Ok;
     }
@@ -47,7 +49,10 @@ public:
     void Closing(uint64_t token)
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (active_ && token_ == token) cancelled_ = true;
+        if (token_ == token) {
+            stopPending_ = false;
+            if (active_) cancelled_ = true;
+        }
     }
 
     bool Cancelled()
@@ -58,9 +63,12 @@ public:
 
     // Called by the worker before the terminal callback. A new request may
     // queue from that callback but cannot execute until the callback returns.
-    void Finished()
+    void Finished(bool completedPreview)
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        // HStreamRepeat::OnFrameEnded preserves the capture ID. StopStream
+        // still calls CancelCapture once after our bounded preview has ended.
+        stopPending_ = completedPreview && !cancelled_;
         active_ = false;
     }
 
@@ -70,6 +78,7 @@ public:
             std::lock_guard<std::mutex> lock(mutex_);
             if (!running_) return true;
             if (stopping_ || pthread_equal(thread_, pthread_self())) return false;
+            stopPending_ = false;
             stopping_ = cancelled_ = true;
             ready_.notify_one();
         }
@@ -101,6 +110,7 @@ private:
     Work work_;
     uint64_t token_ = 0;
     int32_t capture_ = -1;
+    bool stopPending_ = false;
     bool running_ = false, active_ = false, cancelled_ = false, stopping_ = false;
 };
 } // namespace panther

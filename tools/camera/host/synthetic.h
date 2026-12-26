@@ -9,7 +9,11 @@ static int syntheticWorker(unsigned frames)
         for (unsigned step = 0; step < frames + 3; ++step) {
             const unsigned op = step == 0 ? 1 : step == 1 ? 3 : step == frames + 2 ? 2 : 4;
             panther::Packet p {};
-            if (!panther::receive(p) || p.op != op || p.id != id || p.status) return 92;
+            if (!panther::receive(p)) return 92;
+#ifdef HWL_KIT_SYNTH
+            printf("synthetic_command=%u camera=%u step=%u\n", p.op, p.id, step);
+#endif
+            if (p.op != op || p.id != id || p.status) return 92;
             if (op == 4) {
                 if (!panther::producePreview(id, [&](int fd, uint64_t *stamp) {
                     static uint8_t data[panther::previewBytes];

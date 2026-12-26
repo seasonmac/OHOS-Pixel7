@@ -36,7 +36,11 @@ static bool validate(const std::string &id, const std::vector<uint8_t> &bytes)
     return byte(OHOS_ABILITY_CAMERA_POSITION, back ? OHOS_CAMERA_POSITION_BACK : OHOS_CAMERA_POSITION_FRONT) &&
         byte(OHOS_ABILITY_CAMERA_TYPE, OHOS_CAMERA_TYPE_UNSPECIFIED) &&
         byte(OHOS_ABILITY_CAMERA_CONNECTION_TYPE, OHOS_CAMERA_CONNECTION_TYPE_BUILTIN) &&
+#ifdef HWL_PREVIEW
+        byte(OHOS_ABILITY_CAMERA_MODES, 1) &&
+#else
         byte(OHOS_ABILITY_CAMERA_MODES, OHOS::VDI::Camera::V1_0::NORMAL) &&
+#endif
         byte(OHOS_ABILITY_FLASH_AVAILABLE, OHOS_CAMERA_FLASH_FALSE) &&
         ints(OHOS_SENSOR_ORIENTATION, {back ? 90 : 270}) &&
         ints(OHOS_SENSOR_INFO_ACTIVE_ARRAY_SIZE, {0, 0, back ? 4080 : 3440, back ? 3072 : 2448}) &&
@@ -92,7 +96,15 @@ int main(int argc, char **argv)
 #ifdef HWL_ENUM_HOST
     if (argc != 2) return 2;
     if (!strcmp(argv[1], "absent")) return listed() == 0 ? 0 : 3;
+#ifdef HWL_KIT_SYNTH
+    if (strcmp(argv[1], "kit-trial")) return 2;
+    alarm(16);
+    publishEnum = true;
+    kitWorker = startWorker(true, panther::previewLimit);
+    if (kitWorker < 0) return 112;
+#else
     publishEnum = !strcmp(argv[1], "enum-trial");
+#endif
     if (!publishEnum && strcmp(argv[1], "enum-check")) return 2;
     return driverProbe();
 #endif

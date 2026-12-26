@@ -128,13 +128,14 @@ public:
 #include "capture.inc"
 };
 
-enum Scenario { Split, Full, Close, Failure };
+enum Scenario { Split, Full, Close, Failure, CameraKit };
 void Run(Scenario scenario)
 {
     Stream op;
     IStreamOperatorVdiCallback callback;
     BufferProducerSequenceable producer;
     VdiCaptureInfo info;
+    info.enableShutterCallback_ = scenario != CameraKit;
     panther::sequence = 0;
     panther::failAt = scenario == Failure ? 1 : 0;
     assert(session.Open(1, true, op.token_) == Result::Ok);
@@ -181,6 +182,11 @@ void Run(Scenario scenario)
         if (scenario == Close) assert(session.Close(op.token_) == Result::Ok);
     };
     callback.ended = [&](int id, int count) {
+        if (scenario == CameraKit) {
+            assert(repeater.Cancel(op.token_ + 1, id) == Result::Invalid);
+            assert(op.CancelCapture(id + 1) == INVALID_ARGUMENT);
+            assert(op.CancelCapture(id) == NO_ERROR);
+        }
         assert(op.CancelCapture(id) == INVALID_ARGUMENT);
         if (scenario == Split && id == 11) {
             assert(count == 3);
@@ -195,11 +201,11 @@ void Run(Scenario scenario)
     };
     assert(op.Capture(11, info, true) == NO_ERROR);
     assert(done.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
-    assert(done.get() == (scenario == Split ? 5 : scenario == Full ? 8 : scenario == Close ? 1 : -1));
+    assert(done.get() == (scenario == Split ? 5 : (scenario == Full || scenario == CameraKit) ? 8 : scenario == Close ? 1 : -1));
     assert(repeater.Shutdown());
-    assert(callback.shots == (scenario == Failure ? 0u : scenario == Close ? 1u : 8u));
+    assert(callback.shots == ((scenario == Failure || scenario == CameraKit) ? 0u : scenario == Close ? 1u : 8u));
     assert(callback.started == (scenario == Failure ? 0u : scenario == Split ? 2u : 1u));
-    assert(delivered == (scenario == Split ? 8u : scenario == Full ? 3u : 0u));
+    assert(delivered == ((scenario == Split || scenario == CameraKit) ? 8u : scenario == Full ? 3u : 0u));
     assert(session.CloseAll() == Result::Ok);
     assert(device.GetEnabledResults(results) == -5 && results.empty());
     assert(device.EnableResult(supported) == -5);
@@ -223,6 +229,7 @@ int main()
     for (unsigned i = 0; i < 20; ++i) {
         Run(Split);
         Run(Full);
+        Run(CameraKit);
         Run(Close);
         Run(Failure);
     }

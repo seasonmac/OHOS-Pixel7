@@ -25,15 +25,22 @@ struct DeviceState {
 // drops the stream ID but cannot reconfigure that same pipeline.
 class Preview {
 public:
+    // HStreamOperator::InitDefaultColortSpace selects SRGB for NORMAL.
+    // HStreamCommon::SetStreamInfo sends CM_SRGB_FULL and tunnel=true,
+    // even before HStreamRepeat::AddDeferredSurface supplies a producer.
+    static constexpr int32_t SrgbFull = 1 | (2 << 8) | (3 << 16) | (1 << 21);
+
     template<class Info>
-    static bool Supports(const Info &info, bool allowProducer = false)
+    static bool Supports(const Info &info, bool preview = false)
     {
+        const bool graphic = preview && (info.format_ == 24 || info.format_ == 25);
+        const bool deferred = graphic && info.tunneledMode_ && !info.bufferQueue_;
         return info.streamId_ >= 0 && info.width_ == 640 && info.height_ == 480 &&
-            info.format_ == 2 && info.dataspace_ == 0 && info.intent_ == 0 &&
-            ((!info.tunneledMode_ && !info.bufferQueue_) ||
-             (allowProducer && info.tunneledMode_ && info.bufferQueue_)) &&
-            info.minFrameDuration_ == 0 &&
-            info.encodeType_ == 0;
+            (info.format_ == 2 || graphic) && info.intent_ == 0 &&
+            (info.dataspace_ == 0 || (graphic && info.dataspace_ == SrgbFull)) &&
+            ((!info.tunneledMode_ && !info.bufferQueue_) || deferred ||
+             (preview && info.tunneledMode_ && info.bufferQueue_)) &&
+            info.minFrameDuration_ == 0 && info.encodeType_ == 0;
     }
 
     Result Create(int32_t id)

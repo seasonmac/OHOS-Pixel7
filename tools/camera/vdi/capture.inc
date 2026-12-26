@@ -110,7 +110,7 @@ private:
                 break;
             }
         }
-        repeater.Finished();
+        repeater.Finished(!failed && !info.enableShutterCallback_ && static_cast<unsigned>(frames) == remaining);
         if (failed) callback->OnCaptureError(capture, {{id, BUFFER_LOST}});
         else callback->OnCaptureEnded(capture, {{id, frames}});
     }

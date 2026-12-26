@@ -10,6 +10,9 @@
 #if defined(HWL_ENUM_ONLY) && defined(HWL_PREVIEW)
 #error "Enumeration-only builds cannot include preview"
 #endif
+#ifdef HWL_KIT_SYNTH
+extern "C" const unsigned pantherCameraKitSynthetic = 1;
+#endif
 #ifdef HWL_ENUM_ONLY
 extern "C" const unsigned pantherCameraEnumerationOnly = 1;
 #else
@@ -122,7 +125,13 @@ int32_t BuildAbility(const std::string &id, std::vector<uint8_t> &out)
         auto data = std::make_shared<OHOS::Camera::CameraMetadata>(9, 256);
         constexpr uint8_t type = OHOS_CAMERA_TYPE_UNSPECIFIED;
         constexpr uint8_t connection = OHOS_CAMERA_CONNECTION_TYPE_BUILTIN;
+#if defined(HWL_PREVIEW) || defined(HWL_ENUM_ONLY)
+        // CameraKit indexes PhotoSession preview profiles by V1_1::CAPTURE.
+        // It also inserts NORMAL and uses NORMAL for our V1_0 CommitStreams.
+        constexpr uint8_t mode = 1;
+#else
         constexpr uint8_t mode = NORMAL;
+#endif
         constexpr uint8_t flash = OHOS_CAMERA_FLASH_FALSE;
 #if defined(HWL_PREVIEW) || defined(HWL_ENUM_ONLY)
         // CameraKit removes NV12 for non-system callers. NV21 is produced
@@ -222,12 +231,8 @@ class Stream final : public IStreamOperatorVdi {
         // HStreamCommon maps CameraMetadata formats 3/4 to graphics 25/24.
         // The worker still configures exactly one CP2A Android format 35.
         static_assert(OHOS::GRAPHIC_PIXEL_FMT_YCBCR_420_SP == 24 && OHOS::GRAPHIC_PIXEL_FMT_YCRCB_420_SP == 25);
-        auto request = info;
-        if (request.format_ == OHOS::GRAPHIC_PIXEL_FMT_YCBCR_420_SP ||
-            request.format_ == OHOS::GRAPHIC_PIXEL_FMT_YCRCB_420_SP) {
-            request.format_ = OHOS_CAMERA_FORMAT_YCBCR_420_888;
-        }
-        return Preview::Supports(request, true) && (!info.bufferQueue_ || info.bufferQueue_->producer_);
+        static_assert(OHOS::GRAPHIC_CM_SRGB_FULL == Preview::SrgbFull);
+        return Preview::Supports(info, true) && (!info.bufferQueue_ || info.bufferQueue_->producer_);
 #else
         return Preview::Supports(info);
 #endif
@@ -260,6 +265,7 @@ public:
             }
             if (result == Result::Ok) {
                 format_ = info.format_;
+                dataspace_ = info.dataspace_;
                 nv21_ = format_ == OHOS::GRAPHIC_PIXEL_FMT_YCRCB_420_SP;
             }
 #endif
@@ -276,7 +282,10 @@ public:
 #endif
             auto result = preview.Release(ids[0]);
 #ifdef HWL_PREVIEW
-            if (result == Result::Ok) queue_.Detach();
+            if (result == Result::Ok) {
+                repeater.Closing(token_);
+                queue_.Detach();
+            }
 #endif
             return result;
         }));
@@ -300,6 +309,7 @@ public:
                 attr.width_ = 640;
                 attr.height_ = 480;
                 attr.overrideFormat_ = format_;
+                attr.overrideDataspace_ = dataspace_;
                 out.push_back(attr);
             }
             return rc;
@@ -327,6 +337,7 @@ public:
 private:
     const uint64_t token_;
     int32_t format_ = OHOS_CAMERA_FORMAT_YCBCR_420_888;
+    int32_t dataspace_ = 0;
 #ifdef HWL_PREVIEW
     bool nv21_ = false;
 #endif

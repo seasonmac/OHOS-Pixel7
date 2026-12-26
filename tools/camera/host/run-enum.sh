@@ -4,12 +4,19 @@ export LC_ALL=C
 serial=${1:?USB serial}
 out=${2:?probe directory}
 mode=${3:-check}
-[[ $mode == check || $mode == trial ]]
+[[ $mode == check || $mode == trial || $mode == kit ]]
 hap=${CAMERA_LIST_HAP:-0}
 [[ $hap == 0 || $hap == 1 ]]
 vdi=libpanther_camera_vdi.z.so
 sdk=${OHOS_NATIVE_HOME:-"$HOME/Library/OpenHarmony/Sdk/23/native"}
-python3 "$(dirname "$0")/../vdi/check_enum.py" "$sdk/llvm/bin/llvm-readelf" "$out/$vdi"
+trial=enum-trial
+if [[ $mode == kit ]]; then
+    [[ $hap == 0 ]]
+    trial=kit-trial
+    "$sdk/llvm/bin/llvm-readelf" --wide --dyn-syms "$out/$vdi" | grep 'GLOBAL .* pantherCameraKitSynthetic$'
+else
+    python3 "$(dirname "$0")/../vdi/check_enum.py" "$sdk/llvm/bin/llvm-readelf" "$out/$vdi"
+fi
 shasum -a256 "$out/camera_host_config.hcb" | grep '^0afaeea4a2248d93f5b14570132aea57f3f7f6a159fa6cb2861a9bfc654a90db '
 phone(){ hdc -t "$serial" shell "$1" | tr -d '\r'; }
 hdc list targets -v |awk -v s="$serial" '$1==s && $2=="USB" && $3=="Connected"{ok=1} END{exit !ok}'
@@ -47,14 +54,29 @@ probe() {
     LD_LIBRARY_PATH=/vendor/lib64:/system/lib64/chipset-sdk-sp:/system/lib64/chipset-sdk:/system/lib64/platformsdk timeout -k 1 15 ./probe \"\$1\"
 }
 probe absent
-probe enum-check
-if test $mode = trial; then
+if test $mode != kit; then probe enum-check; fi
+if test $mode != check; then
     timeout 3 ./list || echo baseline=\$?
-    probe enum-trial >trial.log 2>&1 &
+    probe $trial >trial.log 2>&1 &
     child=\$!
     sleep 1
     if grep -qx 'publish=0' trial.log; then
         timeout 3 ./list || echo during=\$?
+        if test $mode = kit; then
+            (
+                power-shell wakeup
+                aa start -a EntryAbility -b org.panther.devprobe -W
+                sleep 1
+                pid=\$(pidof org.panther.devprobe)
+                windows=\$(hidumper -s WindowManagerService -a '-a')
+                focus=\$(echo \"\$windows\" | sed -n 's/^Focus window: *//p')
+                if test -n \"\$focus\" && echo \"\$windows\" | grep -Eq \"^devprobe0 +0 +\$pid +\$focus +\"; then
+                    uitest uiInput click 540 1309
+                    sleep 5
+                    hilog -x -P \"\$pid\" -T KitProbe | grep KitProbe || true
+                fi
+            ) || echo app_failed=1
+        fi
         if test $hap = 1; then
             aa start -a EntryAbility -b org.panther.devprobe -W || true
             sleep 1
@@ -74,8 +96,16 @@ test ! -e /vendor/lib64/$vdi
 test \"\$before\" = \"\$(pidof camera_service)\"
 echo CLEAN" |tee "$log"
 grep -qx CLEAN "$log"
-grep -qx 'enum_released=1 rc=0' "$log"
-if [[ $mode == trial ]]; then
+if [[ $mode == kit ]]; then
+    for i in 0 1; do grep -q "side=$i frames=8 errors=0" "$log"; done
+    grep -qx 'synthetic_reaped=1' "$log"
+    test "$(grep -c 'KitProbe: completed=2$' "$log")" = 1
+    if grep -Eq 'app_failed=|KitProbe: (error|stop_error)=' "$log"; then exit 1; fi
+    test "$(grep -c '^synthetic_command=4 ' "$log")" = 16
+else
+    grep -qx 'enum_released=1 rc=0' "$log"
+fi
+if [[ $mode != check ]]; then
     grep -qx 'publish=0' "$log"
     grep -qx 'remove=0' "$log"
     grep -qx 'front=1 back=1' "$log"

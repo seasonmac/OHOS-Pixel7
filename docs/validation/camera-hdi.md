@@ -387,3 +387,24 @@ bash tools/camera/host/run-enum.sh "$serial" "$d" trial
 ```
 
 可选的应用复测按 [DevProbe](../../tools/devprobe/README.md) 检查无同名包，用 CAMERA_LIST=1 构建、签名、安装，唤醒后给 trial 命令加 CAMERA_LIST_HAP=1。脚本只启动已安装的测试包，结束后卸载本次安装并恢复屏幕状态。
+
+## gnss01 普通 HAP 双路预览请求
+
+2026-12-26，OHOS 7.0.0.39，6.1.162，启动 37de4ab3。普通 API 23 DevProbe 经系统相机权限对话框授权，使用 PhotoSession 和 ImageReceiver，经过系统 camera_service、HDF 驱动、VDI 到合成 worker，再由 Surface 将帧送回应用。未启用 Janeiro、GXP 或原厂 HWL，不保存像素。应用只检查尺寸、递增时间戳和数量，未验证上屏、色彩、实拍帧率或真实摄像头连续采集。
+
+- HDC Shell 调用 CreateCameraInput 被拒，7400201，日志为 Unsupported Access Token Type。换用普通前台 HAP。ImageReceiver 使用 JPEG 接收器配置和 4 个槽位，相机预览输出显式指定 CAMERA_FORMAT_YUV_420_SP 640×480。
+- 只声明 NORMAL 时打开成功，AddOutput 时 ValidateOutputProfile 找不到拍照会话的预览规格。预览版改用能力表中的 CAPTURE，框架自行补 NORMAL。V1_0 CommitStreams 仍按 NORMAL 处理。只实现预览流，没有声明 JPEG 拍摄输出。
+- 允许系统默认的 CM_SRGB_FULL 及延后提供 Surface，保留单流、尺寸和格式约束。无快门的重复请求正常完成后，允许相同会话及请求号再确认一次 Stop。每次打开仍限制为 8 帧。
+- 三轮均为后摄 8 帧、前摄 8 帧，各路 errors=0，共 48 帧。HAP 冷启动 TotalTime 为 308、276、330 ms。后两轮额外通过 waitpid 检查 worker 正常退出。HDF 服务数每轮 13 → 14 → 13，camera_service 保持 PID 962。应用卸载后恢复息屏。另测只枚举模式、私有 Binder 合成预览通过。
+- 记录在 out/trio2/kit13 下的 ndk-denied.log、kit401.log、kit-mode0.log、kit-pass1.log 至 kit-pass3.log、enum-regression.log、binder-regression.log。正式镜像未安装测试驱动，撤销临时注册后仍无可用相机。
+
+在上一节相同的 gnss01 设备条件下运行。先检查没有同名包，再按 [DevProbe](../../tools/devprobe/README.md) 的签名流程安装临时 HAP，构建和签名都要传 CAMERA_LIST=1 CAMERA_PREVIEW=1。首次在无摄像头的基线系统中点击 Test preview，确认仅 DevProbe 相机权限并检查 count=0。停止本次测试包再运行下列命令。kit 模式会唤醒屏幕并在前台 devprobe0 点击测试按钮，适用于 1080×2400 竖屏默认布局。复测前停止测试包以获取新 PID，结束后卸载并恢复屏幕。
+
+```bash
+d=out/trio2/kit13
+ref=out/trio2/driver-ref
+HWL_PREVIEW=1 HWL_KIT_SYNTH=1 bash tools/camera/vdi/build.sh "$ref" "$d"
+HWL_PREVIEW=1 HWL_KIT_SYNTH=1 bash tools/camera/host/build.sh "$ref" "$d"
+cp out/trio2/camera-config01/camera_host_config.hcb "$d/"
+bash tools/camera/host/run-enum.sh "$serial" "$d" kit
+```

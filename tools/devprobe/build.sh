@@ -52,7 +52,23 @@ if [[ ${HAPTIC_PRESETS:-0} == 1 ]]; then
 fi
 if [[ ${CAMERA_LIST:-0} == 1 ]]; then
   [[ ${WITH_BLE:-0} == 0 && ${WITH_VULKAN:-0} == 0 && -z ${VIDEO_CLIP:-} ]] || exit 2
-  cp "$src/../camera/Index.ets" "$work/app/entry/src/main/ets/pages/"
+  if [[ ${CAMERA_PREVIEW:-0} == 1 ]]; then
+    main="$work/app/entry/src/main"
+    cp "$src/../camera/Preview.ets" "$main/ets/pages/Index.ets"
+    python3 - "$main" <<'PYTHON'
+import pathlib, sys, json
+main = pathlib.Path(sys.argv[1])
+manifest = main/'module.json5'
+data = json.loads(manifest.read_text())
+data['module']['requestPermissions'] = [dict(name='ohos.permission.CAMERA', reason='$string:preview_reason',
+    usedScene=dict(abilities=['EntryAbility'], when='inuse'))]
+manifest.write_text(json.dumps(data))
+(main/'resources/base/element/string.json').write_text(json.dumps({'string': [
+    dict(name='preview_reason', value='前台测试前后摄预览，只统计帧数和时间戳，不保存图像。')]}))
+PYTHON
+  else
+    cp "$src/../camera/Index.ets" "$work/app/entry/src/main/ets/pages/"
+  fi
 fi
 if [[ ${WITH_BLE:-0} == 1 ]]; then
   [[ ${WITH_VULKAN:-0} == 0 && -z ${VIDEO_CLIP:-} ]] || exit 2

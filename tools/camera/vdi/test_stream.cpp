@@ -47,6 +47,28 @@ int main()
     info.tunneledMode_ = false;
     assert(!Preview::Supports(info, true));
 
+    for (int format : {24, 25}) {
+        Info cameraKit;
+        cameraKit.format_ = format;
+        cameraKit.tunneledMode_ = true;
+        cameraKit.dataspace_ = 0x230201; // CameraKit NORMAL, CM_SRGB_FULL
+        assert(!Preview::Supports(cameraKit));
+        assert(Preview::Supports(cameraKit, true)); // deferred producer
+        cameraKit.bufferQueue_ = true;
+        assert(Preview::Supports(cameraKit, true));
+        cameraKit.tunneledMode_ = false;
+        assert(!Preview::Supports(cameraKit, true));
+        cameraKit.tunneledMode_ = true;
+        for (int space : {0x430201, 0x410101, -1}) {
+            cameraKit.dataspace_ = space;
+            assert(!Preview::Supports(cameraKit, true));
+        }
+        cameraKit.dataspace_ = 0;
+        assert(Preview::Supports(cameraKit, true));
+        cameraKit.intent_ = 1;
+        assert(!Preview::Supports(cameraKit, true));
+    }
+
     using Callback = std::shared_ptr<int>;
     panther::Session<Callback> session([](unsigned, unsigned) { return true; });
     auto cb = std::make_shared<int>(1);

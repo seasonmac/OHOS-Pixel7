@@ -90,6 +90,8 @@ struct RepeatEvents final : StreamEvents {
         }
         for (int i = 0; i < 3000 && !terminal.load(); ++i) usleep(10000);
         if (!terminal.load()) _exit(78); // avoid unloading a still-active callback
-        return terminal.load() == 1 && op->CancelCapture(capture) == Preview::INVALID_ARGUMENT;
+        if (terminal.load() != 1) return false;
+        if (!useShutter && op->CancelCapture(capture) != Preview::NO_ERROR) return false;
+        return op->CancelCapture(capture) == Preview::INVALID_ARGUMENT;
     }
 };

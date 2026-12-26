@@ -1,8 +1,12 @@
-// Diagnostic build only. Never register a worker-capable VDI.
+// Only the dedicated CameraKit test build has a worker, always synthetic.
 #include <hdf_device_node.h>
 #include <iservmgr_hdi.h>
 #include "host_init.h"
 
+#ifdef HWL_KIT_SYNTH
+#include <sys/wait.h>
+static pid_t kitWorker;
+#endif
 static bool publishEnum;
 static int listed()
 {
@@ -19,7 +23,11 @@ static int listed()
 static int enumHost(HdfDriverEntry &entry)
 {
     auto *lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+#ifdef HWL_KIT_SYNTH
+    if (!lib || !dlsym(lib, "pantherCameraKitSynthetic") || !entry.Init) return 50;
+#else
     if (!lib || !dlsym(lib, "pantherCameraEnumerationOnly") || !entry.Init) return 50;
+#endif
     HdfDeviceInfo info {};
     info.deviceId = MK_DEVID(11, 0, 0);
     info.policy = SERVICE_POLICY_CAPACITY;
@@ -45,10 +53,20 @@ static int enumHost(HdfDriverEntry &entry)
                 printf("publish=%d\n", rc);
                 if (!rc) {
                     // Keep all dispatch targets alive until process exit.
+#ifdef HWL_KIT_SYNTH
+                    if (listed() == 1) sleep(10);
+#else
                     if (listed() == 1) sleep(6);
+#endif
                     else rc = 54;
                     int removed = node->super.RemoveService(node);
                     printf("remove=%d\n", removed);
+#ifdef HWL_KIT_SYNTH
+                    int status = 0;
+                    if (waitpid(kitWorker, &status, WNOHANG) != kitWorker || !WIFEXITED(status) ||
+                        WEXITSTATUS(status)) rc = 56;
+                    else puts("synthetic_reaped=1");
+#endif
                     _exit(removed || listed() != 0 ? 55 : rc);
                 }
             }

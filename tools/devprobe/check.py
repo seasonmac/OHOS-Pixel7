@@ -25,6 +25,8 @@ def check(path):
         expected = ['ohos.permission.APPROXIMATELY_LOCATION', 'ohos.permission.LOCATION']
     if os.environ.get('WITH_USERIAM') == '1':
         expected = ['ohos.permission.ACCESS_BIOMETRIC']
+    if os.environ.get('CAMERA_PREVIEW') == '1':
+        expected = ['ohos.permission.CAMERA']
     with zipfile.ZipFile(path) as hap:
         names = hap.namelist()
         if len(names) != len(set(names)) or hap.testzip() is not None:

@@ -8,7 +8,9 @@ const timers = new Map()
 let nextId = 0, now = 1000, failedEvent = '', fails = 0, syncDisable = false
 const callbacks = new Map()
 const forbidden = new Proxy({}, { get() { throw Error('read stale payload') } })
+const reports = []
 const geo = {
+  LocationSourceType: { GNSS: 1 },
   LocationRequestPriority: { ACCURACY: 1 },
   isLocationEnabled: () => true,
   on(event, ...args) {
@@ -30,7 +32,7 @@ const geo = {
 const page = require('node:vm').runInNewContext(stripTypeScriptTypes(logic) + '\nnew Gnss()', {
   geo, Date: { now: () => now }, canIUse: () => true,
   access: { createAtManager: () => ({checkAccessTokenSync: () => 0}) },
-  hilog: { info() {} },
+  hilog: { info(domain, tag, format, value) { reports.push(value) } },
   setTimeout(fn, ms) { timers.set(++nextId, {fn, ms}); return nextId },
   clearTimeout(id) { timers.delete(id) }
 })
@@ -60,7 +62,7 @@ syncDisable = false
 page.start()
 const first = new Map(callbacks)
 assert.equal(first.size, 3)
-const deadline = timer(20000)
+const deadline = timer(30000)
 fails = 2
 page.stop('manual')
 assert.deepEqual([...callbacks.keys()], ['locationChange'])
@@ -84,12 +86,28 @@ callbacks.get('locationEnabledChange')(false)
 idle()
 assert(!page.locationOn)
 page.start()
-now += 20001
+reports.length = 0
+now += 8000
+callbacks.get('satelliteStatusChange')({satellitesNumber: 4})
+const fix = callbacks.get('locationChange')
+fix({sourceType: 1, timeStamp: now - 9000})
+fix({sourceType: 2, timeStamp: now})
+now += 500
+fix({sourceType: 1, timeStamp: now})
+now += 500
+fix({sourceType: 1, timeStamp: now})
+assert.deepEqual(reports, ['elapsed_ms=8000 satellites=4', 'first_gnss_ms=8500'])
+now += 21000
+fix(forbidden)
+idle()
+assert.equal(reports.at(-1), 'end=timeout reports=1 peak=4 gnss=2 other=2 released=true')
+page.start()
+now += 30001
 callbacks.get('locationChange')(forbidden)
 idle()
 page.start()
 fails = 3
-timer(20000)()
+timer(30000)()
 timer(250)()
 timer(500)()
 assert(page.busy && timers.size === 0)

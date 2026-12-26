@@ -15,7 +15,7 @@ def prepare(main):
     ]
     module.write_text(json.dumps(manifest))
     (main/'resources/base/element/string.json').write_text(json.dumps({
-        'string': [dict(name='gnss_reason', value='前台测试卫星定位 20 秒，仅统计卫星及定位回调数量。')]}))
+        'string': [dict(name='gnss_reason', value='前台测试卫星定位 30 秒，仅统计卫星及定位回调数量。')]}))
     (main/'resources/base/profile/main_pages.json').write_text(json.dumps({'src': ['pages/Index']}))
     shutil.copyfile(Path(__file__).with_name('Gnss.ets'), main/'ets/pages/Index.ets')
 

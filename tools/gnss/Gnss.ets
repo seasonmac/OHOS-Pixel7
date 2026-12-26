@@ -124,10 +124,10 @@ struct Gnss {
     }
     const live = (): boolean => {
       if (!this.visible || session !== this.generation) { return false }
-      if (Date.now() - this.started >= 20000) { timeout(); return false }
+      if (Date.now() - this.started >= 30000) { timeout(); return false }
       return true
     }
-    this.timer = setTimeout(timeout, 20000)
+    this.timer = setTimeout(timeout, 30000)
     try {
       const onSwitch = (enabled: boolean): void => {
         if (!enabled && live()) {
@@ -146,6 +146,7 @@ struct Gnss {
       const onSat = (info: geo.SatelliteStatusInfo): void => {
         if (!live()) { return }
         this.tables++
+        this.log('elapsed_ms=' + (Date.now() - this.started) + ' satellites=' + info.satellitesNumber)
         this.peak = Math.max(this.peak, info.satellitesNumber)
       }
       geo.on('satelliteStatusChange', onSat)
@@ -156,6 +157,7 @@ struct Gnss {
         if (!live()) { return }
         if (fix.sourceType === geo.LocationSourceType.GNSS && fix.timeStamp >= this.started) {
           this.fixes++
+          if (this.fixes === 1) { this.log('first_gnss_ms=' + (Date.now() - this.started)) }
         } else {
           this.other++
         }
@@ -194,7 +196,7 @@ struct Gnss {
       Text('框架星表 ' + this.tables + '   峰值 ' + this.peak + '   GNSS 回调 ' + this.fixes)
       Button('刷新状态').enabled(!this.busy).onClick(() => { this.inspect() })
       Button('申请前台定位权限').enabled(!this.busy && !this.allowed).onClick(() => { this.grant() })
-      Button('开始 20 秒测试').enabled(this.allowed && this.locationOn && !this.busy).onClick(() => this.start())
+      Button('开始 30 秒测试').enabled(this.allowed && this.locationOn && !this.busy).onClick(() => this.start())
       Button('停止').enabled(this.busy).onClick(() => this.stop('manual'))
     }.width('100%').height('100%').justifyContent(FlexAlign.Center)
   }

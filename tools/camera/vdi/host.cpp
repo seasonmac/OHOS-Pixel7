@@ -7,8 +7,15 @@
 #include <cstdio>
 #include <unistd.h>
 #include "callback_state.h"
+#if defined(HWL_ENUM_ONLY) && defined(HWL_PREVIEW)
+#error "Enumeration-only builds cannot include preview"
+#endif
+#ifdef HWL_ENUM_ONLY
+extern "C" const unsigned pantherCameraEnumerationOnly = 1;
+#else
 #include "session.h"
 #include "../bridge/channel.h"
+#endif
 #include <memory>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -78,6 +85,7 @@ bool CheckSensors()
     return status == Sensors::Present;
 }
 
+#ifndef HWL_ENUM_ONLY
 using CameraSession = panther::Session<sptr<ICameraDeviceVdiCallback>, sptr<IStreamOperatorVdiCallback>>;
 #ifdef HWL_PREVIEW
 extern panther::Repeater repeater;
@@ -103,6 +111,7 @@ int32_t Status(panther::Result result)
 using panther::Preview;
 using panther::Result;
 static_assert(OHOS_CAMERA_FORMAT_YCBCR_420_888 == 2 && PREVIEW == 0 && ENCODE_TYPE_NULL == 0);
+#endif
 
 int32_t BuildAbility(const std::string &id, std::vector<uint8_t> &out)
 {
@@ -115,7 +124,7 @@ int32_t BuildAbility(const std::string &id, std::vector<uint8_t> &out)
         constexpr uint8_t connection = OHOS_CAMERA_CONNECTION_TYPE_BUILTIN;
         constexpr uint8_t mode = NORMAL;
         constexpr uint8_t flash = OHOS_CAMERA_FLASH_FALSE;
-#ifdef HWL_PREVIEW
+#if defined(HWL_PREVIEW) || defined(HWL_ENUM_ONLY)
         // CameraKit removes NV12 for non-system callers. NV21 is produced
         // by the queue's chroma conversion, not a second HAL stream.
         constexpr int32_t formats[] = {OHOS_CAMERA_FORMAT_YCRCB_420_SP, OHOS_CAMERA_FORMAT_YCBCR_420_SP};
@@ -142,6 +151,7 @@ int32_t BuildAbility(const std::string &id, std::vector<uint8_t> &out)
     return INVALID_ARGUMENT;
 }
 
+#ifndef HWL_ENUM_ONLY
 // Camera service V1_0 passes the device's static ability back as modeSetting.
 // Only the current camera's exact record or the empty diagnostic request is valid.
 bool ValidModeSetting(unsigned camera, const std::vector<uint8_t> &settings)
@@ -363,6 +373,8 @@ private:
     uint64_t token_ = 0;
 };
 
+#endif // !HWL_ENUM_ONLY
+
 class Host final : public ICameraHostVdi {
 public:
     int32_t SetCallback(const sptr<ICameraHostVdiCallback> &cb) override
@@ -397,6 +409,13 @@ public:
         return BuildAbility(id, out);
     }
 
+#ifdef HWL_ENUM_ONLY
+    // Global enumeration must not interpret an unrelated host fd 198 as
+    // a worker socket, even if a client sends a valid OpenCamera request.
+    int32_t OpenCamera(const std::string &, const sptr<ICameraDeviceVdiCallback> &,
+        sptr<ICameraDeviceVdi> &) override { return METHOD_NOT_SUPPORTED; }
+    int32_t CloseAllCameras() override { return NO_ERROR; }
+#else
     int32_t OpenCamera(const std::string &id, const sptr<ICameraDeviceVdiCallback> &cb,
         sptr<ICameraDeviceVdi> &device) override
     {
@@ -422,8 +441,9 @@ public:
         return rc;
     }
 
-    int32_t SetFlashlight(const std::string &, bool) override { return METHOD_NOT_SUPPORTED; }
     int32_t CloseAllCameras() override { return Status(session.CloseAll()); }
+#endif
+    int32_t SetFlashlight(const std::string &, bool) override { return METHOD_NOT_SUPPORTED; }
 };
 
 int Create(HdfVdiBase *base)

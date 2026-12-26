@@ -1,4 +1,4 @@
-// Exercise the installed HDF loader without publishing a service.
+// Exercise the installed HDF loader privately unless the enum-only trial is explicitly selected.
 #include <__config_site>
 #undef _LIBCPP_ABI_NAMESPACE
 #define _LIBCPP_ABI_NAMESPACE __h
@@ -89,6 +89,13 @@ int main(int argc, char **argv)
 {
     setbuf(stdout, nullptr);
     alarm(12);
+#ifdef HWL_ENUM_HOST
+    if (argc != 2) return 2;
+    if (!strcmp(argv[1], "absent")) return listed() == 0 ? 0 : 3;
+    publishEnum = !strcmp(argv[1], "enum-trial");
+    if (!publishEnum && strcmp(argv[1], "enum-check")) return 2;
+    return driverProbe();
+#endif
     if (argc == 2 && !strcmp(argv[1], "driver")) return driverProbe();
 #ifdef HWL_DRIVER_BINDER
     const bool realDriver = argc == 2 && !strcmp(argv[1], "binder-cp2a-host");

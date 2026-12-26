@@ -8,12 +8,19 @@ log=${3:-out/trio2/jan29.log}
 sdk=${OHOS_NATIVE_HOME:-"$HOME/Library/OpenHarmony/Sdk/23/native"}
 img=${SYSTEM_IMG:-out/p2-meta/images/system.img}
 debugfs=${DEBUGFS:-/usr/local/opt/e2fsprogs/sbin/debugfs}
+enum_only=${HWL_ENUM_ONLY:-0}
+[[ $enum_only == 0 || $enum_only == 1 ]]
+if [[ $enum_only == 1 && ${HWL_PREVIEW:-0} != 0 ]]; then
+    echo "HWL_ENUM_ONLY cannot enable preview" >&2
+    exit 2
+fi
 mkdir -p "$out"
 tmp=$(mktemp -d)
 trap 'rm -f "$tmp"/*; rmdir "$tmp"' EXIT
 python3 -B "$src/manifest.py" "$log" > "$tmp/report.h"
 ninja="$ref/out/panther/obj/drivers/peripheral/camera/hdi_service/v1_0/camera_host_service_1.0.ninja"
 flags=()
+if [[ $enum_only == 1 ]]; then flags+=(-DHWL_ENUM_ONLY); fi
 while read -r flag; do
     dir="$ref/out/panther/${flag#-I}"
     if [[ -d $dir ]]; then flags+=(-isystem "$dir"); fi
@@ -43,5 +50,8 @@ name=libpanther_camera_vdi.z.so
     -Wl,-z,defs,-soname,"$name",-rpath,/system/lib64/chipset-sdk:/system/lib64/chipset-sdk-sp \
     -o "$tmp/$name"
 "$sdk/llvm/bin/llvm-readelf" --dyn-syms "$tmp/$name" | grep 'GLOBAL .* hdfVdiDesc$'
+if [[ $enum_only == 1 ]]; then
+    python3 -B "$src/check_enum.py" "$sdk/llvm/bin/llvm-readelf" "$tmp/$name"
+fi
 mv "$tmp/$name" "$out/$name"
 shasum -a256 "$log" "$out/$name"

@@ -364,3 +364,26 @@ HWL_DRIVER_BINDER=1 HWL_DRIVER_REPEAT=1 HWL_PREVIEW=1 bash tools/camera/host/run
 ```
 
 compile.log 核对 Janeiro 261 项和 GXP 295 项导入。bridge/staged.log 记录 PID 12040/12041 各自作为宿主和客户端，两个 ID 各 8 帧合成输入归还，退出码为 0，挂载恢复。check_driver.py 的 --repeat --binder 验收还要求原厂设备、会话、缓冲池、真实帧时间戳及同一批 IPC 事件。此次未加载 Janeiro/GXP，未实测原厂跨进程出帧。
+
+## gnss01 临时 HDF 注册与 CameraKit 枚举
+
+2026-12-26，OHOS 7.0.0.39，6.1.162，启动 37de4ab3。使用系统 libcamera_host_service_1.0.z.so 和 UID 3028，在独立挂载命名空间加载只枚举 VDI。静态表来自 CP2A，枚举前核对三个 LWIS 节点。此库不含 worker，OpenCamera 和 SetFlashlight 固定返回 -4。HDF 发布期间其他进程也能查到两个设备，退出即撤销。不要把它放入常用镜像。
+
+- 发布前后均为 13 个 HDF 服务，CameraKit 返回 7400101，设备数为 0。
+- 6 秒发布窗口内有 14 个服务。两个 ID 均返回 9 项元数据，各 213 字节。NDK 查询成功，前后摄各 1 路，均有 CAMERA_FORMAT_YUV_420_SP 640×480。
+- 普通 API 23 DevProbe 冷启动 TotalTime 336 ms，日志 Camera count=2 front=1 back=1。未声明相机权限。已卸载并恢复息屏。camera_service PID 保持 962。
+- 记录在 out/trio2/hdf-camera12/enum-first.log、enum-hap.log 和 enum-trial.log。这里验证了发现和能力查询，未验证硬件连续出帧、应用预览、拍照或录像。
+
+在仓库根目录复测。需要未启用 camera_host 的 gnss01、已生成的 HCB、jan29.log 和匹配头文件。宿主的 HWL_PREVIEW 仅用于核对两种预览格式，VDI 必须单独以 HWL_ENUM_ONLY 构建。
+
+```bash
+d=out/trio2/hdf-camera12
+ref=out/trio2/driver-ref
+HWL_ENUM_ONLY=1 bash tools/camera/vdi/build.sh "$ref" "$d"
+HWL_ENUM_ONLY=1 HWL_PREVIEW=1 bash tools/camera/host/build.sh "$ref" "$d"
+cp out/trio2/camera-config01/camera_host_config.hcb "$d/"
+bash tools/camera/host/run-enum.sh "$serial" "$d" check
+bash tools/camera/host/run-enum.sh "$serial" "$d" trial
+```
+
+可选的应用复测按 [DevProbe](../../tools/devprobe/README.md) 检查无同名包，用 CAMERA_LIST=1 构建、签名、安装，唤醒后给 trial 命令加 CAMERA_LIST_HAP=1。脚本只启动已安装的测试包，结束后卸载本次安装并恢复屏幕状态。

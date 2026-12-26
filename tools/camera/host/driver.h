@@ -69,6 +69,10 @@ static int enumerate(HdfDeviceObject &device, bool configure, unsigned capture, 
 #include "private_ipc.h"
 #endif
 
+#ifdef HWL_ENUM_HOST
+#include "enum_host.h"
+#endif
+
 static int driverProbe(bool configure = false, unsigned capture = 0, bool real = false)
 {
     if (unshare(CLONE_NEWNS) || mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr)) return 20;
@@ -81,6 +85,9 @@ static int driverProbe(bool configure = false, unsigned capture = 0, bool real =
     if (!lib) { puts(dlerror()); return 23; }
     auto **entry = reinterpret_cast<HdfDriverEntry **>(dlsym(lib, "driverDesc"));
     if (!entry || !*entry || !(*entry)->Bind || !(*entry)->Release || isolate()) return 24;
+#ifdef HWL_ENUM_HOST
+    return enumHost(**entry);
+#endif
     HdfDeviceObject device {};
     int rc = (*entry)->Bind(&device);
     printf("driver_bind=%d\n", rc);

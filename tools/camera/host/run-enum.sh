@@ -9,10 +9,13 @@ hap=${CAMERA_LIST_HAP:-0}
 [[ $hap == 0 || $hap == 1 ]]
 vdi=libpanther_camera_vdi.z.so
 sdk=${OHOS_NATIVE_HOME:-"$HOME/Library/OpenHarmony/Sdk/23/native"}
+display=${HWL_KIT_DISPLAY:-0}
+[[ $display == 0 || ( $display == 1 && $mode == kit ) ]]
 trial=enum-trial
 if [[ $mode == kit ]]; then
     [[ $hap == 0 ]]
     trial=kit-trial
+    if [[ $display == 1 ]]; then trial=kit-display; fi
     "$sdk/llvm/bin/llvm-readelf" --wide --dyn-syms "$out/$vdi" | grep 'GLOBAL .* pantherCameraKitSynthetic$'
 else
     python3 "$(dirname "$0")/../vdi/check_enum.py" "$sdk/llvm/bin/llvm-readelf" "$out/$vdi"
@@ -53,6 +56,7 @@ test -z \"\$(pidof camera_host || true)\"
 probe() {
     LD_LIBRARY_PATH=/vendor/lib64:/system/lib64/chipset-sdk-sp:/system/lib64/chipset-sdk:/system/lib64/platformsdk timeout -k 1 15 ./probe \"\$1\"
 }
+$(cat "$(dirname "$0")/kit-device.sh")
 probe absent
 if test $mode != kit; then probe enum-check; fi
 if test $mode != check; then
@@ -63,7 +67,7 @@ if test $mode != check; then
     if grep -qx 'publish=0' trial.log; then
         timeout 3 ./list || echo during=\$?
         if test $mode = kit; then
-            $(cat "$(dirname "$0")/kit-device.sh")
+            kit_display=$display
             kit_app || echo app_failed=1
         fi
         if test $hap = 1; then
@@ -87,8 +91,9 @@ test \"\$before\" = \"\$(pidof camera_service)\"
 echo CLEAN" |tee "$log"
 grep -qx CLEAN "$log"
 if [[ $mode == kit ]]; then
-    python3 -B "$(dirname "$0")/../bridge/check_kit.py" --synthetic "$log"
-    for i in 0 1; do grep -q "side=$i frames=8 errors=0" "$log"; done
+    source=--synthetic
+    if [[ $display == 1 ]]; then source=--display; fi
+    python3 -B "$(dirname "$0")/../bridge/check_kit.py" "$source" "$log"
     grep -qx 'synthetic_reaped=1' "$log"
     test "$(grep -c 'KitProbe: completed=2$' "$log")" = 1
     if grep -Eq 'app_failed=|KitProbe: (error|stop_error)=' "$log"; then exit 1; fi

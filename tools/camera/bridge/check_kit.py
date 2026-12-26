@@ -4,7 +4,8 @@ from pathlib import Path
 import re
 
 
-def verify(text, synthetic=False):
+def verify(text, synthetic=False, display=False):
+    synthetic = synthetic or display
     lines = text.splitlines()
     kind = 'synthetic' if synthetic else 'cp2a'
     control = [s for s in lines if s.startswith(('kit_ready=', 'publish=', 'remove=', 'app_failed=',
@@ -27,6 +28,12 @@ def verify(text, synthetic=False):
     if synthetic:
         if any(s.startswith(('hwl ', 'bridge transfer=')) for s in lines):
             raise ValueError('mixed producer')
+        markers = [s for s in lines if s.startswith('synthetic_display ')]
+        if display:
+            if markers != [f'synthetic_display camera={n // 8} frame={n % 8 + 1} pattern=gray4' for n in range(16)]:
+                raise ValueError('missing or reordered display frames')
+        elif markers:
+            raise ValueError('unexpected display markers')
         stamps = [(n // 8, 1000000000 + n) for n in range(16)]
     else:
         if any(s.startswith('synthetic_') for s in lines) or lines.count('hwl exit=0') != 1:
@@ -42,6 +49,15 @@ def verify(text, synthetic=False):
     expected = []
     for side in range(2):
         expected.extend(f'{step}={side}' for step in ('receiver', 'input', 'opened', 'commit', 'start'))
+        if display:
+            for frame in (1, 8):
+                surface = app[len(expected)] if len(app) > len(expected) else ''
+                pattern = rf'surface={side} frame={frame} score=16 transform={6 + side} ended={int(frame == 8)}'
+                if not re.fullmatch(pattern + r' x=[0-9]+ y=[0-9]+', surface):
+                    raise ValueError('window content mismatch: '+surface)
+                expected.append(surface)
+            expected.append(f'display_side={side} errors=0')
+            continue
         expected.extend(f'stamp={side} index={i} ns={stamps[8*side+i][1]}' for i in range(8))
         expected.append(f'side={side} frames=8 errors=0')
     if app != expected + ['completed=2']:
@@ -51,7 +67,12 @@ def verify(text, synthetic=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('log', type=Path)
-    parser.add_argument('--synthetic', action='store_true')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--synthetic', action='store_true')
+    group.add_argument('--display', action='store_true')
     args = parser.parse_args()
-    verify(args.log.read_text(), args.synthetic)
+    verify(args.log.read_text(), args.synthetic, args.display)
+    if args.display:
+        print('KIT_DISPLAY_OK source=synthetic')
+        raise SystemExit(0)
     print('KIT_TIMESTAMPS_OK source=' + ('synthetic' if args.synthetic else 'cp2a'))

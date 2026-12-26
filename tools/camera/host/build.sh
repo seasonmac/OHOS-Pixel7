@@ -22,6 +22,10 @@ if [[ ${HWL_PREVIEW:-0} == 1 ]]; then
     flags+=(-DHWL_PREVIEW)
     preview_libs+=(chipset-sdk-sp/libsurface.z.so chipset-sdk/libbuffer_producer_sequenceable_1.0.z.so)
 fi
+if [[ ${HWL_KIT_DISPLAY:-0} == 1 ]]; then
+    [[ ${HWL_KIT_SYNTH:-0} == 1 ]]
+    flags+=(-DHWL_KIT_DISPLAY)
+fi
 if [[ ${HWL_KIT_CP2A:-0} == 1 ]]; then
     [[ ${HWL_ENUM_ONLY:-0} == 0 && ${HWL_PREVIEW:-0} == 1 && ${HWL_DRIVER_BINDER:-0} == 0 && ${HWL_KIT_SYNTH:-0} == 0 ]]
     flags+=(-DHWL_KIT_CP2A)

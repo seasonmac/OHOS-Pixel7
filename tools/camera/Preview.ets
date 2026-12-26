@@ -1,3 +1,4 @@
+import { SurfaceCheck } from './SurfaceCheck'
 import camera from '@ohos.multimedia.camera'
 import image from '@ohos.multimedia.image'
 import access from '@ohos.abilityAccessCtrl'
@@ -10,6 +11,9 @@ import { BusinessError } from '@ohos.base'
 struct PreviewProbe {
   @State status: string = 'Ready'
   @State busy: boolean = false
+  private display: boolean = AppStorage.get<boolean>('kitDisplay') ?? false
+  private controller: XComponentController = new XComponentController()
+  private check: SurfaceCheck = new SurfaceCheck()
   private visible: boolean = false
 
   onPageShow(): void { this.visible = true }
@@ -54,9 +58,14 @@ struct PreviewProbe {
     let last = 0
     let released = 0
     this.report('receiver=' + side)
-    const receiver = image.createImageReceiver({ width: 640, height: 480 }, image.ImageFormat.JPEG, 4)
+    let receiver: image.ImageReceiver | undefined
+    let ended = false
+    let matched = false
+    if (!this.display) {
+      receiver = image.createImageReceiver({ width: 640, height: 480 }, image.ImageFormat.JPEG, 4)
+    }
     try {
-      const id = await receiver.getReceivingSurfaceId()
+      const id = receiver ? await receiver.getReceivingSurfaceId() : this.controller.getXComponentSurfaceId()
       this.report('input=' + side)
       input = manager.createCameraInput(dev)
       await input.open()
@@ -71,23 +80,48 @@ struct PreviewProbe {
       session.addOutput(output)
       this.report('commit=' + side)
       await session.commitConfig()
-      receiver.on('imageArrival', () => {
-        receiver.readNextImage((err: BusinessError, frame: image.Image) => {
-          if (err || !frame) { bad++; return }
-          try {
-            if (frame.size.width !== 640 || frame.size.height !== 480 || frame.timestamp <= last) { bad++ }
-            last = frame.timestamp
-            this.report('stamp=' + side + ' index=' + frames + ' ns=' + last)
-            frames++
-          } finally {
-            frame.release().then(() => { released++ }).catch(() => { bad++ })
-          }
+      if (receiver) {
+        const sink = receiver
+        sink.on('imageArrival', () => {
+          sink.readNextImage((err: BusinessError, frame: image.Image) => {
+            if (err || !frame) { bad++; return }
+            try {
+              if (frame.size.width !== 640 || frame.size.height !== 480 || frame.timestamp <= last) { bad++ }
+              last = frame.timestamp
+              this.report('stamp=' + side + ' index=' + frames + ' ns=' + last)
+              frames++
+            } finally {
+              frame.release().then(() => { released++ }).catch(() => { bad++ })
+            }
+          })
         })
-      })
+      } else {
+        output.on('frameEnd', (err: BusinessError) => {
+          if (err) { bad++ } else { ended = true }
+        })
+      }
       this.report('start=' + side)
       await session.start()
       started = true
-      for (let i = 0; i < 400 && this.visible && released < 8 && !bad; ++i) {
+      if (this.display) {
+        for (const frame of [1, 8]) {
+          this.check.best = 0
+          this.check.transform = -1
+          matched = false
+          for (let i = 0; i < 12 && this.visible && !bad && !matched; i++) {
+            await new Promise<void>((resolve) => { setTimeout(resolve, 80) })
+            if (this.visible && (frame === 1 || ended)) {
+              matched = await this.check.check(this.getUIContext().getHostContext() as common.UIAbilityContext,
+                side, frame)
+            }
+          }
+          this.report('surface=' + side + ' frame=' + frame + ' score=' + this.check.best +
+            ' transform=' + this.check.transform + ' ended=' + Number(ended) +
+            ' x=' + this.check.x + ' y=' + this.check.y)
+          if (!matched) { break }
+        }
+      }
+      for (let i = 0; !this.display && i < 400 && this.visible && released < 8 && !bad; ++i) {
         await new Promise<void>((resolve) => { setTimeout(resolve, 20) })
       }
     } finally {
@@ -95,17 +129,32 @@ struct PreviewProbe {
       try { await output?.release() } catch (e) { bad++ }
       try { await session?.release() } catch (e) { bad++ }
       try { if (input && opened) { await input.close() } } catch (e) { bad++ }
-      await receiver.release()
+      await receiver?.release()
       if (released !== frames) { bad++ }
-      this.report('side=' + side + ' frames=' + frames + ' errors=' + bad)
+      if (this.display) {
+        this.report('display_side=' + side + ' errors=' + bad)
+      } else {
+        this.report('side=' + side + ' frames=' + frames + ' errors=' + bad)
+      }
     }
-    return frames === 8 && bad === 0
+    return (this.display ? matched : frames === 8) && bad === 0
   }
 
   build() {
-    Column({ space: 18 }) {
-      Text(this.status)
-      Button('Test preview').enabled(!this.busy).onClick(() => { this.run() })
-    }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+    Stack({ alignContent: Alignment.Center }) {
+      if (this.display) {
+        XComponent({ id: 'kitSurface', type: XComponentType.SURFACE, controller: this.controller })
+          .width('960px').height('1280px')
+          .onAreaChange((_old: Area, area: Area) => {
+            this.check.x = Math.round(this.getUIContext().vp2px(Number(area.globalPosition.x)))
+            this.check.y = Math.round(this.getUIContext().vp2px(Number(area.globalPosition.y)))
+          })
+      }
+      Column({ space: 18 }) {
+        Text(this.status)
+        Button('Test preview').enabled(!this.busy).onClick(() => { this.run() })
+      }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+       .opacity(this.display && this.busy ? 0 : 1)
+    }.width('100%').height('100%')
   }
 }

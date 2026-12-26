@@ -3,13 +3,19 @@ import unittest
 from tools.camera.bridge.check_kit import verify
 
 
-def fixture(synth):
+def fixture(synth, display=False):
     kind = 'synthetic' if synth else 'cp2a'
     absent = 'hdf_camera=0 total=13'
     lines = [absent, 'kit_app_pid=302', 'kit_ready='+kind, absent, 'publish=0', 'hdf_camera=1 total=14']
     app = []
     for side in range(2):
         app += [f'{event}={side}' for event in ('receiver', 'input', 'opened', 'commit', 'start')]
+        if display:
+            lines += [f'synthetic_display camera={side} frame={i} pattern=gray4' for i in range(1, 9)]
+            app += [f'surface={side} frame={i} score=16 transform={6+side} ended={int(i==8)} x=60 y=614'
+                    for i in (1, 8)]
+            app.append(f'display_side={side} errors=0')
+            continue
         for i in range(8):
             stamp = (1000000000 if synth else 2000000000) + side * 8 + i
             if not synth:
@@ -26,6 +32,20 @@ def fixture(synth):
 
 
 class KitTest(unittest.TestCase):
+    def test_display(self):
+        data = fixture(True, True)
+        verify(data, display=True)
+        for old, new in [('score=16', 'score=15'), ('transform=7', 'transform=6'),
+                         ('frame=8 score', 'frame=1 score'), ('ended=1', 'ended=0'),
+                         ('frame=2 pattern', 'frame=1 pattern')]:
+            with self.subTest(case=old), self.assertRaises(ValueError):
+                verify(data.replace(old, new, 1), display=True)
+        for synth in (False, True):
+            with self.assertRaises(ValueError):
+                verify(data, synth)
+            with self.assertRaises(ValueError):
+                verify(fixture(synth), display=True)
+
     def test_both_sources(self):
         for synth in (False, True):
             data = fixture(synth)

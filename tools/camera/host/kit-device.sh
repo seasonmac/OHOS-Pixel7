@@ -3,7 +3,11 @@
 kit_app() {
     test -z "$(pidof org.panther.devprobe || true)" || return 1
     power-shell wakeup || return 1
-    aa start -a EntryAbility -b org.panther.devprobe -W || return 1
+    if test "${kit_display:-0}" = 1; then
+        aa start -b org.panther.devprobe -a EntryAbility --ps probe kitDisplay || return 1
+    else
+        aa start -a EntryAbility -b org.panther.devprobe -W || return 1
+    fi
     sleep 1
     kit_pid=$(pidof org.panther.devprobe) || return 1
     case "$kit_pid" in ''|*[!0-9]*) return 1 ;; esac

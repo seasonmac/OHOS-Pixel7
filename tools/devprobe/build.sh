@@ -54,6 +54,7 @@ if [[ ${CAMERA_LIST:-0} == 1 ]]; then
   [[ ${WITH_BLE:-0} == 0 && ${WITH_VULKAN:-0} == 0 && -z ${VIDEO_CLIP:-} ]] || exit 2
   if [[ ${CAMERA_PREVIEW:-0} == 1 ]]; then
     main="$work/app/entry/src/main"
+    cp "$src/../camera/SurfaceCheck.ets" "$main/ets/pages/"
     cp "$src/../camera/Preview.ets" "$main/ets/pages/Index.ets"
     python3 - "$main" <<'PYTHON'
 import pathlib, sys, json

@@ -426,3 +426,13 @@ for part in host vdi; do
 done
 HWL_KIT_CP2A=1 HWL_BURST=1 HWL_REPEAT=1 HWL_CP2A_DRIVER=1 HWL_BRIDGE=1 HWL_PREVIEW=1 HWL_CONFIGURE=1 HWL_COMPILER=1 HWL_NO_RECTIFACE=1 HWL_MAPPER=1 HWL_SESSION=1 HWL_METADATA=1 HWL_CL_SEGMENTER=1 HWL_GXP=1 HWL_JANEIRO=1 HWL_EDGE_RUNTIME=1 HWL_LOCAL_SENSOR=1 bash tools/camera/hwl.sh --check "$d" --mali
 ```
+
+## 2026-12-26 普通 HAP 动态合成预览
+
+OpenHarmony 7.0.0.39，6.1.162，启动 37de4ab3。使用相同版本的 DevProbe 和已授权 CAMERA 的前台窗口，启动前先停止测试应用。沿用上节的 HCB、list、签名安装及临时注册流程。为 host 和 vdi 两次 build.sh 均传入 HWL_KIT_DISPLAY=1 HWL_KIT_SYNTH=1 HWL_PREVIEW=1，运行
+`HWL_KIT_DISPLAY=1 bash tools/camera/host/run-enum.sh "$serial" out/trio2/display16 kit`。
+只有合成源可用此模式。启动参数 --ps probe kitDisplay 不能与 -W 混用。未使用实际摄像头，窗口仅在内存采样。
+
+四轮各两路，每路生成 8 帧 640×480 图案。普通 CameraKit PreviewOutput 输出到 XComponent，首帧停留约 800 ms，第 1 和第 8 帧窗口各 16 个点均匹配，结束标志从 0 变为 1，后摄方向编码 6，前摄 7。仅证明这两个时点的图案更新，不计为连续帧率或真实成像。日志见 out/trio2/display16/live{1,2,3}.log 和 trial4.log。
+
+显示版 probe 拒绝普通 kit-trial，返回 2，未注册。使用配套的非显示版合成程序和同一 HAP 重测 ImageReceiver，两路各 8 个时间戳匹配，见 out/trio2/receiver16/run.log。测试后已撤销注册、卸载应用并熄屏，camera_service PID 962 未变。

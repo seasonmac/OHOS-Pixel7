@@ -1,5 +1,11 @@
 #pragma once
 #include "../bridge/preview.h"
+#ifdef HWL_KIT_DISPLAY
+#if !defined(HWL_KIT_SYNTH) || defined(HWL_KIT_CP2A)
+#error "Display markers require the synthetic CameraKit worker"
+#endif
+#include "display_marker.h"
+#endif
 
 // Probe-only peer. Never opens a camera or emits HWL evidence.
 static int syntheticWorker(unsigned frames)
@@ -18,16 +24,28 @@ static int syntheticWorker(unsigned frames)
 #endif
             if (p.op != op || p.id != id || p.status) return 92;
             if (op == 4) {
+#ifdef HWL_KIT_DISPLAY
+                // Let the composition test sample the first marker before
+                // the remaining burst. Never pace the hardware worker here.
+                if (step > 2) usleep(step == 3 ? 800000 : 33000);
+#endif
                 if (!panther::producePreview(id, [&](int fd, uint64_t *stamp) {
                     static uint8_t data[panther::previewBytes];
+#ifdef HWL_KIT_DISPLAY
+                    if (!panther::displayMarker(data, id, step - 2)) return false;
+#else
                     memset(data, 90 + id + step - 2, sizeof(data));
                     for (size_t j = 640 * 480; j < sizeof(data); j += 2) {
                         data[j] = 39 + step;
                         data[j + 1] = 189 - step;
                     }
+#endif
                     *stamp = 1000000000ULL + id * frames + step - 2;
                     return pwrite(fd, data, sizeof(data), 0) == sizeof(data);
                 })) return 93;
+#ifdef HWL_KIT_DISPLAY
+                printf("synthetic_display camera=%u frame=%u pattern=gray4\n", id, step - 1);
+#endif
             } else if (!panther::sendPacket({panther::magic, op, id, op == 3 ? 4u : 1u})) return 94;
         }
     }

@@ -17,7 +17,16 @@ int main(int argc, char **argv) {
     if (!obj) return 4;
     uint32_t state = get(obj, 0);
     printf("dms=%u\n",state);
-    if (!strcmp(argv[1],"query")) return 0;
+    if (!strcmp(argv[1], "query")) {
+        void *(*screens)(void) = dlsym(dm, "_ZN4OHOS5Rosen20ScreenManagerAdapter11GetInstanceEv");
+        uint32_t (*powerState)(void *, uint64_t) =
+            dlsym(dm, "_ZN4OHOS5Rosen20ScreenManagerAdapter14GetScreenPowerEm");
+        if (!screens || !powerState) return 7;
+        void *screen = screens();
+        if (!screen) return 8;
+        printf("rs_power=%u\n", powerState(screen, 0));
+        return 0;
+    }
     int power = -1;
     FILE *f = fopen("/sys/class/backlight/panel0-backlight/bl_power","r");
     if (!f || fscanf(f,"%d",&power)!=1 || power!=4 || state!=2) return 5;

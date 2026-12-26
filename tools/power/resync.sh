@@ -29,7 +29,10 @@ phone "sha256sum $tmp/resync"|grep "^$hash "
 phone "chmod 700 $tmp/resync"
 state(){ phone 'hidumper -s PowerManagerService -a "-s" |grep "Current State:"; cat /sys/class/backlight/panel0-backlight/bl_power'; }
 state
-phone "timeout 4 $tmp/resync query"|grep -x 'dms=[0-9]*'
+report=$(phone "timeout 4 $tmp/resync query")
+echo "$report"
+grep -qx 'dms=[0-9][0-9]*' <<<"$report"
+grep -qx 'rs_power=[0-9][0-9]*' <<<"$report"
 if [[ $action == wake ]]; then
     # Recheck both physical and logical states before changing anything.
     phone "hidumper -s PowerManagerService -a '-s' |grep 'Current State: SLEEP' && timeout 4 $tmp/resync sync-off; sleep 1; power-shell wakeup; sleep 2"

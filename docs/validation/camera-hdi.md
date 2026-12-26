@@ -436,3 +436,11 @@ OpenHarmony 7.0.0.39，6.1.162，启动 37de4ab3。使用相同版本的 DevProb
 四轮各两路，每路生成 8 帧 640×480 图案。普通 CameraKit PreviewOutput 输出到 XComponent，首帧停留约 800 ms，第 1 和第 8 帧窗口各 16 个点均匹配，结束标志从 0 变为 1，后摄方向编码 6，前摄 7。仅证明这两个时点的图案更新，不计为连续帧率或真实成像。日志见 out/trio2/display16/live{1,2,3}.log 和 trial4.log。
 
 显示版 probe 拒绝普通 kit-trial，返回 2，未注册。使用配套的非显示版合成程序和同一 HAP 重测 ImageReceiver，两路各 8 个时间戳匹配，见 out/trio2/receiver16/run.log。测试后已撤销注册、卸载应用并熄屏，camera_service PID 962 未变。
+
+## 2026-12-26 不截屏的预览与原厂工作进程
+
+OpenHarmony 7.0.0.39，6.1.162，启动 37de4ab3。按 kit14 安装新版前台 HAP，使用普通合成 worker，设置 HWL_KIT_LIVE=1 运行 run-enum.sh 的 kit 模式。该模式通过 --ps probe kitLive 启动 XComponent，仅接受按顺序到达的一次 frameStart 和一次 frameEnd，既不采样窗口也不保存图像。out/trio2/live18/run1.log 中 PID 27825 两路均为 began=1 ended=1，释放错误为零。receiver.log 逐一匹配 16 帧合成时间戳，markers.log 复测合成图案成功。回调本身不能证明窗口图像内容。
+
+原厂路径在上述 kit14 构建命令中对 hwl.sh 额外设置 HWL_KIT_LIVE=1。保留 --check 只构建，结果见 out/trio2/live18/compile.log。必须配套更新 hwl 和 hwl-allocator.so。切镜头等待受同一个 22 秒截止时间约束。Kit 模式下两路各需交付 8 帧，提前关闭返回 89，会话销毁后仍有未完成帧或迟到错误时拒绝通过。真实运行仍需核对原厂帧、缓冲区归还、传输、前台回调及注册清理，未在本次启动加载相机模块。
+
+`bash tools/camera/bridge/test-device.sh "$serial" out/trio2/live18/transport` 返回 CHANNEL_OK 和 WORKER_OK。在手机本地套接字测试信号中断、超时、异常命令、提前关闭和完整双路状态，不打开传感器。

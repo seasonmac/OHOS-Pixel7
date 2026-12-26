@@ -3,7 +3,7 @@
 #include <camera/NdkCameraMetadataTags.h>
 #include <cstddef>
 #ifdef HWL_BRIDGE
-#include "bridge/channel.h"
+#include "bridge/worker.h"
 #endif
 #ifdef HWL_CONFIGURE
 #include "hwl_configure.h"
@@ -108,14 +108,21 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
     if (!panther::connected()) return 80;
 #ifdef HWL_KIT_CP2A
     if (!panther::sendReady(true)) return 80;
-    unsigned nextId = 0;
+    static_assert(HWL_PREVIEW_COUNT == 8);
+    panther::KitRun run;
+#else
+    bool closedOnce = false;
 #endif
     for (;;) {
         panther::Packet req {};
-        if (!panther::receive(req) || req.op != 1 || req.status) return 81;
+        auto command = panther::nextCommand(req);
+#ifndef HWL_KIT_CP2A
+        if (closedOnce && command == panther::Command::Eof) break;
+#endif
+        if (command != panther::Command::Packet || req.op != 1) return 81;
         unsigned id = req.id;
 #ifdef HWL_KIT_CP2A
-        if (id != nextId) return 82;
+        if (!run.Open(id)) return 82;
 #endif
         if (ids.size() != 2 || (ids[0] != id && ids[1] != id)) return 82;
 #else
@@ -139,7 +146,7 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
             if (rc || !session) result = 38;
 #ifdef HWL_BRIDGE
             if (!result && (!panther::sendPacket({panther::magic, 1, id, 1}) ||
-                !panther::receive(req) || req.id != id || req.status)) result = 83;
+                !panther::sessionCommand(req, id))) result = 83;
 #ifdef HWL_CONFIGURE
             if (!result && req.op == 3) {
                 uint32_t limit = 0;
@@ -150,7 +157,7 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
                 result = configure(hal, session, id, &limit);
 #endif
                 if (!result && (limit > 8 || !panther::sendPacket({panther::magic, 3, id, limit}) ||
-                    !panther::receive(req) || req.id != id || req.status)) result = 86;
+                    !panther::sessionCommand(req, id))) result = 86;
 #ifdef HWL_PREVIEW
                 for (unsigned n = 0; !result && req.op == 4 && n < HWL_PREVIEW_COUNT; ++n) {
                     bool sent = panther::producePreview(id, [&](int fd, uint64_t *timestamp) {
@@ -159,12 +166,18 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
                         std::fprintf(stderr, "bridge transfer=%u rc=%d\n", id, status);
                         return status == 0;
                     });
-                    if (!sent || !panther::receive(req) || req.id != id || req.status) result = 88;
+#ifdef HWL_KIT_CP2A
+                    if (sent && !run.Delivered(id)) sent = false;
+#endif
+                    if (!sent || !panther::sessionCommand(req, id)) result = 88;
                 }
 #endif
             }
 #endif
             if (!result && req.op != 2) result = 87;
+#ifdef HWL_KIT_CP2A
+            if (!result && !run.Close(id)) result = 89;
+#endif
 #elif defined(HWL_CONFIGURE)
             if (!result) result = configure(hal, session, id);
 #endif
@@ -172,9 +185,10 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
                 destroy_session(session);
 #if defined(HWL_FRAME) || defined(HWL_PREVIEW)
                 void *plugin = dlopen("/vendor/panther/hwl-allocator.so", RTLD_NOW | RTLD_NOLOAD);
-                auto finish = plugin ? reinterpret_cast<void (*)()>(dlsym(plugin, "camera_finish")) : nullptr;
-                if (finish) finish();
-                else if (!result) result = 74;
+                auto finish = plugin ? reinterpret_cast<int (*)()>(dlsym(plugin, "camera_finish_checked")) : nullptr;
+                const int finished = finish ? finish() : 74;
+                if (!result) result = finished;
+                if (plugin) dlclose(plugin);
 #endif
                 std::fprintf(stderr, "hwl session released id=%u\n", id);
             }
@@ -186,16 +200,10 @@ static int inspect_hwl_devices(void *provider, const std::vector<unsigned> &ids)
 #ifdef HWL_BRIDGE
         if (!panther::sendPacket({panther::magic, 2, id, 1})) return 84;
 #ifdef HWL_KIT_CP2A
-        if (++nextId == 2) break;
-#endif
-        char next;
-        auto n = recv(panther::socketFd, &next, 1, MSG_PEEK);
-#ifdef HWL_KIT_CP2A
-        if (!n) return 85;
+        if (run.Complete()) break;
 #else
-        if (!n) break;
+        closedOnce = true;
 #endif
-        if (n < 0) return 85;
 #endif
     }
     return 0;

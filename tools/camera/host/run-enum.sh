@@ -11,6 +11,8 @@ vdi=libpanther_camera_vdi.z.so
 sdk=${OHOS_NATIVE_HOME:-"$HOME/Library/OpenHarmony/Sdk/23/native"}
 display=${HWL_KIT_DISPLAY:-0}
 [[ $display == 0 || ( $display == 1 && $mode == kit ) ]]
+live=${HWL_KIT_LIVE:-0}
+[[ $live == 0 || ( $live == 1 && $mode == kit && $display == 0 ) ]]
 trial=enum-trial
 if [[ $mode == kit ]]; then
     [[ $hap == 0 ]]
@@ -67,6 +69,7 @@ if test $mode != check; then
     if grep -qx 'publish=0' trial.log; then
         timeout 3 ./list || echo during=\$?
         if test $mode = kit; then
+            kit_live=$live
             kit_display=$display
             kit_app || echo app_failed=1
         fi
@@ -91,9 +94,10 @@ test \"\$before\" = \"\$(pidof camera_service)\"
 echo CLEAN" |tee "$log"
 grep -qx CLEAN "$log"
 if [[ $mode == kit ]]; then
-    source=--synthetic
-    if [[ $display == 1 ]]; then source=--display; fi
-    python3 -B "$(dirname "$0")/../bridge/check_kit.py" "$source" "$log"
+    source=(--synthetic)
+    if [[ $live == 1 ]]; then source+=(--live); fi
+    if [[ $display == 1 ]]; then source=(--display); fi
+    python3 -B "$(dirname "$0")/../bridge/check_kit.py" "${source[@]}" "$log"
     grep -qx 'synthetic_reaped=1' "$log"
     test "$(grep -c 'KitProbe: completed=2$' "$log")" = 1
     if grep -Eq 'app_failed=|KitProbe: (error|stop_error)=' "$log"; then exit 1; fi

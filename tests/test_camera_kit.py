@@ -3,7 +3,7 @@ import unittest
 from tools.camera.bridge.check_kit import verify
 
 
-def fixture(synth, display=False):
+def fixture(synth, display=False, live=False):
     kind = 'synthetic' if synth else 'cp2a'
     absent = 'hdf_camera=0 total=13'
     lines = [absent, 'kit_app_pid=302', 'kit_ready='+kind, absent, 'publish=0', 'hdf_camera=1 total=14']
@@ -21,7 +21,11 @@ def fixture(synth, display=False):
             if not synth:
                 lines += [f'hwl frame id={side} count=1 timestamp_ns={stamp} ready=1 error=0 flush=0',
                           f'bridge transfer={side} rc=0']
-            app.append(f'stamp={side} index={i} ns={stamp}')
+            if not live:
+                app.append(f'stamp={side} index={i} ns={stamp}')
+        if live:
+            app.extend([f'live={side} began=1 ended=1', f'display_side={side} errors=0'])
+            continue
         app.append(f'side={side} frames=8 errors=0')
     lines += [kind+'_reaped=1', 'remove=0', absent]
     lines += ['01-01 00:00:00.001 302 302 I A01200/KitProbe: '+s for s in app+['completed=2']]
@@ -45,6 +49,20 @@ class KitTest(unittest.TestCase):
                 verify(data, synth)
             with self.assertRaises(ValueError):
                 verify(fixture(synth), display=True)
+
+    def test_surface_callbacks(self):
+        for synth in (False, True):
+            data = fixture(synth, live=True)
+            verify(data, synth, live=True)
+            for old in ('began=1', 'ended=1', 'display_side=1 errors=0'):
+                with self.assertRaises(ValueError):
+                    verify(data.replace(old, 'invalid', 1), synth, live=True)
+            with self.assertRaises(ValueError):
+                verify(data, not synth, live=True)
+            with self.assertRaises(ValueError):
+                verify(data, synth)
+        with self.assertRaises(ValueError):
+            verify(fixture(False, live=True).replace('transfer=1 rc=0','transfer=1 rc=1'), live=True)
 
     def test_both_sources(self):
         for synth in (False, True):

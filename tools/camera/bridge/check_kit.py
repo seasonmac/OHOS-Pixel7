@@ -1,10 +1,12 @@
-"""Cross-check a single foreground ImageReceiver session with its producer."""
+"""Cross-check a single foreground CameraKit session with its producer."""
 import argparse
 from pathlib import Path
 import re
 
 
-def verify(text, synthetic=False, display=False):
+def verify(text, synthetic=False, display=False, live=False):
+    if display and live:
+        raise ValueError('incompatible surface modes')
     synthetic = synthetic or display
     lines = text.splitlines()
     kind = 'synthetic' if synthetic else 'cp2a'
@@ -49,6 +51,9 @@ def verify(text, synthetic=False, display=False):
     expected = []
     for side in range(2):
         expected.extend(f'{step}={side}' for step in ('receiver', 'input', 'opened', 'commit', 'start'))
+        if live:
+            expected.extend([f'live={side} began=1 ended=1', f'display_side={side} errors=0'])
+            continue
         if display:
             for frame in (1, 8):
                 surface = app[len(expected)] if len(app) > len(expected) else ''
@@ -70,8 +75,12 @@ if __name__ == '__main__':
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--synthetic', action='store_true')
     group.add_argument('--display', action='store_true')
+    parser.add_argument('--live', action='store_true')
     args = parser.parse_args()
-    verify(args.log.read_text(), args.synthetic, args.display)
+    verify(args.log.read_text(), args.synthetic, args.display, args.live)
+    if args.live:
+        print('KIT_SURFACE_CALLBACKS_OK source=' + ('synthetic' if args.synthetic else 'cp2a'))
+        raise SystemExit(0)
     if args.display:
         print('KIT_DISPLAY_OK source=synthetic')
         raise SystemExit(0)

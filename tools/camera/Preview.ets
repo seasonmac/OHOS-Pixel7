@@ -11,7 +11,8 @@ import { BusinessError } from '@ohos.base'
 struct PreviewProbe {
   @State status: string = 'Ready'
   @State busy: boolean = false
-  private display: boolean = AppStorage.get<boolean>('kitDisplay') ?? false
+  private live: boolean = AppStorage.get<boolean>('kitLive') ?? false
+  private display: boolean = this.live || (AppStorage.get<boolean>('kitDisplay') ?? false)
   private controller: XComponentController = new XComponentController()
   private check: SurfaceCheck = new SurfaceCheck()
   private visible: boolean = false
@@ -59,6 +60,7 @@ struct PreviewProbe {
     let released = 0
     this.report('receiver=' + side)
     let receiver: image.ImageReceiver | undefined
+    let began = false
     let ended = false
     let matched = false
     if (!this.display) {
@@ -96,14 +98,28 @@ struct PreviewProbe {
           })
         })
       } else {
+        if (this.live) {
+          output.on('frameStart', (err: BusinessError) => {
+            if (err || began || ended) { bad++ } else { began = true }
+          })
+          output.on('error', () => { bad++ })
+        }
         output.on('frameEnd', (err: BusinessError) => {
-          if (err) { bad++ } else { ended = true }
+          if (err || (this.live && (!began || ended))) { bad++ } else { ended = true }
         })
       }
       this.report('start=' + side)
       await session.start()
       started = true
-      if (this.display) {
+      if (this.live) {
+        // No window sampling on a hardware stream. Pair callback evidence
+        // with the producer's buffer and timestamp records on the host.
+        for (let i = 0; i < 400 && this.visible && !ended && !bad; ++i) {
+          await new Promise<void>((resolve) => { setTimeout(resolve, 20) })
+        }
+        matched = this.visible && began && ended
+        this.report('live=' + side + ' began=' + Number(began) + ' ended=' + Number(ended))
+      } else if (this.display) {
         for (const frame of [1, 8]) {
           this.check.best = 0
           this.check.transform = -1

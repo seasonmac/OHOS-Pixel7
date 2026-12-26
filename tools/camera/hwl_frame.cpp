@@ -95,8 +95,9 @@ struct State {
         if (native) dlclose(native);
     }
 
-    void arm(uint32_t frame, unsigned count, bool managed) {
+    bool arm(uint32_t frame, unsigned count, bool managed) {
         std::lock_guard<std::mutex> guard(callbackMutex);
+        if (current || error) return false;
         current = frame;
         ready = false;
         output = 0;
@@ -104,6 +105,7 @@ struct State {
         returns.Clear();
         issued = managed ? 0 : 1;
         available = managed ? count : 0;
+        return true;
     }
 
     void awaitOutput(const panther::Deadline &frameBudget) {
@@ -160,6 +162,7 @@ std::shared_ptr<State> state;
 
 extern "C" int camera_callbacks(void *hal, void *session)
 {
+    if (state || !hal || !session) return 65;
     using Attach = void (*)(void *, const Callbacks &, const void *);
     auto attach = reinterpret_cast<Attach>(dlsym(hal,
         "_ZN7android17google_camera_hal19CameraDeviceSession18SetSessionCallbackERKNS0_27CameraDeviceSessionCallbackERKNS0_15ThermalCallbackE"));
@@ -217,9 +220,15 @@ extern "C" int camera_callbacks(void *hal, void *session)
 }
 
 // Keep callbacks and hardware buffers alive until after the session destructor.
-extern "C" void camera_finish()
+extern "C" int camera_finish_checked()
 {
-    state.reset();
+    auto s = std::move(state);
+    if (!s) return 0; // A diagnostic may close before configuring streams.
+    // Session destruction can deliver a final callback. Do not silently drop
+    // a duplicate return or late HAL error when switching to the next lens.
+    std::lock_guard<std::mutex> captureGuard(s->captureMutex);
+    std::lock_guard<std::mutex> callbackGuard(s->callbackMutex);
+    return s->current || s->error || !s->sequence.idle() ? 74 : 0;
 }
 
 static int capture(void *hal, void *session, unsigned id, uint64_t usage, bool managed, unsigned maximum,
@@ -247,7 +256,7 @@ static int capture(void *hal, void *session, unsigned id, uint64_t usage, bool m
     using Handle = const void *(*)(const AHardwareBuffer *);
     auto allocate = reinterpret_cast<Allocate>(dlsym(native, "AHardwareBuffer_allocate"));
     auto handle = reinterpret_cast<Handle>(dlsym(native, "AHardwareBuffer_getNativeHandle"));
-    s->release = reinterpret_cast<decltype(s->release)>(dlsym(native, "AHardwareBuffer_release"));
+    if (!s->release) s->release = reinterpret_cast<decltype(s->release)>(dlsym(native, "AHardwareBuffer_release"));
     if (!allocate || !handle || !s->release || (usage & AHARDWAREBUFFER_USAGE_PROTECTED_CONTENT)) return 67;
     AHardwareBuffer_Desc desc{};
     desc.width = 640;
@@ -269,7 +278,7 @@ static int capture(void *hal, void *session, unsigned id, uint64_t usage, bool m
     }
     std::fprintf(stderr, "hwl buffer id=%u allocation=%d managed=%d\n", id, rc, managed);
     if (rc || !s->memory[count-1]) return 68;
-    s->arm(frame, count, managed);
+    if (!s->arm(frame, count, managed)) return 74;
     std::vector<Request> requests(1);
     auto &request = requests.front();
     request.frame = frame;
@@ -296,7 +305,7 @@ static int capture(void *hal, void *session, unsigned id, uint64_t usage, bool m
                  id, ok, static_cast<unsigned long long>(s->timestamp.load()), s->ready.load(),
                  s->error.load(), flushed);
     if (!ok) return complete ? 71 : 75;
-    if (!destination) return 0;
+    if (!destination) return s->sequence.complete(s->timestamp.load()) ? 0 : 80;
     const unsigned result = s->output.load();
     const unsigned issued = s->issued.load();
     if (!result || result > issued || issued > count || mask != (1u << issued) - 1) return 75;

@@ -3,7 +3,9 @@
 kit_app() {
     test -z "$(pidof org.panther.devprobe || true)" || return 1
     power-shell wakeup || return 1
-    if test "${kit_display:-0}" = 1; then
+    if test "${kit_live:-0}" = 1; then
+        aa start -b org.panther.devprobe -a EntryAbility --ps probe kitLive || return 1
+    elif test "${kit_display:-0}" = 1; then
         aa start -b org.panther.devprobe -a EntryAbility --ps probe kitDisplay || return 1
     else
         aa start -a EntryAbility -b org.panther.devprobe -W || return 1

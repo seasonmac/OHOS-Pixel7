@@ -49,6 +49,9 @@ fi
 binder=${HWL_DRIVER_BINDER:-0}
 [[ $binder == 0 || ( $binder == 1 && $driver == 1 && $frames == 8 ) ]]
 kit=${HWL_KIT_CP2A:-0}
+live=${HWL_KIT_LIVE:-0}
+[[ $live == 0 || ( $live == 1 && $kit == 1 ) ]]
+[[ ${HWL_KIT_DISPLAY:-0} == 0 ]]
 [[ $kit == 0 || $kit == 1 ]]
 if [[ $kit == 1 ]]; then
     [[ $driver == 1 && $binder == 0 && $frames == 8 && ${HWL_KIT_SYNTH:-0} == 0 && ${HWL_ENUM_ONLY:-0} == 0 ]]
@@ -167,7 +170,7 @@ for f in "${files[@]}"; do
     hdc -t "$serial" file send "$d/$f" "$dir/${f##*/}"
     phone "sha256sum $dir/${f##*/}"|grep "^$hash "
 done
-phone "bridge_kit=$kit; bridge_binder=$binder; bridge_driver=$driver; bridge_repeat=$repeat; bridge_preview=$frames; bridge_config=${HWL_CONFIGURE:-0}; mode=$mode; reuse=$reuse; cd $dir && mkdir work && cd work && tar xf ../runtime.tar || exit 1; $(cat tools/camera/hwl-device.sh)" |
+phone "kit_live=$live; bridge_kit=$kit; bridge_binder=$binder; bridge_driver=$driver; bridge_repeat=$repeat; bridge_preview=$frames; bridge_config=${HWL_CONFIGURE:-0}; mode=$mode; reuse=$reuse; cd $dir && mkdir work && cd work && tar xf ../runtime.tar || exit 1; $(cat tools/camera/hwl-device.sh)" |
     tr -d '\r' | tee "$d/hwl.log"
 checks=()
 if [[ $frames == 8 ]]; then checks+=(--burst); fi
@@ -180,7 +183,9 @@ if [[ ${HWL_CONFIGURE:-0} == 1 ]]; then checks+=(--configure); fi
 if [[ ${HWL_FRAME:-0} == 1 || ${HWL_PREVIEW:-0} == 1 ]]; then checks+=(--frame); fi
 python3 tools/camera/hwl.py "$d/hwl.log" "${mode:-${3:-}}" ${checks[@]+"${checks[@]}"}
 if [[ $kit == 1 ]]; then
-    python3 -B tools/camera/bridge/check_kit.py "$d/hwl.log"
+    kit_args=()
+    if [[ $live == 1 ]]; then kit_args+=(--live); fi
+    python3 -B tools/camera/bridge/check_kit.py "$d/hwl.log" ${kit_args[@]+"${kit_args[@]}"}
 elif [[ $binder == 1 ]]; then
     python3 tools/camera/bridge/check_driver.py "$d/hwl.log" --repeat --binder
 elif [[ $driver == 1 ]]; then

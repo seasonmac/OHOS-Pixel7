@@ -7,7 +7,9 @@ export default class EntryAbility extends UIAbility {
   private page: string = 'pages/Index'
 
   onCreate(want: Want): void {
-    if (want.parameters?.probe === 'kitDisplay') {
+    if (want.parameters?.probe === 'kitLive') {
+      AppStorage.setOrCreate<boolean>('kitLive', true)
+    } else if (want.parameters?.probe === 'kitDisplay') {
       AppStorage.setOrCreate<boolean>('kitDisplay', true)
     } else if (want.parameters?.probe === 'speakerPause') {
       AppStorage.setOrCreate<boolean>('pauseBeforeStop', true)

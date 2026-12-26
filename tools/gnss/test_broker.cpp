@@ -1,4 +1,4 @@
-// Offline adapter and broker wire test. No receiver, location or satellite data.
+// Offline adapter and broker wire test. Synthetic satellite lists only, no receiver or fixes.
 #include "broker_ipc.h"
 #include <cassert>
 #include <cerrno>
@@ -43,7 +43,7 @@ static int testConnect(int, sockaddr *addr, socklen_t len)
 #undef connect
 #undef brokerPeer
 
-static int events[6], count;
+static int events[8], count;
 extern "C" int exerciseClient(int error, int report);
 
 extern "C" void expireClient(int gate);
@@ -99,8 +99,8 @@ static void sessionTest(bool recovery, Expiry expiry = NONE)
     assert(waitpid(pid, &exitCode, 0) == pid && exitCode == 0);
     assert(read(report[0], &result, sizeof(result)) == sizeof(result) && result == 0);
     close(report[0]);
-    int expected[] = {3, 1, 0, 0, 2, 4};
-    assert(count == 6 && !memcmp(events, expected, sizeof(expected)));
+    int expected[] = {3, 1, 0, 0, 2, 64, 2, 4};
+    assert(count == 8 && !memcmp(events, expected, sizeof(expected)));
     count = 0;
 }
 
@@ -135,12 +135,28 @@ int main()
     callbacks.size = sizeof(callbacks);
     callbacks.gnssCallback.size = sizeof(callbacks.gnssCallback);
     callbacks.gnssCallback.gnssWorkingStatusUpdate = [](uint16_t *code) {
-        assert(count < 6);
+        assert(count < 8);
         events[count++] = *code;
     };
     callbacks.gnssCallback.satelliteStatusUpdate = [](GnssSatelliteStatus *info) {
-        assert(count < 6 && info && !info->satellitesNum);
-        events[count++] = 0;
+        assert(count < 8 && info && info->size == sizeof(*info));
+        const auto n = info->satellitesNum;
+        assert(n == 0 || n == 2 || n == 64);
+        for (int i = 0; i < static_cast<int>(n); ++i) {
+            const auto &sv = info->satellitesList[i];
+            assert(sv.size == sizeof(sv));
+            if (n == 2) {
+                assert(sv.satelliteId == (i ? 5 : 1) && sv.cn0 == (i ? 21 : 14));
+                assert(sv.elevation == i * 20 && sv.azimuth == i * 80);
+                assert(!sv.constellationCategory && !sv.carrierFrequency && !sv.satelliteAdditionalInfo);
+            } else {
+                assert(sv.satelliteId == i + 1 && sv.cn0 == i + 1 && sv.constellationCategory == 1);
+                assert(sv.elevation == 45 && sv.azimuth == 90);
+                assert(sv.satelliteAdditionalInfo == (i % 2 ? 12u : 0u));
+                assert(sv.carrierFrequency == (i % 2 ? 1575420000.0f : 0.0f));
+            }
+        }
+        events[count++] = n;
     };
     callbacks.gnssCallback.locationUpdate = [](GnssLocation *) { assert(false); };
     assert(start(1) == -EINVAL);

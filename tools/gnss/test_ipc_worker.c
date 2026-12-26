@@ -1,5 +1,5 @@
 // Host test only. Drive the real CP2A callback table with status headers
-// and zero-length lists. No sensor, coordinates or satellite entries.
+// and synthetic satellite lists. No receiver access or coordinates.
 #define _GNU_SOURCE
 #include <poll.h>
 #include <assert.h>
@@ -55,6 +55,35 @@ static void notify(uint16_t code)
     struct { size_t size; uint16_t code; } h = {16, code};
     cb.status(&h);
 }
+// Construct both callback layouts independently of the adapter wire types.
+static void syntheticLists(void)
+{
+    struct Legacy { size_t size; int id; float cn0, elevation, azimuth; };
+    struct Modern {
+        size_t size;
+        int16_t id;
+        uint8_t constellation, pad;
+        float cn0, elevation, azimuth, carrier;
+        uint8_t flags;
+        uint8_t reserved[11];
+    };
+    struct { size_t size; int count; struct Legacy list[32]; unsigned masks[3]; } gps = {0};
+    struct { size_t size; int count; struct Modern list[64]; } gnss = {0};
+    _Static_assert(sizeof(gps) == 800 && sizeof(gnss) == 2576, "CP2A table layouts");
+    gps.size = sizeof(gps);
+    gps.count = 2;
+    gps.list[0] = (struct Legacy){24, 1, 14, 0, 0};
+    gps.list[1] = (struct Legacy){24, 5, 21, 20, 80};
+    cb.gps_sv(&gps);
+    gnss.size = sizeof(gnss);
+    gnss.count = 64;
+    for (int i = 0; i < 64; ++i) {
+        gnss.list[i] = (struct Modern){40, i + 1, 1, 0, i + 1, 45, 90, 1575420000.0f,
+                                      i % 2 ? 12 : 0, {0}};
+    }
+    cb.gnss_sv(&gnss);
+}
+
 static int startTest(void)
 {
     assert(failure != 1);
@@ -69,6 +98,7 @@ static int startTest(void)
     cb.gps_sv(empty);
     empty[0] = 2576;
     cb.gnss_sv(empty);
+    if (broker) syntheticLists();
     return 0;
 }
 static int stopTest(void)

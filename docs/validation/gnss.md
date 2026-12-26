@@ -321,3 +321,9 @@ gnss-recovery-super27 是中间镜像，以 wake-pair23 为基线，只更新框
 启动 78749edb，fastboot 写入 super 七段，原内核与 boot_a 的 Build ID 一致。system 和 vendor 从 dm-0 和 dm-1 回读，两个 DLKM 未建立 dm-2、dm-3，改按 super 的 LP 扇区偏移直接读取。四个摘要均匹配，GNSS 库、显示库和 HAP 校验库与预期一致。开机后 location_host 896、broker 2225 就绪，未发起定位时 nstandby、sspmcureq 和模块引用均为零。
 
 室内对照使用 20 秒版普通 DevProbe，进程 2662。通过系统控制中心的位置信息开关临时启用定位，仅授予使用期间精确位置。14:20:26.509 和 14:20:50.378 先后订阅成功，两次运行各收到 12 张空星表，均未出现有效 GNSS 或其他来源回调。第 5 秒 nstandby 两次均为 1，停止约 3 秒后两次均为 0，引用归零，应用两次均为 released=true。开关已恢复关闭。证据见 active1.log、end1.log、active2.log、end2.log、disabled.log。不据此判定异常断开恢复或有效定位已通过。
+
+### 30 秒前台探针与断线前记录
+
+启动 78749edb，重新签名并安装 30 秒版 DevProbe，PID 4009。14:23:35.259 记录 subscribed=1。out/trio2/window29/partial.log 中，首张星表在应用开始计时后 8364 ms 到达，最后可见回调为 26359 ms，共 19 张，卫星数均为 0，间隔范围 985–1009 ms，中位数 999.5 ms。此片段未出现首次有效 GNSS 回调。USB 断开前没有收到结束标志，不能断言测试全程在窗边，也不能判定天线或射频故障。定位开关恢复及测试包卸载待重新连接确认。
+
+用 `python3 -B -m unittest discover -s tests -p test_gnss_adapter.py -v` 复测。out/trio2/window29/adapter.log 的 4 项主机测试通过。回归用合成的 800 字节 GPS 和 2576 字节 GNSS 回调，依次传递 0、0、2、64 颗卫星。经 gps_client.c、进程间套接字和 adapter.cpp 后，厂商接口回调数目及字段符合预期，包括载频有效位。该结果只覆盖已假设的二进制布局及适配器传输，不证明真机收到过非空列表，也未覆盖 OHOS 框架到 HAP 的非空传递。

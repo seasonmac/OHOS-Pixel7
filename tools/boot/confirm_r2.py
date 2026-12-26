@@ -15,12 +15,20 @@ PARTS = {
 }
 
 
+WAKE_PARTS = {
+    **PARTS,
+    'by-name/vendor_boot_a': 'd5fe050684bee41cb03f096c130f6e9513bc6ab3cc45dec2b6b8bbd0cba12011',
+    'dm-0': 'abf4fdf5cbde69423aa70e7a1f7689c5351f0848fa7699382363417dca8a3f0a',
+    'dm-1': '859292c4988c5f76e346be1a37254d590245367897591e3147e6a3d142d12598',
+}
+
+
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
 
 
-def run(target, sdk, backup, confirm):
+def run(target, sdk, backup, confirm, wake_pair23=False):
     def hdc(*args):
         return subprocess.check_output(['hdc', '-t', target, *args], text=True, timeout=45).strip()
 
@@ -47,7 +55,23 @@ def run(target, sdk, backup, confirm):
 
     boot_id = healthy()
     print('boot', boot_id, flush=True)
-    for part, expected in PARTS.items():
+    if wake_pair23:
+        if __package__:
+            from .compare_kernel import check
+        else:
+            from compare_kernel import check
+        require(check(target, Path('out/p1-kernel/r2/candidate/boot.img')), 'temporary kernel')
+        require(shell('cat /sys/block/dm-0/dm/name /sys/block/dm-1/dm/name').splitlines() ==
+                ['system_a', 'vendor_a'], 'unexpected partition mapping')
+        require(' / ext4 ro,' in shell('cat /proc/mounts'), 'writable root')
+        require(shell('sha256sum /system/lib64/libdms.z.so').split()[0] ==
+                'c4db87fc2781c0a9be1ab0da9fd3e61d0524f50be5fbafb6c0183ad10ecb2586', 'wrong DMS')
+        for name in ('foundation', 'composer_host', 'hdcd'):
+            require(shell('pidof ' + name).isdigit(), name)
+        require('Current State: AWAKE' in shell('hidumper -s PowerManagerService -a "-s"') and
+                shell('cat /sys/class/backlight/panel0-backlight/bl_power') == '0', 'not awake')
+        backup = backup/'wake-pair23'
+    for part, expected in (WAKE_PARTS if wake_pair23 else PARTS).items():
         require(shell('sha256sum /dev/block/' + part).split()[0] == expected, part)
     with tempfile.TemporaryDirectory() as tmp:
         binary = Path(tmp)/'confirm'
@@ -96,5 +120,6 @@ if __name__ == '__main__':
     parser.add_argument('target')
     parser.add_argument('--sdk', type=Path, default=Path.home()/'Library/OpenHarmony/Sdk/23/native')
     parser.add_argument('--backup', type=Path, default=Path('out/p1-kernel/r2/slot'))
+    parser.add_argument('--wake-pair23', action='store_true')
     parser.add_argument('--confirm', action='store_true')
     run(**vars(parser.parse_args()))

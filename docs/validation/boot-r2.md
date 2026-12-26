@@ -45,3 +45,13 @@ UFS LUN、分区节点、启动完成参数、桌面、渲染服务、证书节�
 ## 37de4ab3 临时内核识别
 
 运行内核 Build ID 8be82db71f537664d00f6619223d7449f6d24716 与服务器 out/xpm-check.Y2AhKhvy/obj/vmlinux 相同，与 boot_a 中的 4c898896903fe91d44e9ec99a07e2c63f8ffe8b4 不同。服务器 Module.symvers 与本地 out/p1-kernel/link02/Module.symvers 的 SHA256 均为 ed35cfb11930c8bf01b0fd050050545ec9c92dbc6c8e127ec6a91b858a4f5312。该次运行不能证明 boot_a 成功启动。此前检查发现 A 槽成功位已清除，B 槽不可启动。本轮未修改 DevInfo，未重启或刷写。
+
+## wake-pair23 独立校验
+
+原来的 r2 入口不变。仅对已刷入的 [wake-pair23](display-wake.md) 候选，使用下列只读复核指令。
+
+```sh
+python3 -B tools/boot/confirm_r2.py "$serial" --wake-pair23 --backup out/trio2/wake22/slot
+```
+
+这一配置另行固定 system、vendor、vendor_boot 和 libdms 摘要，核对正在运行的内核 Build ID 与 A 槽存档一致、根文件系统只读、映射名称、显示进程、HDC 和亮屏状态。仍沿用 r2 工具原来的槽位记录格式及唯一允许的初始值，不适用于临时内核。启动 989748ac 的第一次检查记录在 out/trio2/wake22/slot-check.log，retry=2 active=1 successful=0 plan=1，128 字节本地备份读回一致。只读检查不改变启动成功位。

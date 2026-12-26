@@ -9,6 +9,30 @@ let nextId = 0, now = 1000, failedEvent = '', fails = 0, syncDisable = false
 const callbacks = new Map()
 const forbidden = new Proxy({}, { get() { throw Error('read stale payload') } })
 const reports = []
+let saved, staged, shortWrite = false, closed = true
+const fs = {
+  OpenMode: {CREATE: 1, WRITE_ONLY: 2, TRUNC: 4},
+  openSync(path, mode) {
+    assert.equal(path, '/private/gnss.json.tmp')
+    assert.equal(mode, 7)
+    assert(closed)
+    closed = false
+    return {fd: 8}
+  },
+  writeSync(fd, data) {
+    assert.equal(fd, 8)
+    staged = JSON.parse(data)
+    return data.length - Number(shortWrite)
+  },
+  fsyncSync(fd) { assert.equal(fd, 8) },
+  closeSync(file) { assert.equal(file.fd, 8); closed = true },
+  renameSync(from, to) {
+    assert(closed)
+    assert.equal(from, '/private/gnss.json.tmp')
+    assert.equal(to, '/private/gnss.json')
+    saved = staged
+  }
+}
 const geo = {
   LocationSourceType: { GNSS: 1 },
   LocationRequestPriority: { ACCURACY: 1 },
@@ -30,13 +54,13 @@ const geo = {
   }
 }
 const page = require('node:vm').runInNewContext(stripTypeScriptTypes(logic) + '\nnew Gnss()', {
-  geo, Date: { now: () => now }, canIUse: () => true,
+  geo, fs, Date: { now: () => now }, canIUse: () => true,
   access: { createAtManager: () => ({checkAccessTokenSync: () => 0}) },
   hilog: { info(domain, tag, format, value) { reports.push(value) } },
   setTimeout(fn, ms) { timers.set(++nextId, {fn, ms}); return nextId },
   clearTimeout(id) { timers.delete(id) }
 })
-page.getUIContext = () => ({getHostContext: () => ({applicationInfo: {accessTokenId: 1}})})
+page.getUIContext = () => ({getHostContext: () => ({filesDir: '/private', applicationInfo: {accessTokenId: 1}})})
 function timer(ms) {
   assert.equal(timers.size, 1)
   const pending = timers.get(page.timer)
@@ -86,6 +110,8 @@ callbacks.get('locationEnabledChange')(false)
 idle()
 assert(!page.locationOn)
 page.start()
+assert.equal(saved.reason, 'pending')
+assert.equal(saved.released, false)
 reports.length = 0
 now += 8000
 callbacks.get('satelliteStatusChange')({satellitesNumber: 4})
@@ -101,6 +127,21 @@ now += 21000
 fix(forbidden)
 idle()
 assert.equal(reports.at(-1), 'end=timeout reports=1 peak=4 gnss=2 other=2 released=true')
+assert.deepEqual(saved, {reason: 'timeout', released: true, elapsedMs: 30000,
+  reports: 1, peak: 4, gnss: 2, other: 2, firstReportMs: 8000, firstGnssMs: 8500})
+shortWrite = true
+page.start()
+idle()
+assert(closed)
+shortWrite = false
+page.start()
+assert.equal(saved.reason, 'pending')
+assert.equal(saved.firstGnssMs, -1)
+shortWrite = true
+timer(30000)()
+idle()
+assert(closed && saved.reason === 'pending')
+shortWrite = false
 page.start()
 now += 30001
 callbacks.get('locationChange')(forbidden)

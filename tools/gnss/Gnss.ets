@@ -1,3 +1,4 @@
+import fs from '@ohos.file.fs'
 import geo from '@ohos.geoLocationManager'
 import access from '@ohos.abilityAccessCtrl'
 import common from '@ohos.app.ability.common'
@@ -23,6 +24,34 @@ struct Gnss {
   private onFix?: (fix: geo.Location) => void
   private onSwitch?: (enabled: boolean) => void
   private started: number = 0
+  private firstReportMs: number = -1
+  private firstFixMs: number = -1
+  private elapsedMs: number = -1
+  private resultPath: string = ''
+
+  // Publish only one bounded summary. Never persist the raw callbacks.
+  private saveResult(reason: string, released: boolean): boolean {
+    try {
+      const tmp = this.resultPath + '.tmp'
+      const value = JSON.stringify({
+        reason: reason, released: released, elapsedMs: this.elapsedMs,
+        reports: this.tables, peak: this.peak, gnss: this.fixes, other: this.other,
+        firstReportMs: this.firstReportMs, firstGnssMs: this.firstFixMs
+      })
+      const file = fs.openSync(tmp, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC)
+      try {
+        if (fs.writeSync(file.fd, value) !== value.length) { throw new Error('short summary') }
+        fs.fsyncSync(file.fd)
+      } finally {
+        fs.closeSync(file)
+      }
+      fs.renameSync(tmp, this.resultPath)
+      return true
+    } catch (err) {
+      this.log('summary_error=' + (err as BusinessError).code)
+      return false
+    }
+  }
 
   private log(value: string): void {
     hilog.info(0x1200, 'PantherGnss', '%{public}s', value)
@@ -70,6 +99,7 @@ struct Gnss {
   private stop(reason: string): void {
     if (!this.pending() && this.timer < 0) { return }
     // Invalidate queued callbacks before off(), even when a handle cannot be released.
+    if (this.elapsedMs < 0) { this.elapsedMs = Date.now() - this.started }
     const cleanup = ++this.generation
     if (this.timer >= 0) { clearTimeout(this.timer); this.timer = -1 }
     if (this.onFix) {
@@ -105,6 +135,7 @@ struct Gnss {
     }
     this.status = this.busy ? '取消订阅失败，请重试停止' : reason === 'error' ? '启动失败' :
       reason === 'disabled' ? '系统定位已关闭' : '已停止'
+    if (!this.saveResult(reason, !this.busy) && !this.busy) { this.status = '已停止，结果保存失败' }
     this.log('end=' + reason + ' reports=' + this.tables + ' peak=' + this.peak +
       ' gnss=' + this.fixes + ' other=' + this.other + ' released=' + !this.busy)
   }
@@ -116,6 +147,15 @@ struct Gnss {
     this.peak = 0
     this.fixes = 0
     this.other = 0
+    this.firstReportMs = -1
+    this.firstFixMs = -1
+    this.elapsedMs = -1
+    this.resultPath = (this.getUIContext().getHostContext() as common.UIAbilityContext).filesDir + '/gnss.json'
+    if (!this.saveResult('pending', false)) {
+      this.status = '无法保存结果，未启动'
+      this.busy = false
+      return
+    }
     this.started = Date.now()
     this.retries = 0
     const session = ++this.generation
@@ -145,6 +185,7 @@ struct Gnss {
       }
       const onSat = (info: geo.SatelliteStatusInfo): void => {
         if (!live()) { return }
+        if (this.tables === 0) { this.firstReportMs = Date.now() - this.started }
         this.tables++
         this.log('elapsed_ms=' + (Date.now() - this.started) + ' satellites=' + info.satellitesNumber)
         this.peak = Math.max(this.peak, info.satellitesNumber)
@@ -157,7 +198,10 @@ struct Gnss {
         if (!live()) { return }
         if (fix.sourceType === geo.LocationSourceType.GNSS && fix.timeStamp >= this.started) {
           this.fixes++
-          if (this.fixes === 1) { this.log('first_gnss_ms=' + (Date.now() - this.started)) }
+          if (this.fixes === 1) {
+            this.firstFixMs = Date.now() - this.started
+            this.log('first_gnss_ms=' + this.firstFixMs)
+          }
         } else {
           this.other++
         }

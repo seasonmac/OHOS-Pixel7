@@ -145,3 +145,11 @@ bash tools/devprobe/sign.sh "$serial" "$unsigned"
 ```
 
 单独构建此变体。确认 org.panther.devprobe 未安装后按常规流程安装启动。启动仅查询系统开关和授权状态。经用户同意后开启系统定位、点「申请前台定位权限」并选择精确定位，再点「开始 30 秒测试」。切到后台或点「停止」会取消订阅。检查 PantherGnss 日志的 released、星表数、最大卫星数、GNSS 和其他回调计数，不输出坐标。GNSS 回调只按来源和时间筛选，无法据此证明定位精度。测试结束恢复原开关、卸载本次安装的包。
+
+为便于拔线后移到窗边，先确认定位开关及前台授权已生效，在测试地点再按「开始 30 秒测试」，保持页面在前台。看到「已停止」后接回 USB，在卸载前读取应用私有目录的最后一轮摘要。
+
+```sh
+hdc -t "$serial" file recv /data/app/el2/100/base/org.panther.devprobe/files/gnss.json "$out/gnss.json"
+```
+
+本机测试用户为 100。每次开始先写 pending，结束用临时文件替换，只保存停止原因、释放标志、耗时和计数，不保存位置、星号或信号值。若页面提示保存失败，不要使用旧文件。只有 reason=timeout 且 released=true 且 elapsedMs 达到 30000 才算完成整轮，仍要独立核对驱动是否待机。firstReportMs、firstGnssMs 为开始后至首次星表或首次本轮 GNSS 回调的毫秒数，-1 表示未收到。peak 为星表卫星数峰值；其他来源或过期回调只计入 other。卸载时一并清除私有文件。

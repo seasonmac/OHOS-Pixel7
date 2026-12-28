@@ -24,7 +24,12 @@ class PantherMfc {
         unsigned size=0;
         Memory()=default;
         Memory(const Memory&)=delete;
-        ~Memory(){if(p)munmap(p,size); if(fd>=0)close(fd);}
+        ~Memory(){reset();}
+        void reset(){
+            if(p)munmap(p,size);
+            if(fd>=0)close(fd);
+            p=nullptr;fd=-1;size=0;
+        }
         int allocate(int heap,unsigned n){
             if(!n||n>16*1024*1024)return -EINVAL;
             size=(n+4095)&~4095u;
@@ -76,6 +81,30 @@ class PantherMfc {
             planes[j].length=m.size;planes[j].m.fd=m.fd;planes[j].bytesused=bytes;
         }
         return op(VIDIOC_QBUF,&b);
+    }
+    // GS201 signals an in-stream resolution change by draining the capture
+    // queue. Only rebuild it when MFC51_VIDEO_CHECK_STATE confirms RES_DETECT.
+    // Keep the coded input queue and outstanding timestamp cookies intact.
+    int handleDrain(int failure){
+        v4l2_control state{};
+        state.id=(0x00990000U | 0x2000)+13;
+        if(eos || op(VIDIOC_G_CTRL,&state) || state.value!=1)return failure;
+        int rc=stream(DST,false);
+        if(rc)return rc;
+        receiving=false;
+        v4l2_requestbuffers release{};
+        release.type=DST;
+        release.memory=V4L2_MEMORY_DMABUF;
+        if((rc=op(VIDIOC_REQBUFS,&release)))return rc;
+        for(auto& pair:output)for(auto& plane:pair)plane.reset();
+        nout=0;
+        cropX=cropY=0;
+        width=height=0;
+        rc=initOutput();
+        // No frame was produced by this dequeue. Never retry a failed setup
+        // on a stopped capture queue.
+        if(rc)return rc==-EAGAIN?-EIO:rc;
+        return -EAGAIN;
     }
     int initOutput(){
         v4l2_format f{};
@@ -207,10 +236,10 @@ public:
         v4l2_buffer b{};v4l2_plane planes[2]{};
         b.type=DST;b.memory=V4L2_MEMORY_DMABUF;b.m.planes=planes;b.length=2;
         int rc=op(VIDIOC_DQBUF,&b);
-        if(rc)return rc;
+        if(rc)return rc==-EIO?handleDrain(rc):rc;
         if(b.index>=nout)return -EIO;
         if(!planes[0].bytesused && eos)return -EPIPE;
-        if(b.flags&V4L2_BUF_FLAG_ERROR)return -EIO;
+        if(!planes[0].bytesused || (b.flags&V4L2_BUF_FLAG_ERROR))return handleDrain(-EIO);
         auto& m=output[b.index];
         int64_t cookie=int64_t(b.timestamp.tv_sec)*1000000+b.timestamp.tv_usec;
         if(pending.empty())return -EIO;

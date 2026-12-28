@@ -38,9 +38,13 @@ def build(root, out, sdk, selection=False):
             raise ValueError(name)
 
     headers = root / 'prebuilts/clang/ohos/linux-x86_64/llvm/include'
+    # Some pared-down source trees have only the generic copy. Avoid two
+    # libc++ stddef.h wrappers on the include_next path in a full tree.
+    cxx = headers / 'libcxx-ohos/include/c++/v1'
+    fallback = [] if (cxx / 'stddef.h').is_file() else ['-isystem', headers/'c++/v1']
     compiler = [sdk / 'llvm/bin/clang++', '--target=aarch64-linux-ohos', '--sysroot='+str(sdk/'sysroot'),
-                '-std=c++17', '-nostdinc++', '-nostdlib++', '-isystem', headers/'libcxx-ohos/include/c++/v1',
-                '-isystem', headers/'c++/v1', '-fPIC', '-O2', '-fno-rtti', '-fno-exceptions', '-DSA30_REPLAY',
+                '-std=c++17', '-nostdinc++', '-nostdlib++', '-isystem', cxx, *fallback,
+                '-fPIC', '-O2', '-fno-rtti', '-fno-exceptions', '-DSA30_REPLAY',
                 '-I'+str(out), '-I'+str(PORT/'fcodec'),
                 '-I../../foundation/systemabilitymgr/samgr/interfaces/innerkits/samgr_proxy/include',
                 *flags('defines', '-D'), *[i for i in flags('include_dirs', '-I') if 'musl/' not in i]]

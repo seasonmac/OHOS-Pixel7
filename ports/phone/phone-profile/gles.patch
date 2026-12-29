@@ -1,0 +1,8 @@
+--- a/dynlink.c
++++ b/dynlink.c
+@@ -5894,0 +5895,5 @@
++	/* Panther ships the public GLES wrapper in platformsdk. Keep the
++	 * original caller, namespace policy, flags and normal loader checks. */
++	if (file && !strcmp(file, "/system/lib64/libGLESv3.so")) {
++		file = "/system/lib64/platformsdk/libGLESv3.so";
++	}

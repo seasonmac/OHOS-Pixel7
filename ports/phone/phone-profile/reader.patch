@@ -1,0 +1,25 @@
+--- a/js_module_reader.cpp
++++ b/js_module_reader.cpp
+@@ -67,6 +67,22 @@
+     if (needFindPluginHsp) {
+         realHapPath = GetPluginHspPath(inputPath);
+         if (realHapPath.empty()) {
++            // Only for the optional MapKit import on panther. No external lookup.
++            // Extended to the two ByteDance apps on the video1228 baseline.
++            if (!isFormRender_ && (bundleName_ == "com.sohu.sohuvideoharmony" ||
++                bundleName_ == "com.youku.next" ||
++                bundleName_ == "com.ss.hm.article.video" ||
++                bundleName_ == "com.ss.hm.ugc.aweme") &&
++                inputPath == "bundle/com.huawei.hms.mapservice.kit/mapLibrary/mapLibrary") {
++                alignas(4096) static const uint8_t mapModule[] = {
++#include "panther_map.inc"
++                };
++                *buff = const_cast<uint8_t *>(mapModule);
++                *buffSize = sizeof(mapModule);
++                errorMsg.clear();
++                TAG_LOGI(AAFwkTag::JSRUNTIME, "Panther local map module");
++                return true;
++            }
+             if (errorMsg.empty()) {
+                 errorMsg = "get plugin hspPath failed, please check the module is correct";
+             }

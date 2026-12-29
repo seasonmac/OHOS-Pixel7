@@ -1,0 +1,32 @@
+{
+  "base": {
+    "boot.img": "68a9c6a804af3b3d657a7e0b4e76e96f3566deba361b4d08c38507741fa3db05",
+    "dtbo.img": "7cc169c92c5b8596f81241fcea482545f3a1f08a04c8045c3bb4535c1b374bab",
+    "init_boot.img": "105ecad5ca9c72cb80225cf47ce17e534c0fe772568a268b3de96e08a45571c1",
+    "super.img": "38645f5d26583a0ee0bac35c40ffd340ab31102269b68627a7ad4e2fb2cdd744",
+    "system.img": "eb1058cd74ddd300a77bfb38d6f64e5e5436af1aaf71f458d103af3a1a6ce851",
+    "system_dlkm.img": "1c69af179e5ff2512a874a15e6f98494a22f20c84c79963bdf3de87fab487b29",
+    "vbmeta.img": "0d832102eb4d88d3dfedd2c84650677619b8f418a901c38aaf4d5b0328573d34",
+    "vendor.img": "55d2fec052911f0437064b90f4a0558fd2441e33a1b9c4e043b97ddec73ca7c6",
+    "vendor_boot.img": "d5fe050684bee41cb03f096c130f6e9513bc6ab3cc45dec2b6b8bbd0cba12011",
+    "vendor_dlkm.img": "191786064281571597aa6402438b0385162c9ddc56f7bb12d12bfe5d05334e35",
+    "vendor_kernel_boot.img": "d41fc28af5751df1939be8d9432f3295b3b5bb9b5ba735561f9fbe95982d39d5"
+  },
+  "input": {
+    "/system/etc/param/appfwk.para": "fb05d3b87cfa9def879abec2b45f7e97d8d42b8069b2932cfde370a71d45a884",
+    "/system/etc/param/ohos.para": "5664eb1fff66c2b2dcc4b090f1d6840c4d7f22c36067f51d04de70e89d98c60e",
+    "/system/lib/ld-musl-aarch64.so.1": "d93fa6bd8075b019c5dd814a7c469d5d8dc56a1b4cd506b4be63f481f56bf4f2",
+    "/system/lib64/libfcodec.z.so": "e7ca86a19e6da1b882b3ab517fdb279a47acdb4cb9fcd55c43a2fc73a1f8580e",
+    "/system/lib64/module/libdeviceinfo.z.so": "f18136409fd672cad5f5bccf318a6f27a7e0aa1da7722d22e868189aac30eb53",
+    "/system/lib64/platformsdk/libruntime.z.so": "b21962005230fbaf7803fe1f71be1cf1423e52632227af1e8e9091f65a18badb"
+  },
+  "lp": "240b5da778df6722a8872094f213146c9746a73ace923cb436f02692db6afa51",
+  "output": {
+    "/system/etc/param/appfwk.para": "958c32727906e0eb3b6f96ad9d3dea76753518a06fdc82637df698dfe2462799",
+    "/system/etc/param/ohos.para": "aa0489c653d9625fc09d5518b6d4c6dc6612b1c4339affcc240fbbc1c24f747c",
+    "/system/lib/ld-musl-aarch64.so.1": "3e02c33c44e976b1b102ed552aa0e4c0c0243064427361988215a23203725e51",
+    "/system/lib64/libfcodec.z.so": "9466b1b32fa2a9b5e4326f09ed34d3d3aa583c72b9d85cd7eb83513a6132bd18",
+    "/system/lib64/module/libdeviceinfo.z.so": "fa6f4fc0666ce857d7d89c6343b22121c9435262f60bb8b478b2711aa380a886",
+    "/system/lib64/platformsdk/libruntime.z.so": "725b172569b88801291fbf8f971968326c949ea79819a0544a8bcaa7c41d01c1"
+  }
+}

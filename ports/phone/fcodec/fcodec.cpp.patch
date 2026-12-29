@@ -94,13 +94,14 @@
      sendTask_ = std::make_shared<TaskThread>("SendFrame");
      sendTask_->RegisterHandler([this] { SendFrame(); });
      receiveTask_ = std::make_shared<TaskThread>("ReceiveFrame");
-@@ -256,6 +295,13 @@
+@@ -256,6 +295,14 @@
                               "Get video width failed");
      CHECK_AND_RETURN_RET_LOG(format.GetIntValue(FMTKey::VIDEO_HEIGHT, height_), AVCS_ERR_INVALID_VAL,
                               "Get video height failed");
 +    if (codecName_ == "OMX.Exynos.HEVC.Decoder") {
 +        int32_t profile = HEVC_PROFILE_MAIN;
-+        CHECK_AND_RETURN_RET_LOG(width_ <= 1920 && height_ <= 1080 && width_ % 2 == 0 && height_ % 2 == 0 &&
++        CHECK_AND_RETURN_RET_LOG(std::max(width_, height_) <= 1920 && std::min(width_, height_) <= 1080 &&
++            width_ % 2 == 0 && height_ % 2 == 0 &&
 +            (!format.GetIntValue(FMTKey::MEDIA_PROFILE, profile) || profile == HEVC_PROFILE_MAIN) &&
 +            (!format.GetIntValue(FMTKey::VIDEO_H265_PROFILE, profile) || profile == HEVC_PROFILE_MAIN),
 +            AVCS_ERR_INVALID_VAL, "Unsupported MFC HEVC format");
@@ -108,7 +109,7 @@
      bool isValid = (width_ >= VIDEO_MIN_SIZE && width_ <= VIDEO_MAX_WIDTH_SIZE && height_ >= VIDEO_MIN_SIZE &&
                      height_ <= VIDEO_MAX_HEIGHT_SIZE);
      CHECK_AND_RETURN_RET_LOG(isValid, AVCS_ERR_INVALID_VAL,
-@@ -390,6 +436,9 @@
+@@ -390,6 +437,9 @@
      }
      AVCODEC_LOGI("current output pixel format %{public}d", static_cast<int32_t>(outputPixelFmt_));
      int32_t ret = ConfigureContext(format);
@@ -118,7 +119,7 @@
  
      state_ = State::CONFIGURED;
      AVCODEC_LOGI("Configured codec successful: state: Initialized -> Configured");
-@@ -433,7 +482,18 @@
+@@ -433,7 +483,18 @@
      CHECK_AND_RETURN_RET_LOG(callback_ != nullptr, AVCS_ERR_INVALID_OPERATION, "Start codec failed: callback is null");
      CHECK_AND_RETURN_RET_LOG((state_ == State::CONFIGURED || state_ == State::FLUSHED), AVCS_ERR_INVALID_STATE,
                               "Start codec failed: not in Configured or Flushed state");
@@ -138,7 +139,7 @@
          CHECK_AND_RETURN_RET_LOG(avcodec_open2(avCodecContext_.get(), avCodec_.get(), nullptr) == 0, AVCS_ERR_UNKNOWN,
                                   "Start codec failed: cannot open avcodec");
      }
-@@ -451,6 +511,30 @@
+@@ -451,6 +512,30 @@
          CHECK_AND_RETURN_RET_LOG(ret == AVCS_ERR_OK, ret, "Start codec failed: cannot allocate buffers");
          isBufferAllocated_ = true;
      }
@@ -169,7 +170,7 @@
      InitBuffers();
      isSendEos_ = false;
      sendTask_->Start();
-@@ -539,10 +623,11 @@
+@@ -539,10 +624,11 @@
  {
      AVCODEC_SYNC_TRACE;
      CHECK_AND_RETURN_RET_LOG((IsActive()), AVCS_ERR_INVALID_STATE, "Stop codec failed: not in executing state");
@@ -182,7 +183,7 @@
      ResetContext(false);
      ReleaseBuffers();
      state_ = State::CONFIGURED;
-@@ -555,6 +640,9 @@
+@@ -555,6 +641,9 @@
      AVCODEC_SYNC_TRACE;
      CHECK_AND_RETURN_RET_LOG((state_ == State::RUNNING || state_ == State::EOS), AVCS_ERR_INVALID_STATE,
                               "%{public}s Flush codec failed: not in running or Eos state", decName_.c_str());
@@ -192,7 +193,7 @@
      state_ = State::FLUSHING;
      AVCODEC_LOGI("%{public}s step into FLUSHING status", decName_.c_str());
      std::unique_lock<std::mutex> sLock(sendMutex_);
-@@ -569,8 +657,9 @@
+@@ -569,8 +658,9 @@
      codecAvailQue_->SetActive(false, false);
      receiveTask_->Pause();
  
@@ -203,7 +204,7 @@
      FlushBuffers();
      state_ = State::FLUSHED;
      AVCODEC_LOGI("%{public}s Flush codec successful, state: Flushed", decName_.c_str());
-@@ -591,9 +680,12 @@
+@@ -591,9 +681,12 @@
  
  void FCodec::ReleaseResource()
  {
@@ -217,7 +218,7 @@
          ResetContext();
      }
      ReleaseBuffers();
-@@ -819,6 +911,13 @@
+@@ -819,6 +912,13 @@
  void FCodec::OnSurfaceBufferAvailable(SurfaceBufferInfo &bufInfo)
  {
      CHECK_AND_RETURN_LOG(bufInfo.buf != nullptr, "Surface buffer is nullptr!");
@@ -231,7 +232,7 @@
      uint32_t bufIdx = static_cast<uint32_t>(buffers_[INDEX_OUTPUT].size());
      if (seqNumToFbufMap_.count(bufInfo.seqNum) == 0) {
          AVCODEC_LOGI("surface buffer %{public}u not in map", bufInfo.seqNum);
-@@ -843,6 +942,9 @@
+@@ -843,6 +943,9 @@
          return;
      }
      std::shared_ptr<FSurfaceMemory> surfaceMemory = buffers_[INDEX_OUTPUT][bufIdx]->sMemory_;
@@ -241,7 +242,7 @@
      surfaceMemory->SetSurfaceBuffer(bufInfo.buf, Owner::OWNED_BY_CODEC, bufInfo.fence);
      buffers_[INDEX_OUTPUT][bufIdx]->format_ = sInfo_.requestConfig.format;
      buffers_[INDEX_OUTPUT][bufIdx]->usage_ = sInfo_.requestConfig.usage,
-@@ -1028,6 +1130,10 @@
+@@ -1028,6 +1131,10 @@
          buffers_[INDEX_OUTPUT].emplace_back(buf);
      }
      uint32_t outputBufferNum = static_cast<uint32_t>(buffers_[INDEX_OUTPUT].size());
@@ -252,7 +253,19 @@
      CHECK_AND_RETURN_RET_LOG(outputBufferNum == outputBufferCnt_, AVCS_ERR_UNKNOWN,
                               "Only alloc %{public}u buffers, less %{public}u", outputBufferNum, outputBufferCnt_);
      return AVCS_ERR_OK;
-@@ -1196,6 +1302,9 @@
+@@ -1041,7 +1148,10 @@
+                              "Allocate buffer with input size=%{public}d, output size=%{public}d failed",
+                              inputBufferSize_, outputBufferSize_);
+     if (sInfo_.surface != nullptr && isOutBufSetted_ == false) {
+-        format_.PutIntValue(FMTKey::REQUIRED_OUT_BUFFER_CNT, DEFAULT_OUT_SURFACE_CNT);
++        // Keep the producer running while the player holds decoded HEVC frames for display.
++        constexpr int32_t mfcHevcSurfaceCount = 8;
++        const bool mfcHevc = codecName_ == "OMX.Exynos.HEVC.Decoder";
++        format_.PutIntValue(FMTKey::REQUIRED_OUT_BUFFER_CNT, mfcHevc ? mfcHevcSurfaceCount : DEFAULT_OUT_SURFACE_CNT);
+     }
+     int32_t val = -1;
+     CHECK_AND_RETURN_RET_LOG(format_.GetIntValue(FMTKey::REQUIRED_IN_BUFFER_CNT, val) && val >= DEFAULT_MIN_BUFFER_CNT,
+@@ -1196,6 +1306,9 @@
  
  void FCodec::ReleaseBuffers()
  {
@@ -262,7 +275,7 @@
      ResetData();
      if (!isBufferAllocated_) {
          return;
-@@ -1245,6 +1354,13 @@
+@@ -1245,6 +1358,13 @@
  
      inputBuffer->owner_ = Owner::OWNED_BY_CODEC;
      std::shared_ptr<AVBuffer> &inputAVBuffer = inputBuffer->avBuffer_;
@@ -276,7 +289,7 @@
      if (synIndex_) {
          const std::shared_ptr<AVBuffer> &curAVBuffer = buffers_[INDEX_INPUT][synIndex_.value()]->avBuffer_;
          int32_t curAVBufferSize = curAVBuffer->memory_->GetSize();
-@@ -1286,6 +1402,47 @@
+@@ -1286,6 +1406,47 @@
  void FCodec::SendFrame()
  {
      CHECK_AND_RETURN_LOG_LIMIT(state_ != State::STOPPING && state_ != State::FLUSHING, LOG_FREQUENCE, "Invalid state");
@@ -324,7 +337,7 @@
      if (state_ != State::RUNNING || isSendEos_ || inputAvailQue_->Size() == 0u) {
          std::this_thread::sleep_for(std::chrono::milliseconds(DEFAULT_TRY_DECODE_TIME));
          return;
-@@ -1308,7 +1465,12 @@
+@@ -1308,7 +1469,12 @@
          avPacket_->pts = inputAVBuffer->pts_;
      }
      std::unique_lock<std::mutex> sLock(syncMutex_);
@@ -338,7 +351,7 @@
      sLock.unlock();
      if (ret == 0 || ret == AVERROR_INVALIDDATA) {
          EXPECT_AND_LOGD(ret == AVERROR_INVALIDDATA, "ffmpeg ret = %{public}s", AVStrError(ret).c_str());
-@@ -1387,7 +1549,7 @@
+@@ -1387,7 +1553,7 @@
          }
          if (ret == AVERROR_EOF) {
              std::unique_lock<std::mutex> sLock(syncMutex_);
@@ -347,7 +360,7 @@
              sLock.unlock();
          } else {
              if (isSendWait_) {
-@@ -1396,6 +1558,12 @@
+@@ -1396,6 +1562,12 @@
                  sendCv_.notify_one();
              }
          }
@@ -360,7 +373,7 @@
          callback_->OnOutputBufferAvailable(index,
                                             sInfo_.surface ? outAVBuffer4Surface_[index] : frameBuffer->avBuffer_);
      } else if (status == AVCS_ERR_UNSUPPORT) {
-@@ -1502,6 +1670,15 @@
+@@ -1502,6 +1674,15 @@
          GetCropInfo(cropVec, isChanged);
          GetColorAspectsInfo(colorSpaceInfoData, isChanged);
      }
@@ -376,7 +389,7 @@
      if (decNum_ == 0) {
          callback_->OnOutputFormatChanged(format_);
      }
-@@ -1540,7 +1717,7 @@
+@@ -1540,7 +1721,7 @@
      }
      CHECK_AND_RETURN_LOG(state_ == State::RUNNING, "Not in running state");
      std::unique_lock<std::mutex> sLock(syncMutex_);
@@ -385,7 +398,7 @@
      sLock.unlock();
      int32_t status = AVCS_ERR_OK;
      auto index = codecAvailQue_->Front();
-@@ -1550,6 +1727,8 @@
+@@ -1550,6 +1731,8 @@
          if (DecodedFrameProcess(index) == AVCS_ERR_OK) {
              CHECK_AND_RETURN_LOG(state_ == State::RUNNING, "Not in running state");
              frameBuffer = buffers_[INDEX_OUTPUT][index];
@@ -394,7 +407,7 @@
              status = FillFrameBuffer(frameBuffer);
          } else {
              CHECK_AND_RETURN_LOG(state_ == State::RUNNING, "Not in running state");
-@@ -1560,9 +1739,38 @@
+@@ -1560,9 +1743,38 @@
          frameBuffer->avBuffer_->flag_ = AVCODEC_BUFFER_FLAG_NONE;
      } else if (ret == AVERROR_EOF) {
          AVCODEC_LOGI("Receive eos");
@@ -434,7 +447,7 @@
      } else if (ret == AVERROR(EAGAIN)) {
          std::unique_lock<std::mutex> sendLock(sendMutex_);
          if (isSendWait_ || isSendEos_) {
-@@ -1571,7 +1779,7 @@
+@@ -1571,7 +1783,7 @@
          }
          sendLock.unlock();
          std::unique_lock<std::mutex> recvLock(recvMutex_);
@@ -443,7 +456,7 @@
          return;
      } else {
          AVCODEC_LOGE("Cannot recv frame from codec: ffmpeg ret = %{public}s", AVStrError(ret).c_str());
-@@ -1591,6 +1799,13 @@
+@@ -1591,6 +1803,13 @@
      std::shared_ptr<FBuffer> frameBuffer = buffers_[INDEX_OUTPUT][index];
      oLock.unlock();
      if (frameBuffer->owner_ == Owner::OWNED_BY_USER) {
@@ -457,7 +470,7 @@
          frameBuffer->owner_ = Owner::OWNED_BY_CODEC;
          codecAvailQue_->Push(index);
          return AVCS_ERR_OK;
-@@ -1657,6 +1872,11 @@
+@@ -1657,6 +1876,11 @@
          AVCODEC_LOGW("Failed to update surface memory: %{public}d", res);
          return AVCS_ERR_UNKNOWN;
      }
@@ -469,7 +482,7 @@
      surfaceMemory->owner = Owner::OWNED_BY_SURFACE;
      {
          std::lock_guard<std::mutex> mLock(renderBufferMapMutex_);
-@@ -1681,7 +1901,31 @@
+@@ -1681,7 +1905,31 @@
      CHECK_AND_RETURN_RET_LOGW(size > 0, AVCS_ERR_OK, "buf(%{public}u) size=%{public}d", index, size);
      if (frameBuffer->owner_ == Owner::OWNED_BY_USER) {
          std::shared_ptr<FSurfaceMemory> surfaceMemory = frameBuffer->sMemory_;
@@ -501,7 +514,7 @@
          EXPECT_AND_LOGW(ret != AVCS_ERR_OK, "Flush surface memory(index=%{public}u) failed: %{public}d", index, ret);
          frameBuffer->owner_ = Owner::OWNED_BY_SURFACE;
          AVCODEC_LOGD("Render output buffer with index, index=%{public}u", index);
-@@ -1689,7 +1933,53 @@
+@@ -1689,7 +1937,53 @@
      } else {
          AVCODEC_LOGE("Failed to render outbuf(%{public}u), owner=%{public}d", index, frameBuffer->owner_.load());
          return AVCS_ERR_INVALID_VAL;
@@ -555,7 +568,7 @@
  }
  
  int32_t FCodec::ReplaceOutputSurfaceWhenRunning(sptr<Surface> newSurface)
-@@ -1702,6 +1992,9 @@
+@@ -1702,6 +1996,9 @@
      AVCODEC_LOGI("Begin to switch surface %{public}" PRIu64 " -> %{public}" PRIu64 ".", oldId, newId);
      if (oldId == newId) {
          return AVCS_ERR_OK;

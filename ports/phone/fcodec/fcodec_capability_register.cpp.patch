@@ -8,7 +8,7 @@
  #include "avcodec_codec_name.h"
  #include "fcodec_surport_codec.h"
  
-@@ -486,6 +487,28 @@
+@@ -486,6 +487,29 @@
      for (uint32_t i = 0; i < SUPPORT_VCODEC_NUM; ++i) {
          CapabilityData capsData;
          GetCapabilityData(capsData, i);
@@ -28,6 +28,7 @@
 +            mfc.mimeType = "video/hevc";
 +            mfc.width.maxVal = 1920;
 +            mfc.height.maxVal = 1080;
++            mfc.supportSwapWidthHeight = true;
 +            mfc.frameRate.maxVal = 30;
 +            mfc.profiles = {HEVC_PROFILE_MAIN};
 +            mfc.profileLevelsMap = {{HEVC_PROFILE_MAIN, {HEVC_LEVEL_1, HEVC_LEVEL_2, HEVC_LEVEL_21,
@@ -37,7 +38,7 @@
          capaArray.emplace_back(capsData);
          if (capsData.mimeType == "video/mpeg2") {
              GetMpeg2CapProf(capaArray);
-@@ -529,7 +552,9 @@
+@@ -529,7 +553,9 @@
  static ResolutionRange GetResolutionRange(const std::string &codecName)
  {
      ResolutionRange range = {2, 4096, 2, 4096};

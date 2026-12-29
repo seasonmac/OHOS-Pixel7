@@ -15,6 +15,7 @@
 typedef void *TimerHandle;
 typedef void *LoopHandle;
 static int fail;
+static uint64_t expectedMs = 2500;
 static void (*expiry)(TimerHandle, void *);
 static LoopHandle LE_GetDefaultLoop(void) { return &fail; }
 static int LE_CreateTimer(LoopHandle loop, TimerHandle *t, void (*cb)(TimerHandle, void *), void *ctx)
@@ -27,7 +28,7 @@ static int LE_CreateTimer(LoopHandle loop, TimerHandle *t, void (*cb)(TimerHandl
 }
 static int LE_StartTimer(LoopHandle loop, TimerHandle t, uint64_t ms, uint64_t repeat)
 {
-    assert(loop == t && ms == 2500 && repeat == 1);
+    assert(loop == t && ms == expectedMs && repeat == 1);
     return fail == 2 ? -1 : 0;
 }
 static void LE_StopTimer(LoopHandle loop, TimerHandle t) { assert(loop == t); expiry = NULL; }
@@ -87,6 +88,16 @@ int main(void)
     assert(current() == 2288000);
     set(MIF_MARKER, "");
     LaunchMifRecover();
+    assert(current() == 421000 && access(MIF_MARKER, F_OK));
+    const char *dy = "com.ss.hm.ugc.aweme";
+    LaunchMifTry(dy, "com.ss.hm.ugc.aweme:render");
+    assert(current() == 421000);
+    expectedMs = 5000;
+    LaunchMifTry(dy, dy);
+    assert(current() == 2288000 && expiry);
+    expectedMs = 2500;
+    LaunchMifTry(dy, dy); // overlapping launches cannot extend the vote
+    expiry(&fail, NULL);
     assert(current() == 421000 && access(MIF_MARKER, F_OK));
     puts("target selection, timer errors, cap, overlap, restore, competing writer and recovery passed");
 }

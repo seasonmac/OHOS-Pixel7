@@ -10,6 +10,7 @@
 #define MIF_BASE 421000
 #define MIF_LAUNCH 2288000
 #define MIF_DURATION_MS 2500
+#define MIF_DOUYIN_MS 5000
 
 static bool g_launchMifActive;
 
@@ -63,9 +64,11 @@ static void LaunchMifExpire(const TimerHandle timer, void *context)
 
 static void LaunchMifTry(const char *bundle, const char *process)
 {
-    if (g_launchMifActive || bundle == NULL || process == NULL ||
-        (strcmp(bundle, "com.qiyi.video.hmy") != 0 && strcmp(bundle, "com.youku.next") != 0) ||
-        strcmp(process, bundle) != 0) {
+    if (g_launchMifActive || bundle == NULL || process == NULL || strcmp(process, bundle) != 0) {
+        return;
+    }
+    bool douyin = strcmp(bundle, "com.ss.hm.ugc.aweme") == 0;
+    if (!douyin && strcmp(bundle, "com.qiyi.video.hmy") != 0 && strcmp(bundle, "com.youku.next") != 0) {
         return;
     }
     LaunchMifRecover();
@@ -77,7 +80,7 @@ static void LaunchMifTry(const char *bundle, const char *process)
     if (loop == NULL || LE_CreateTimer(loop, &timer, LaunchMifExpire, NULL) != 0) {
         return;
     }
-    if (LE_StartTimer(loop, timer, MIF_DURATION_MS, 1) != 0) {
+    if (LE_StartTimer(loop, timer, douyin ? MIF_DOUYIN_MS : MIF_DURATION_MS, 1) != 0) {
         LE_StopTimer(loop, timer);
         return;
     }

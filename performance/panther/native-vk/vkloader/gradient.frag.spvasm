@@ -1,0 +1,41 @@
+; RGBA = (x, y, x XOR y, x+y) modulo channel levels, normalized to [0,1].
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint Fragment %main "main" %position %color
+OpExecutionMode %main OriginUpperLeft
+OpDecorate %position BuiltIn FragCoord
+OpDecorate %color Location 0
+OpDecorate %block Block
+OpMemberDecorate %block 0 Offset 0
+%void = OpTypeVoid
+%fn = OpTypeFunction %void
+%float = OpTypeFloat 32
+%uint = OpTypeInt 32 0
+%vec = OpTypeVector %float 4
+%uvec = OpTypeVector %uint 4
+%in = OpTypePointer Input %vec
+%out = OpTypePointer Output %vec
+%block = OpTypeStruct %uvec
+%pc = OpTypePointer PushConstant %block
+%position = OpVariable %in Input
+%color = OpVariable %out Output
+%limits = OpVariable %pc PushConstant
+%main = OpFunction %void None %fn
+%entry = OpLabel
+%coords = OpLoad %vec %position
+%xf = OpCompositeExtract %float %coords 0
+%yf = OpCompositeExtract %float %coords 1
+%x = OpConvertFToU %uint %xf
+%y = OpConvertFToU %uint %yf
+%b = OpBitwiseXor %uint %x %y
+%a = OpIAdd %uint %x %y
+%codes = OpCompositeConstruct %uvec %x %y %b %a
+%data = OpLoad %block %limits
+%mask = OpCompositeExtract %uvec %data 0
+%values = OpBitwiseAnd %uvec %codes %mask
+%num = OpConvertUToF %vec %values
+%den = OpConvertUToF %vec %mask
+%rgba = OpFDiv %vec %num %den
+OpStore %color %rgba
+OpReturn
+OpFunctionEnd

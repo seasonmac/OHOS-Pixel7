@@ -1,0 +1,97 @@
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_native/client/hdi_client/hdi_interface/wifi_hdi_util.c
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_native/client/hdi_client/hdi_interface/wifi_hdi_util.c
+@@ -209,8 +209,8 @@
+     }
+     const int hexShiftNum = 4;
+     for (unsigned i = 0, j = 0; i < len - 1;) {
+-        uint8_t  high = IsValidHexCharAndConvert(str[i]);
+-        uint8_t  low = IsValidHexCharAndConvert(str[i + 1]);
++        int high = IsValidHexCharAndConvert(str[i]);
++        int low = IsValidHexCharAndConvert(str[i + 1]);
+         if (high < 0 || low < 0) {
+             return -1;
+         }
+@@ -282,7 +282,7 @@
+     int expectedLen = HE_OPER_BASIC_LEN + (isVhtInfoExist ? COLUMN_INDEX_THREE : 0)
+         + (coHostedBssPresent ? 1 : 0) + (is6GhzInfoExist ? COLUMN_INDEX_FIVE : 0);
+     pcmd->isHeInfoExist = 1;
+-    if (infoElem->size < expectedLen) {
++    if (infoElem->size < expectedLen + 1) {
+         return false;
+     }
+     if (is6GhzInfoExist) {
+@@ -369,21 +369,21 @@
+     if ((iesNeedParse->ieHtOper != NULL) && GetChanWidthCenterFreqHt(pcmd, iesNeedParse->ieHtOper)) {
+         return;
+     }
+-    if ((iesNeedParse->ieMaxRate != NULL) && GetChanMaxRates(pcmd, iesNeedParse->ieMaxRate)) {
+-        LOGE("pcmd maxRates is %{public}d.", pcmd->maxRates);
+-        return;
+-    }
+-    if ((iesNeedParse->ieExtMaxRate != NULL) && GetChanExtMaxRates(pcmd, iesNeedParse->ieExtMaxRate)) {
+-        LOGE("pcmd extMaxRates is %{public}d.", pcmd->extMaxRates);
+-        return;
+-    }
+-    if (iesNeedParse->ieErp != NULL) {
+-        LOGE("pcmd isErpExist is true.");
+-        pcmd->isErpExist = 1;
+-        return;
+-    }
+-    LOGE("GetChanWidthCenterFreq fail.");
+-    return;
++    if (iesNeedParse->ieMaxRate != NULL) {
++        (void)GetChanMaxRates(pcmd, iesNeedParse->ieMaxRate);
++    }
++    if (iesNeedParse->ieExtMaxRate != NULL) {
++        (void)GetChanExtMaxRates(pcmd, iesNeedParse->ieExtMaxRate);
++    }
++    pcmd->isErpExist = iesNeedParse->ieErp != NULL;
++    // Only infer legacy width when actual rate/ERP elements were present.
++    if ((iesNeedParse->ieErp || iesNeedParse->ieMaxRate || iesNeedParse->ieExtMaxRate) &&
++        !iesNeedParse->ieHtOper && !iesNeedParse->ieVhtOper && !pcmd->isHeInfoExist &&
++        !pcmd->isEhtInfoExist && pcmd->freq >= 2412 && pcmd->freq <= 5895) {
++        pcmd->channelWidth = CHAN_WIDTH_20MHZ;
++        pcmd->centerFrequency0 = pcmd->freq;
++        pcmd->centerFrequency1 = 0;
++    }
+ }
+ 
+ static void RecordIeNeedParse(unsigned int id, ScanInfoElem* ie, struct NeedParseIe* iesNeedParse)
+@@ -462,23 +462,24 @@
+             continue;
+         }
+         len = last - start - 1;
+-        infoElemsTemp[infoElemsSize].size = len/lenValue;
+-        if ((len / lenValue + 1) <= 0) {
+-            LOGI("GetInfoElems len is error");
+-            break;
+-        }
+-        infoElemsTemp[infoElemsSize].content = (char *)calloc(len/lenValue+1, sizeof(char));
+-        if (infoElemsTemp[infoElemsSize].content == NULL) {
++        if (len < 0 || (len % lenValue) != 0) {
++            break;
++        }
++        // The input is a hex string, the destination holds decoded bytes.
++        unsigned int decoded = (unsigned int)(len / lenValue);
++        char *bytes = (char *)calloc(decoded + 1, sizeof(char));
++        if (bytes == NULL) {
+             break;
+         }
+         ++start;
+         srcBuf[last] = '\0';
+-        unsigned int hexStrLen = strlen(srcBuf + start);
+-        unsigned int hexBufSize = (unsigned int)(len / lenValue + 1);
+-        if (hexStrLen > hexBufSize) {
+-            break;
+-        }
+-        HexStringToString(srcBuf + start, infoElemsTemp[infoElemsSize].content);
++        if (strlen(srcBuf + start) != (unsigned int)len ||
++            (len > 0 && HexStringToString(srcBuf + start, bytes) != 0)) {
++            free(bytes);
++            break;
++        }
++        infoElemsTemp[infoElemsSize].size = decoded;
++        infoElemsTemp[infoElemsSize].content = bytes;
+         if ((length - last) > lastLength) { // make sure there is no useless character
+             last = last + 1;
+         }

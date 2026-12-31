@@ -1,0 +1,22 @@
+--- a/interfaces/inner_api/bundlemgr_extension/src/bms_extension_data_mgr.cpp
++++ b/interfaces/inner_api/bundlemgr_extension/src/bms_extension_data_mgr.cpp
+@@ -14,6 +14,8 @@
+  */
+ 
+ #include <dlfcn.h>
++#include <cerrno>
++#include <unistd.h>
+ 
+ #include "app_log_wrapper.h"
+ #include "app_log_tag_wrapper.h"
+@@ -40,6 +42,10 @@
+ {
+     std::lock_guard<std::mutex> stateLock(stateMutex);
+     if (bmsExtension_.bmsExtensionBundleMgr.extensionName.empty() || !handler_) {
++        // Products without a vendor extension use the existing non-extension path.
++        if (access(BMS_EXTENSION_PATH.c_str(), F_OK) != 0 && errno == ENOENT) {
++            return ERR_APPEXECFWK_PARSE_UNEXPECTED;
++        }
+         BmsExtensionProfile bmsExtensionProfile;
+         auto res = bmsExtensionProfile.ParseBmsExtension(BMS_EXTENSION_PATH, bmsExtension_);
+         if (res != ERR_OK) {

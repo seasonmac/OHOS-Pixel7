@@ -1,0 +1,41 @@
+--- a/entry/src/main/ets/player/IjkPlayer.ets
++++ b/entry/src/main/ets/player/IjkPlayer.ets
+@@ -45,3 +45,16 @@
+
++  private displayedMs: number = 0;
++  private cachedMs: number = -1;
++  private cachedPackets: number = -1;
++  private bufferedEndMs: number = 0;
++
++  private resetProgress() {
++    this.displayedMs = 0;
++    this.cachedMs = -1;
++    this.cachedPackets = -1;
++    this.bufferedEndMs = 0;
++  }
++
+   private initStart() {
++    this.resetProgress();
+     let thisClass = this;
+@@ -138,2 +151,3 @@
+       onSeekComplete() {
++        thisClass.resetProgress();
+         console.info("IjkPlayer onSeekComplete");
+@@ -249,2 +263,17 @@
+     let duration: number = mIjkMediaPlayer.getDuration();
++    // IJK extrapolates the clock while HTTP reads block. A stale queue
++    // snapshot cannot extend the last known buffered interval.
++    if (duration > 0 && (this.mUrl.startsWith("http://") || this.mUrl.startsWith("https://"))) {
++      const cached = Number(mIjkMediaPlayer.getVideoCachedDuration());
++      const packets = Number(mIjkMediaPlayer.getVideoCachedPackets());
++      if (cached > 0 && packets > 0 && cached === this.cachedMs && packets === this.cachedPackets) {
++        position = Math.min(position, this.bufferedEndMs);
++      } else {
++        this.bufferedEndMs = Number(position) + cached;
++      }
++      this.cachedMs = cached;
++      this.cachedPackets = packets;
++      position = Math.min(duration, Math.max(this.displayedMs, position));
++      this.displayedMs = position;
++    }
+

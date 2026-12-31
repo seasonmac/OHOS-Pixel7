@@ -1,0 +1,166 @@
+AUDIO 900 539
+11111111-2222-3333-4444-555555555555
+aef89e77c30165fc58c470bd282159e2a4030a176c02756b6f19590d83e4f245  /vendor/lib64/libaudio_render_adapter.z.so
+PHASE idle
+5547.13
+6 Digital PCM Volume = 0
+7 AMP PCM Gain = 17
+16 DSP Booted = 1
+28 AMP Enable = 0
+30 DSP1 Firmware = Protection
+44 R Digital PCM Volume = 0
+45 R AMP PCM Gain = 17
+54 R DSP Booted = 1
+66 R AMP Enable = 0
+68 R DSP1 Firmware = Protection
+92 BUILDIN MIC POWER STATE = 0
+323 TDM_0_RX Mixer EP6 = 1
+382 EP1 TX Mixer INTERNAL_MIC_TX = 0
+463 DSP RX2 Source = ASPRX1
+464 PCM Source = DSP
+472 R DSP RX2 Source = ASPRX1
+473 R PCM Source = DSP
+480 DSP1 Protection cd CSPL_ERRORNO = 0
+488 DSP1 Protection cd CAL_SET_STATUS = 1
+500 DSP1 Protection cd BDLOG_OVER_TEMP_COUNT = 0
+501 DSP1 Protection cd BDLOG_OVER_EXC_COUNT = 0
+502 DSP1 Protection cd BDLOG_ABNORMAL_MUTE = 0
+540 R DSP1 Protection cd CSPL_ENABLE = 1
+543 R DSP1 Protection cd CSPL_ERRORNO = 0
+551 R DSP1 Protection cd CAL_SET_STATUS = 1
+563 R DSP1 Protection cd BDLOG_OVER_TEMP_COUNT = 0
+564 R DSP1 Protection cd BDLOG_OVER_EXC_COUNT = 0
+565 R DSP1 Protection cd BDLOG_ABNORMAL_MUTE = 0
+590 DSP1 Protection cd CSPL_ENABLE = 1
+EP6 Playback: On  in 1 out 1
+TDM_0_RX: On  in 1 out 1
+INTERNAL_MIC_TX: Off  in 1 out 0
+Main AMP: Off  in 14 out 0 - R8216(0x2018) mask 0x1
+R Main AMP: Off  in 14 out 0 - R8216(0x2018) mask 0x1
+SPK: Off  in 0 out 1
+R SPK: Off  in 0 out 1
+PROGRESS 1
+PHASE early
+5549.39
+6 Digital PCM Volume = 625
+7 AMP PCM Gain = 17
+16 DSP Booted = 1
+28 AMP Enable = 1
+30 DSP1 Firmware = Protection
+44 R Digital PCM Volume = 625
+45 R AMP PCM Gain = 17
+54 R DSP Booted = 1
+66 R AMP Enable = 1
+68 R DSP1 Firmware = Protection
+92 BUILDIN MIC POWER STATE = 0
+323 TDM_0_RX Mixer EP6 = 1
+382 EP1 TX Mixer INTERNAL_MIC_TX = 0
+463 DSP RX2 Source = ASPRX1
+464 PCM Source = DSP
+472 R DSP RX2 Source = ASPRX1
+473 R PCM Source = DSP
+480 DSP1 Protection cd CSPL_ERRORNO = 0
+488 DSP1 Protection cd CAL_SET_STATUS = 1
+500 DSP1 Protection cd BDLOG_OVER_TEMP_COUNT = 0
+501 DSP1 Protection cd BDLOG_OVER_EXC_COUNT = 0
+502 DSP1 Protection cd BDLOG_ABNORMAL_MUTE = 0
+540 R DSP1 Protection cd CSPL_ENABLE = 1
+543 R DSP1 Protection cd CSPL_ERRORNO = 0
+551 R DSP1 Protection cd CAL_SET_STATUS = 1
+563 R DSP1 Protection cd BDLOG_OVER_TEMP_COUNT = 0
+564 R DSP1 Protection cd BDLOG_OVER_EXC_COUNT = 0
+565 R DSP1 Protection cd BDLOG_ABNORMAL_MUTE = 0
+590 DSP1 Protection cd CSPL_ENABLE = 1
+EP6 Playback: On  in 1 out 29
+TDM_0_RX: On  in 1 out 29
+INTERNAL_MIC_TX: Off  in 1 out 0
+Main AMP: On  in 14 out 1 - R8216(0x2018) mask 0x1
+R Main AMP: On  in 14 out 1 - R8216(0x2018) mask 0x1
+SPK: On  in 14 out 1
+R SPK: On  in 14 out 1
+PROGRESS 3
+PHASE late
+5551.70
+6 Digital PCM Volume = 625
+7 AMP PCM Gain = 17
+16 DSP Booted = 1
+28 AMP Enable = 1
+30 DSP1 Firmware = Protection
+44 R Digital PCM Volume = 625
+45 R AMP PCM Gain = 17
+54 R DSP Booted = 1
+66 R AMP Enable = 1
+68 R DSP1 Firmware = Protection
+92 BUILDIN MIC POWER STATE = 0
+323 TDM_0_RX Mixer EP6 = 1
+382 EP1 TX Mixer INTERNAL_MIC_TX = 0
+463 DSP RX2 Source = ASPRX1
+464 PCM Source = DSP
+472 R DSP RX2 Source = ASPRX1
+473 R PCM Source = DSP
+480 DSP1 Protection cd CSPL_ERRORNO = 0
+488 DSP1 Protection cd CAL_SET_STATUS = 1
+500 DSP1 Protection cd BDLOG_OVER_TEMP_COUNT = 0
+501 DSP1 Protection cd BDLOG_OVER_EXC_COUNT = 0
+502 DSP1 Protection cd BDLOG_ABNORMAL_MUTE = 0
+540 R DSP1 Protection cd CSPL_ENABLE = 1
+543 R DSP1 Protection cd CSPL_ERRORNO = 0
+551 R DSP1 Protection cd CAL_SET_STATUS = 1
+563 R DSP1 Protection cd BDLOG_OVER_TEMP_COUNT = 0
+564 R DSP1 Protection cd BDLOG_OVER_EXC_COUNT = 0
+565 R DSP1 Protection cd BDLOG_ABNORMAL_MUTE = 0
+590 DSP1 Protection cd CSPL_ENABLE = 1
+EP6 Playback: On  in 1 out 29
+TDM_0_RX: On  in 1 out 29
+INTERNAL_MIC_TX: Off  in 1 out 0
+Main AMP: On  in 14 out 1 - R8216(0x2018) mask 0x1
+R Main AMP: On  in 14 out 1 - R8216(0x2018) mask 0x1
+SPK: On  in 14 out 1
+R SPK: On  in 14 out 1
+callbacks=13 frames=57954 written=57954 position=49632 timestamp=5549031009340 underruns=0
+callbacks=24 frames=106992 written=106992 position=97632 timestamp=5550034435162 underruns=0
+callbacks=35 frames=156030 written=156030 position=145632 timestamp=5551037199079 underruns=0
+callbacks=46 frames=205068 written=205068 position=194592 timestamp=5552039441022 underruns=0
+callbacks=57 frames=254106 written=254106 position=242592 timestamp=5553041751855 underruns=0
+callbacks=67 frames=298686 written=298686 position=290592 timestamp=5554044773787 underruns=0
+PHASE stopped
+5560.38
+6 Digital PCM Volume = 0
+7 AMP PCM Gain = 17
+16 DSP Booted = 1
+28 AMP Enable = 0
+30 DSP1 Firmware = Protection
+44 R Digital PCM Volume = 0
+45 R AMP PCM Gain = 17
+54 R DSP Booted = 1
+66 R AMP Enable = 0
+68 R DSP1 Firmware = Protection
+92 BUILDIN MIC POWER STATE = 0
+323 TDM_0_RX Mixer EP6 = 1
+382 EP1 TX Mixer INTERNAL_MIC_TX = 0
+463 DSP RX2 Source = ASPRX1
+464 PCM Source = DSP
+472 R DSP RX2 Source = ASPRX1
+473 R PCM Source = DSP
+480 DSP1 Protection cd CSPL_ERRORNO = 0
+488 DSP1 Protection cd CAL_SET_STATUS = 1
+500 DSP1 Protection cd BDLOG_OVER_TEMP_COUNT = 0
+501 DSP1 Protection cd BDLOG_OVER_EXC_COUNT = 0
+502 DSP1 Protection cd BDLOG_ABNORMAL_MUTE = 0
+540 R DSP1 Protection cd CSPL_ENABLE = 1
+543 R DSP1 Protection cd CSPL_ERRORNO = 0
+551 R DSP1 Protection cd CAL_SET_STATUS = 1
+563 R DSP1 Protection cd BDLOG_OVER_TEMP_COUNT = 0
+564 R DSP1 Protection cd BDLOG_OVER_EXC_COUNT = 0
+565 R DSP1 Protection cd BDLOG_ABNORMAL_MUTE = 0
+590 DSP1 Protection cd CSPL_ENABLE = 1
+EP6 Playback: On  in 1 out 1
+TDM_0_RX: On  in 1 out 1
+INTERNAL_MIC_TX: Off  in 1 out 0
+Main AMP: Off  in 14 out 0 - R8216(0x2018) mask 0x1
+R Main AMP: Off  in 14 out 0 - R8216(0x2018) mask 0x1
+SPK: Off  in 0 out 1
+R SPK: Off  in 0 out 1
+AUDIO 900 539
+11111111-2222-3333-4444-555555555555
+RENDER_RC 0

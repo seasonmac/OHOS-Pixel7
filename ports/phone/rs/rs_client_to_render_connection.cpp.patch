@@ -1,0 +1,13 @@
+--- a/foundation/graphic/graphic_2d/rosen/modules/render_service/core/transaction/rs_client_to_render_connection.cpp
++++ b/foundation/graphic/graphic_2d/rosen/modules/render_service/core/transaction/rs_client_to_render_connection.cpp
+@@ -337,2 +337,10 @@
+     }
++    // One-way Binder transactions on panther do not carry sender_pid.
++    // Use the connection owner captured during synchronous creation, as in teardown.
++    if (pid == 0) {
++        if (remotePid_ <= 0) {
++            return ERR_INVALID_VALUE;
++        }
++        pid = static_cast<uint32_t>(remotePid_);
++    }
+     renderPipelineAgent_->RegisterApplicationAgent(pid, app);

@@ -1,0 +1,24 @@
+--- a/services/distributeddataservice/service/data_share/data_provider_config.cpp
++++ b/services/distributeddataservice/service/data_share/data_provider_config.cpp
+@@ -304,15 +304,18 @@
+     if (ret != E_URI_NOT_EXIST) {
+         return std::make_pair(ret, providerInfo_);
+     }
++    // E_URI_NOT_EXIST on the proxy table is an extension lookup, not
++    // necessarily a denied operation. Keep extension permission checks intact.
+     auto fullTokenId = IPCSkeleton::GetCallingFullTokenID();
+     Security::AccessToken::HapTokenInfo tokenInfo;
+     auto result = Security::AccessToken::AccessTokenKit::GetHapTokenInfo(IPCSkeleton::GetCallingTokenID(), tokenInfo);
+-    if (!Security::AccessToken::TokenIdKit::IsSystemAppByFullTokenID(fullTokenId)
+-        || (result == Security::AccessToken::RET_SUCCESS && !IsInExtList(tokenInfo.bundleName))) {
++    const bool restricted = !Security::AccessToken::TokenIdKit::IsSystemAppByFullTokenID(fullTokenId)
++        || (result == Security::AccessToken::RET_SUCCESS && !IsInExtList(tokenInfo.bundleName));
++    ret = GetFromExtension();
++    if (restricted && ret != E_OK) {
+         ZLOGE("The URI in the extension, is not allowed for silent access.! ret: %{public}d, bundleName: %{public}s,"
+             "uri: %{public}s", ret, tokenInfo.bundleName.c_str(), URIUtils::Anonymous(providerInfo_.uri).c_str());
+     }
+-    ret = GetFromExtension();
+     if (ret != E_OK) {
+         ZLOGE("Get providerInfo failed! ret: %{public}d, uri: %{public}s",
+             ret, URIUtils::Anonymous(providerInfo_.uri).c_str());

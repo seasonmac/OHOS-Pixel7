@@ -1,0 +1,13 @@
+--- a/rosen/modules/render_service/core/feature/capture/rs_surface_capture_task_parallel.cpp
++++ b/rosen/modules/render_service/core/feature/capture/rs_surface_capture_task_parallel.cpp
+@@ -603,7 +603,9 @@
+     Drawing::ImageInfo info = Drawing::ImageInfo{pixelmap->GetWidth(), pixelmap->GetHeight(),
+         colorType, Drawing::AlphaType::ALPHATYPE_PREMUL, colorSpace};
+ 
+-#if (defined RS_ENABLE_GL) && (defined RS_ENABLE_EGLIMAGE)
++    // A GL target needs the matching readback path in Run(). On Panther
++    // the non-uni-render build draws directly into the output pixel map.
++#if defined(RS_ENABLE_GL) && defined(RS_ENABLE_EGLIMAGE) && defined(RS_ENABLE_UNI_RENDER)
+     if (RSSystemProperties::GetGpuApiType() == GpuApiType::OPENGL) {
+         auto renderEngine = RSUniRenderThread::Instance().GetRenderEngine();
+         if (renderEngine == nullptr) {

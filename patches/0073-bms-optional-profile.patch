@@ -1,0 +1,46 @@
+--- a/interfaces/inner_api/bundlemgr_extension/src/bms_extension_data_mgr.cpp
++++ b/interfaces/inner_api/bundlemgr_extension/src/bms_extension_data_mgr.cpp
+@@ -32,6 +32,14 @@
+ static std::mutex stateMutex;
+ const std::string BMS_EXTENSION_PATH = "/system/etc/app/bms-extensions.json";
+ const uint32_t API_VERSION_BASE = 1000;
++
++bool IsExtensionProfileAbsent()
++{
++    // The vendor profile lives on the read-only system partition. Keep parse
++    // and dlopen diagnostics for products that actually supply the profile.
++    static const bool absent = access(BMS_EXTENSION_PATH.c_str(), F_OK) != 0 && errno == ENOENT;
++    return absent;
++}
+ }
+ 
+ BmsExtensionDataMgr::BmsExtensionDataMgr()
+@@ -43,7 +51,7 @@
+     std::lock_guard<std::mutex> stateLock(stateMutex);
+     if (bmsExtension_.bmsExtensionBundleMgr.extensionName.empty() || !handler_) {
+         // Products without a vendor extension use the existing non-extension path.
+-        if (access(BMS_EXTENSION_PATH.c_str(), F_OK) != 0 && errno == ENOENT) {
++        if (IsExtensionProfileAbsent()) {
+             return ERR_APPEXECFWK_PARSE_UNEXPECTED;
+         }
+         BmsExtensionProfile bmsExtensionProfile;
+@@ -312,6 +320,9 @@
+ 
+ ErrCode BmsExtensionDataMgr::GetBundleNameByUid(int32_t uid, std::string &bundleName)
+ {
++    if (IsExtensionProfileAbsent()) {
++        return ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR;
++    }
+     if ((Init() != ERR_OK) || handler_ == nullptr) {
+         APP_LOGW("link failed");
+         return ERR_BUNDLE_MANAGER_EXTENSION_INTERNAL_ERR;
+@@ -641,6 +652,9 @@
+ 
+ bool BmsExtensionDataMgr::IsTargetApp(const std::string &bundleName, const std::string &appIdentifier)
+ {
++    if (IsExtensionProfileAbsent()) {
++        return false;
++    }
+     if (Init() != ERR_OK || handler_ == nullptr) {
+         APP_LOGW("link failed");
+         return false;

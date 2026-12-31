@@ -1,0 +1,80 @@
+--- a/services/dhcp_client/src/dhcp_client_state_machine.cpp
++++ b/services/dhcp_client/src/dhcp_client_state_machine.cpp
+@@ -188,7 +188,7 @@
+         threadState_ = IPV4_TASK_IDLE;
+         return DHCP_OPT_FAILED;
+     }
+-    DHCP_LOGE("InitStartIpv4Thread ipv4Thread_ RunGetIPThreadFunc ok");
++    DHCP_LOGI("InitStartIpv4Thread ipv4Thread_ RunGetIPThreadFunc ok");
+     return DHCP_OPT_SUCCESS;
+ }
+ 
+@@ -349,9 +349,10 @@
+ #ifndef OHOS_ARCH_LITE
+         StopTimer(getIpTimerId);
+         StopTimer(slowArpTimeoutTimerId_);
+-        DHCP_LOGI("UnRegister slowArpTask: %{public}u", m_slowArpTaskId);
+-        DhcpTimer::GetInstance()->UnRegister(m_slowArpTaskId);
+-        m_slowArpTaskId = 0;
++        if (m_slowArpTaskId != 0) {
++            DhcpTimer::GetInstance()->UnRegister(m_slowArpTaskId);
++            m_slowArpTaskId = 0;
++        }
+ #endif
+     }
+     return DHCP_OPT_SUCCESS;
+@@ -1803,7 +1804,10 @@
+     }
+     m_slowArpDetecting = false;
+ #ifndef OHOS_ARCH_LITE
+-    DhcpTimer::GetInstance()->UnRegister(m_slowArpTaskId);
++    if (m_slowArpTaskId != 0) {
++        DhcpTimer::GetInstance()->UnRegister(m_slowArpTaskId);
++        m_slowArpTaskId = 0;
++    }
+ #endif
+ }
+ 
+@@ -1999,13 +2003,13 @@
+ 
+ void DhcpClientStateMachine::StartTimer(TimerType type, uint64_t &timerId, int64_t interval, bool once)
+ {
++    std::unique_lock<std::mutex> lock(getIpTimerMutex);
+     DHCP_LOGI("StartTimer timerId:%{public}" PRIu64" type:%{public}u interval:%{public}" PRId64" once:%{public}d",
+         timerId, type, interval, once);
+     if (timerId != 0) {
+         DHCP_LOGE("StartTimer timerId !=0 id:%{public}" PRIu64"", timerId);
+         return;
+     }
+-    std::unique_lock<std::mutex> lock(getIpTimerMutex);
+     std::function<void()> timeCallback = nullptr;
+ #ifndef OHOS_EUPDATER
+     std::shared_ptr<OHOS::DHCP::DhcpSysTimer> dhcpSysTimer =
+@@ -2088,12 +2092,12 @@
+ 
+ void DhcpClientStateMachine::StopTimer(uint64_t &timerId)
+ {
++    std::unique_lock<std::mutex> lock(getIpTimerMutex);
+     uint64_t stopTimerId = timerId;
+     if (timerId == 0) {
+-        DHCP_LOGE("StopTimer timerId is 0, no unregister timer");
+-        return;
+-    }
+-    std::unique_lock<std::mutex> lock(getIpTimerMutex);
++        // Cleanup can also run before registration or after cancellation.
++        return;
++    }
+ #ifndef OHOS_EUPDATER
+     MiscServices::TimeServiceClient::GetInstance()->StopTimer(timerId);
+     MiscServices::TimeServiceClient::GetInstance()->DestroyTimer(timerId);
+--- a/services/dhcp_client/src/dhcp_result_store_manager.cpp
++++ b/services/dhcp_client/src/dhcp_result_store_manager.cpp
+@@ -242,7 +242,7 @@
+ {
+     LoadAllIpCached(DHCP_CACHE_FILE);
+     std::unique_lock<std::mutex> lock(m_ipResultMutex);
+-    DHCP_LOGE("AddCachedIp, m_allIpCached size is %{public}d", static_cast<int32_t>(m_allIpCached.size()));
++    DHCP_LOGI("AddCachedIp, m_allIpCached size is %{public}d", static_cast<int32_t>(m_allIpCached.size()));
+     if (m_allIpCached.empty()) {
+         DHCP_LOGE("m_allIpCached is empty");
+         return DHCP_E_FAILED;

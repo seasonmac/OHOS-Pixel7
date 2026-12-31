@@ -1,0 +1,14 @@
+--- a/frameworks/native/rdb/src/silent_proxy.cpp
++++ b/frameworks/native/rdb/src/silent_proxy.cpp
+@@ -112,6 +112,11 @@
+ std::pair<int32_t, bool> SilentProxyManager::IsSupportSilentFromService(
+     const std::string &bundleName, const std::string &storeName)
+ {
++    // Native system databases without an application identity cannot be
++    // in the bundle-scoped silent access list. Do not query with an empty key.
++    if (bundleName.empty() || storeName.empty()) {
++        return { E_NOT_SUPPORT, false };
++    }
+     std::string key = bundleName + "service";
+     std::set<std::string> cacheConfig;
+     std::string dbName = SqliteUtils::RemoveSuffix(storeName);

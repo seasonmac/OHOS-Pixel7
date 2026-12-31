@@ -1,0 +1,26 @@
+--- a/frameworks/innerkitsimpl/codec/src/image_source.cpp
++++ b/frameworks/innerkitsimpl/codec/src/image_source.cpp
+@@ -1180,7 +1180,10 @@
+         CHECK_ERROR_PRINT_LOG(convertRes != SUCCESS, "convert rgb to yuv failed, return origin rgb!");
+     }
+     ImageUtils::FlushSurfaceBuffer(pixelMap.get());
+-    pixelMap->SetMemoryName(GetPixelMapName(pixelMap.get()));
++    // AshmemCreate already named shared buffers before mmap. Only DMA buffers can be renamed here.
++    if (pixelMap->GetAllocatorType() == AllocatorType::DMA_ALLOC) {
++        pixelMap->SetMemoryName(GetPixelMapName(pixelMap.get()));
++    }
+     ImageTrace pixelMapId("CreatePixelMapExtended, pixelMapId:%u", pixelMap->GetUniqueId());
+     return pixelMap;
+ }
+@@ -1617,7 +1620,10 @@
+ 
+     // not ext decode, dump pixelMap while decoding svg here
+     ImageUtils::DumpPixelMapIfDumpEnabled(pixelMap, imageId_);
+-    pixelMap->SetMemoryName(GetPixelMapName(pixelMap.get()));
++    // AshmemCreate already named shared buffers before mmap. Only DMA buffers can be renamed here.
++    if (pixelMap->GetAllocatorType() == AllocatorType::DMA_ALLOC) {
++        pixelMap->SetMemoryName(GetPixelMapName(pixelMap.get()));
++    }
+     ImageTrace pixelMapId("CreatePixelMapExtended svg, pixelMapId:%u", pixelMap->GetUniqueId());
+     return pixelMap;
+ }

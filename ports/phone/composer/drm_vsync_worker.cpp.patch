@@ -1,0 +1,38 @@
+--- a/device/qemu/common/virt_full/hardware/display/src/display_device/drm_vsync_worker.cpp
++++ b/device/qemu/common/virt_full/hardware/display/src/display_device/drm_vsync_worker.cpp
+@@ -72,12 +72,31 @@
+ 
+ uint64_t DrmVsyncWorker::WaitNextVBlank(unsigned int &sq)
+ {
++    drmVBlank vblank {};
++    vblank.request.type = DRM_VBLANK_RELATIVE;
++    vblank.request.sequence = 1;
++    if (drmWaitVBlank(mDrmFd, &vblank) == 0) {
++        struct timespec now {};
++        clock_gettime(CLOCK_MONOTONIC, &now);
++        const uint64_t stamp = static_cast<uint64_t>(vblank.reply.tval_sec) * 1000000000ULL +
++            static_cast<uint64_t>(vblank.reply.tval_usec) * 1000ULL;
++        const uint64_t current = static_cast<uint64_t>(now.tv_sec) * 1000000000ULL + now.tv_nsec;
++        if (stamp <= current && current - stamp < 50000000ULL) {
++            sq = vblank.reply.sequence;
++            static unsigned int reports = 0;
++            if (++reports == 1 || reports % 300 == 0) {
++                DISPLAY_LOGI("PantherVBlank seq=%{public}u", sq);
++            }
++            return stamp;
++        }
++    }
++    // The HDI callback consumes monotonic nanoseconds, sampled after the wait.
++    usleep(16666);
+     struct timespec curTime = {0, 0};
+     clock_gettime(CLOCK_MONOTONIC, &curTime);
+-    usleep(16666);
+-    // 1000000000 is used for transfer second to nsec
+-    uint64_t duration = static_cast<uint64_t>(curTime.tv_sec) * 1000000 + static_cast<uint64_t>(curTime.tv_nsec);
+-    return (uint64_t)(duration);
++    ++sq;
++    return static_cast<uint64_t>(curTime.tv_sec) * 1000000000ULL +
++        static_cast<uint64_t>(curTime.tv_nsec);
+ }
+ 
+ 

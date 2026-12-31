@@ -1,0 +1,15 @@
+exynos-pd_hsi0.ko
+phy-exynos-usbdrd-super.ko
+itmon.ko
+pixel_stat_sysfs.ko
+pixel_stat_mm.ko
+pkvm-s2mpu.ko
+samsung-iommu-group.ko
+samsung_iommu.ko
+samsung-secure-iova.ko
+samsung_dma_heap.ko
+trusty-virtio.ko
+mailbox-wc.ko
+aoc_core.ko
+aoc_control_dev.ko
+aoc_channel_dev.ko

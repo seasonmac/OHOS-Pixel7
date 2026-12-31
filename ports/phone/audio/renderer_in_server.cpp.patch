@@ -1,0 +1,167 @@
+--- a/foundation/multimedia/audio_framework/services/audio_service/server/src/renderer_in_server.cpp
++++ b/foundation/multimedia/audio_framework/services/audio_service/server/src/renderer_in_server.cpp
+@@ -18,6 +18,9 @@
+ 
+ #include "renderer_in_server.h"
+ #include <algorithm>
++#include <atomic>
++#include <dlfcn.h>
++#include "timestamp.h"
+ #include <chrono>
+ #include <cinttypes>
+ #include <limits>
+@@ -58,6 +61,7 @@
+ namespace OHOS {
+ namespace AudioStandard {
+ namespace {
++#include "sa30_hook.h"
+     static const int64_t MOCK_LATENCY = 45000000; // 45000000 -> 45ms
+     static const int64_t START_MIN_COST = 80000000; // 80000000 -> 80ms
+     static const int32_t NO_FADING = 0;
+@@ -325,6 +329,14 @@
+         StreamDfxManager::GetInstance().SendAudioErrorEvent(static_cast<int32_t>(processConfig_.appInfo.appUid),
+             PLAY_CREATE_OPERATION_FAILED, "ConfigServerBuffer failed", false),
+         HILOG_COMM_ERROR("[Init]Construct rendererInServer failed: %{public}d", ret));
++    if (Sa30::Target(processConfig_, streamIndex_)) {
++        bool ready = Sa30::Init();
++        if (ready) {
++            rendererTmpBuffer_.reserve(spanSizeInByte_);
++        }
++        AUDIO_INFO_LOG("SA30A session=%{public}u rate=%{public}d bridge=%{public}d", streamIndex_,
++            Sa30::Rate(processConfig_), static_cast<int>(ready));
++    }
+     stream_->RegisterStatusCallback(shared_from_this());
+     stream_->RegisterWriteCallback(shared_from_this());
+ 
+@@ -1010,6 +1022,20 @@
+             }
+         }
+         BufferDesc bufferDesc = PrepareOutputBuffer(ringBufferDesc);
++        // Contiguous input can point into the client-visible ring. Modify only our private copy.
++        if (Sa30::Target(processConfig_, streamIndex_) && Sa30::hooks.load(std::memory_order_acquire) &&
++            bufferDesc.dataLength <= rendererTmpBuffer_.capacity()) {
++            if (bufferDesc.buffer != rendererTmpBuffer_.data()) {
++                rendererTmpBuffer_.resize(bufferDesc.dataLength);
++                if (memcpy_s(rendererTmpBuffer_.data(), rendererTmpBuffer_.size(), bufferDesc.buffer,
++                    bufferDesc.dataLength) == EOK) {
++                    bufferDesc.buffer = rendererTmpBuffer_.data();
++                }
++            }
++            if (bufferDesc.buffer == rendererTmpBuffer_.data()) {
++                Sa30::Write(processConfig_, streamIndex_, bufferDesc.buffer, bufferDesc.dataLength, byteSizePerFrame_);
++            }
++        }
+         stream_->EnqueueBuffer(bufferDesc);
+         if (AudioDump::GetInstance().GetVersionType() == DumpFileUtil::BETA_VERSION) {
+             DumpFileUtil::WriteDumpFile(dumpC2S_, static_cast<void *>(bufferDesc.buffer), bufferDesc.bufLength);
+@@ -1046,6 +1072,12 @@
+         return ERROR;
+     }
+ 
++    // HPAE limits the pull to this value before calling WriteData. Advertise
++    // the requested tail block only after the client's own ring is empty.
++    if (currentReadFrame == currentWriteFrame && length &&
++        Sa30::TailAvailable(processConfig_, streamIndex_)) {
++        return SUCCESS;
++    }
+     length = static_cast<size_t>((currentWriteFrame - currentReadFrame) * byteSizePerFrame_);
+     return SUCCESS;
+ }
+@@ -1063,6 +1095,8 @@
+ 
+     CHECK_AND_RETURN_LOG(wrapperInputData.CopyInputBufferValueToCurBuffer(ringBufferDesc) == 0,
+         "memcpy error");
++    // Called only from WriteData(int8_t*, ...). Skip on failed copy.
++    Sa30::Write(processConfig_, streamIndex_, inputData, requestDataLen, byteSizePerFrame_);
+ }
+ 
+ void RendererInServer::ProcessFadeOutIfNeeded(RingBufferWrapper& ringBufferDesc,
+@@ -1115,6 +1149,12 @@
+     int64_t cacheCount = audioServerBuffer_->GetReadableDataFrames() / static_cast<int64_t>(spanSizeInFrame_);
+     Trace trace1(traceTag_ + " OnWriteData cacheCount:" + std::to_string(cacheCount));
+     if (requestDataLen == 0 || currentReadFrame + requestDataInFrame > currentWriteFrame) {
++        // HPAE still requests audio after the client reaches EOF. Do not
++        // advance the client cursor when supplying the companion's own tail.
++        if (currentReadFrame <= currentWriteFrame &&
++            Sa30::Tail(processConfig_, streamIndex_, inputData, requestDataLen, byteSizePerFrame_)) {
++            return SUCCESS;
++        }
+         Trace trace2(traceTag_ + " near underrun"); // RendererInServer::sessionid:100001 near underrun
+         if (!offloadEnable_) {
+             CHECK_AND_CALL_FUNC_RETURN_RET(currentWriteFrame >= currentReadFrame, ERR_OPERATION_FAILED,
+@@ -1454,6 +1494,9 @@
+         stream_->TriggerAppsUidUpdate();
+     }
+     int32_t ret = StartInner(hasNoCallback);
++    if (ret == SUCCESS) {
++        Sa30::Event(processConfig_, streamIndex_, 1);
++    }
+     RendererStage stage = ret == SUCCESS ? RENDERER_STAGE_START_OK : RENDERER_STAGE_START_FAIL;
+     if (playerDfx_) {
+         playerDfx_->WriteDfxStartMsg(streamIndex_, stage, sourceDuration_, processConfig_);
+@@ -1692,6 +1735,7 @@
+     StreamDfxManager::GetInstance().CheckStreamOccupancy(streamIndex_, processConfig_, false);
+     audioStreamChecker_->MonitorOnAllCallback(AUDIO_STREAM_PAUSE, isStandbyTmp);
+     PauseInner();
++    Sa30::Event(processConfig_, streamIndex_, 2);
+ 
+     return SUCCESS;
+ }
+@@ -1816,6 +1860,7 @@
+         "Flush stream failed, reason: %{public}d", ret);
+     FlushInnerCapStreams();
+     FlushDualToneStream();
++    Sa30::Event(processConfig_, streamIndex_, 3);
+     return SUCCESS;
+ }
+ 
+@@ -1889,6 +1934,9 @@
+         status_ = I_STATUS_STOPPING;
+     }
+     int32_t ret = StopInner();
++    if (ret == SUCCESS) {
++        Sa30::Event(processConfig_, streamIndex_, 4);
++    }
+     XperfAdapter::GetInstance().ReportStateChangeEventIfNeed(XPERF_EVENT_STOP,
+         processConfig_.rendererInfo.streamUsage, streamIndex_, processConfig_.appInfo.appPid,
+         processConfig_.appInfo.appUid);
+@@ -2009,6 +2057,7 @@
+     }
+ 
+     StreamDfxManager::GetInstance().CheckStreamOccupancy(streamIndex_, processConfig_, false);
++    Sa30::Event(processConfig_, streamIndex_, 5);
+     int32_t ret = IStreamManager::GetPlaybackManager(managerType_).ReleaseRender(streamIndex_);
+     AudioVolume::GetInstance()->RemoveStreamVolume(streamIndex_);
+     AudioService::GetInstance()->RemoveRenderer(streamIndex_, isSwitchStream);
+@@ -2085,7 +2134,10 @@
+         AUDIO_PRERELEASE_LOGW("Current status is stopped");
+         return ERR_ILLEGAL_STATE;
+     }
+-    stream_->GetCurrentPosition(framePos, timestamp, latency, base);
++    if (stream_->GetCurrentPosition(framePos, timestamp, latency, base) == SUCCESS &&
++        base == Timestamp::Timestampbase::MONOTONIC && Sa30::Target(processConfig_, streamIndex_)) {
++        Sa30::Head(processConfig_, streamIndex_, framePos, timestamp, latency);
++    }
+     return SUCCESS;
+ }
+ 
+@@ -2974,6 +3026,19 @@
+     
+ void RendererInServer::DumpStatusInfo(std::string &dumpString)
+ {
++    // Position queries may take locks. Keep them off both audio write paths.
++    if (Sa30::Target(processConfig_, streamIndex_) && stream_ && status_ == I_STATUS_STARTED) {
++        uint64_t pos = 0;
++        uint64_t time = 0;
++        uint64_t latency = 0;
++        if (stream_->GetCurrentPosition(pos, time, latency, Timestamp::Timestampbase::MONOTONIC) == SUCCESS) {
++            Sa30::Head(processConfig_, streamIndex_, pos, time, latency);
++            AppendFormat(dumpString, "  - SA30A session=%u rate=%d bridge=%d pos=%" PRIu64 " mono=%" PRIu64
++                " latency=%" PRIu64 " estimated=%" PRIu64 "\n", streamIndex_, Sa30::Rate(processConfig_),
++                static_cast<int>(Sa30::hooks.load(std::memory_order_acquire) != nullptr), pos, time, latency,
++                pos > latency ? pos - latency : uint64_t{0});
++        }
++    }
+     // dump status info
+     AppendFormat(dumpString, "  - Current stream status: %s\n", GetStatusStr(status_.load()).c_str());
+     if (audioServerBuffer_ != nullptr) {

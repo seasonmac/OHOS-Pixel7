@@ -1,0 +1,73 @@
+--- a/services/samgr/native/source/samgr_time_handler.cpp
++++ b/services/samgr/native/source/samgr_time_handler.cpp
+@@ -16,6 +16,7 @@
+ #include "samgr_time_handler.h"
+ #include "sam_log.h"
+ #include <cinttypes>
++#include <cerrno>
+ 
+ using namespace std;
+ namespace OHOS {
+@@ -102,6 +103,10 @@
+         if (timerfd != -1) {
+             return timerfd;
+         }
++        if (errno == EPERM || errno == EACCES) {
++            // Preserve elapsed time across suspend without requesting a wakeup.
++            return timerfd_create(CLOCK_BOOTTIME, TFD_CLOEXEC);
++        }
+         HILOGE("timerfd_create set alarm err: %{public}s", strerror(errno));
+     }
+     return -1;
+--- a/services/samgr/native/source/collect/common_event_collect.cpp
++++ b/services/samgr/native/source/collect/common_event_collect.cpp
+@@ -19,6 +19,7 @@
+ #include "securec.h"
+ 
+ #include "common_event_collect.h"
++#include "parameters.h"
+ 
+ #include "datetime_ex.h"
+ #include "ability_death_recipient.h"
+@@ -36,6 +37,14 @@
+ 
+ namespace OHOS {
+ namespace {
++void ReclaimBinderThreadsIfSupported()
++{
++    // Android GKI Binder lacks the OpenHarmony reclaim ioctl (EINVAL).
++    if (system::GetParameter("ohos.boot.hardware", "") != "panther") {
++        IPCSkeleton::TriggerSystemIPCThreadReclaim();
++    }
++}
++
+ constexpr uint32_t INIT_EVENT = 10;
+ constexpr uint32_t SUB_COMMON_EVENT = 11;
+ constexpr uint32_t REMOVE_EXTRA_DATA_EVENT = 12;
+@@ -562,7 +571,7 @@
+         isTrigger = true;
+         isCancel_ = false;
+         HILOGI("TriggerSystemIPCThreadReclaim");
+-        IPCSkeleton::TriggerSystemIPCThreadReclaim();
++        ReclaimBinderThreadsIfSupported();
+     }
+ 
+     if (isTrigger && !isTriggerTaskStart_.exchange(true)) {
+@@ -581,7 +590,7 @@
+             std::this_thread::sleep_for(std::chrono::seconds(TRIGGER_THREAD_RECLAIM_DURATION_TIME));
+         }
+         HILOGI("TriggerSystemIPCThreadReclaim");
+-        IPCSkeleton::TriggerSystemIPCThreadReclaim();
++        ReclaimBinderThreadsIfSupported();
+         isTriggerTaskStart_ = false;
+     };
+     std::thread reclaimThread(task);
+@@ -812,7 +821,7 @@
+                 usage > CPU_LOAD_INVALID && // cpu usage > 0% and <= 10%
+                 usage <= CPU_LOAD_IDLE_THRESHOLD) {
+                 HILOGI("cpu idle TriggerSystemIPCThreadReclaim");
+-                IPCSkeleton::TriggerSystemIPCThreadReclaim();
++                ReclaimBinderThreadsIfSupported();
+             }
+         }
+     }

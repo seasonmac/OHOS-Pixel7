@@ -1,0 +1,29 @@
+--- a/services/memmgrservice/src/purgeable_mem_manager/purgeable_mem_manager.cpp
++++ b/services/memmgrservice/src/purgeable_mem_manager/purgeable_mem_manager.cpp
+@@ -260,19 +260,20 @@
+ {
+     {
+         std::lock_guard<std::mutex> lockAppList(mutexAppList_);
+-        if (appList_.find(pid) == appList_.end()) {
+-            HILOGE("the app is not registered");
++        // Lifecycle events cover all apps. Only subscribers opt into purgeable memory.
++        auto registered = appList_.find(pid);
++        if (registered == appList_.end()) {
+             return;
+         }
+-        std::pair<int32_t, int32_t> appinfo = appList_[pid];
++        auto &appinfo = registered->second;
+         if (appinfo.first != uid) {
+             HILOGE("uid don't match the pid");
+             return;
+         }
+-        int32_t oldState = appList_[pid].second;
+-        appList_[pid].second = state;
++        int32_t oldState = appinfo.second;
++        appinfo.second = state;
+         HILOGI("state is changed, old state: %{public}d, new state: %{public}d pid: %{public}d, uid: %{public}d",
+-            oldState, appList_[pid].second, pid, uid);
++            oldState, appinfo.second, pid, uid);
+     }
+ 
+     std::lock_guard<std::mutex> lockSubscriber(mutexSubscribers_);

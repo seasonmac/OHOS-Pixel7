@@ -1,0 +1,19 @@
+        camera {
+            hostName = "camera_host";
+            priority = 0x32;
+            uid = "camera_host";
+            gid = ["camera_host", "uhdf_driver"];
+            caps = [];
+            camera_device {
+                device0 {
+                    policy = 0x2;
+                    priority = 0x64;
+                    moduleName = "libcamera_host_service_1.0.z.so";
+                    serviceName = "camera_service";
+                    preload = 0x0;
+                    permission = 0x1B4;
+                    deviceMatchAttr = "";
+                }
+            }
+            critical = [];
+        }

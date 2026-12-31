@@ -1,0 +1,14 @@
+diff --git a/audio/supportlibs/alsa_adapter/src/vendor_capture.c b/audio/supportlibs/alsa_adapter/src/vendor_capture.c
+index 5befac6f1..1cbe3d099 100644
+--- a/audio/supportlibs/alsa_adapter/src/vendor_capture.c
++++ b/audio/supportlibs/alsa_adapter/src/vendor_capture.c
+@@ -51,7 +51,8 @@ static int32_t CaptureInitImpl(struct AlsaCapture* captureIns)
+ static int32_t CaptureSelectSceneImpl(struct AlsaCapture *captureIns, const struct AudioHwCaptureParam *handleData)
+ {
+     CHECK_NULL_PTR_RETURN_DEFAULT(captureIns);
+-    captureIns->descPins = descPins;
++    CHECK_NULL_PTR_RETURN_DEFAULT(handleData);
++    captureIns->descPins = handleData->captureMode.hwInfo.deviceDescript.pins;
+     return HDF_SUCCESS;
+ }
+ 

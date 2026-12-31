@@ -1,0 +1,14 @@
+--- a/frameworks/vulkan_layers/swapchain_layer/swapchain_layer.cpp
++++ b/frameworks/vulkan_layers/swapchain_layer/swapchain_layer.cpp
+@@ -1194,7 +1194,10 @@
+     OH_NativeBuffer *nbuffer = img.buffer->sfbuffer->SurfaceBufferToNativeBuffer();
+     int err = 0;
+     if (OH_NativeWindow_GetColorSpace(window, &colorSpace) == OHOS::GSERROR_OK) {
+-        metadataType = colorSpace == OH_COLORSPACE_BT2020_HLG_FULL ?
++        // The reverse HDI lookup can return either name for full-range BT.2020 HLG.
++        const bool isHlg = colorSpace == OH_COLORSPACE_BT2020_HLG_FULL ||
++            colorSpace == OH_COLORSPACE_DISPLAY_BT2020_HLG;
++        metadataType = isHlg ?
+             OH_NativeBuffer_MetadataType::OH_VIDEO_HDR_HLG : OH_NativeBuffer_MetadataType::OH_VIDEO_HDR_HDR10;
+ 
+         err = OH_NativeBuffer_SetMetadataValue(nbuffer, OH_HDR_METADATA_TYPE,

@@ -1,0 +1,61 @@
+--- a/services/huks_standard/huks_service/main/plugin_proxy/src/hks_plugin_adapter.cpp
++++ b/services/huks_standard/huks_service/main/plugin_proxy/src/hks_plugin_adapter.cpp
+@@ -16,6 +16,8 @@
+ #include "hks_plugin_adapter.h"
+ 
+ #include <dlfcn.h>
++#include <cerrno>
++#include <unistd.h>
+ 
+ #include "hks_cfi.h"
+ #include "hks_client_service_util.h"
+@@ -78,6 +80,14 @@
+             break;
+         }
+ 
++        // Panther has the software keystore without the optional vendor extension.
++        // Distinguish absence from permission, linkage and initialization failures.
++        if (access("/system/lib64/libhuks_ext.z.so", F_OK) != 0 && errno == ENOENT &&
++            access("/vendor/lib64/libhuks_ext.z.so", F_OK) != 0 && errno == ENOENT &&
++            access("/system/lib64/platformsdk/libhuks_ext.z.so", F_OK) != 0 && errno == ENOENT) {
++            ret = HKS_ERROR_API_NOT_SUPPORTED;
++            break;
++        }
+         g_pluginHandler = dlopen("libhuks_ext.z.so", RTLD_NOW);
+         HKS_IF_NULL_LOGE_BREAK(g_pluginHandler, "dlopen for plugin proxy failed")
+ 
+@@ -92,7 +102,9 @@
+     } while (0);
+ 
+     if (ret != HKS_SUCCESS) {
+-        HKS_LOG_E("HksCreatePluginProxy failed");
++        if (ret != HKS_ERROR_API_NOT_SUPPORTED) {
++            HKS_LOG_E("HksCreatePluginProxy failed");
++        }
+         HksDestoryPluginProxy();
+     }
+     (void)HksMutexUnlock(g_pluginMutex);
+@@ -101,7 +113,11 @@
+ 
+ int32_t RetryLoadPlugin(void)
+ {
+-    HKS_IF_NOT_SUCC_LOGE_RETURN(HksCreatePluginProxy(), HKS_ERROR_LOAD_PLUGIN_FAIL,
++    int32_t result = HksCreatePluginProxy();
++    if (result == HKS_ERROR_API_NOT_SUPPORTED) {
++        return result;
++    }
++    HKS_IF_NOT_SUCC_LOGE_RETURN(result, HKS_ERROR_LOAD_PLUGIN_FAIL,
+         "Failed to create the plugin again.")
+     return HKS_SUCCESS;
+ }
+@@ -118,7 +134,9 @@
+     }
+ 
+     int32_t ret = HksCreatePluginProxy();
+-    if (ret != HKS_SUCCESS) {
++    if (ret == HKS_ERROR_API_NOT_SUPPORTED) {
++        HKS_LOG_I("Optional HUKS extension not installed");
++    } else if (ret != HKS_SUCCESS) {
+         HKS_LOG_W("Create plugin proxy failed, ret = %" LOG_PUBLIC "d", ret);
+     }
+     return HKS_SUCCESS; // Try to load the plugin again while the plugin is in use.

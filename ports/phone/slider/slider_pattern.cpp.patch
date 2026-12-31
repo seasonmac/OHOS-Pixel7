@@ -1,0 +1,27 @@
+--- a/foundation/arkui/ace_engine/frameworks/core/components_ng/pattern/slider/slider_pattern.cpp
++++ b/foundation/arkui/ace_engine/frameworks/core/components_ng/pattern/slider/slider_pattern.cpp
+@@ -14,6 +14,8 @@
+  */
+ 
+ #include "core/components_ng/pattern/slider/slider_pattern.h"
++#include "core/common/container.h"
++#include <unistd.h>
+ #include "core/components_ng/manager/safe_area/safe_area_manager.h"
+ 
+ #include "interfaces/inner_api/ui_session/ui_session_manager.h"
+@@ -1029,6 +1031,15 @@
+         value_ = std::clamp(value_, min, max);
+         sliderPaintProperty->UpdateValue(value_);
+         isExceptionValueRecovery = true;
++        // R243 reports current/duration even while the delayed tail is playing.
++        // Keep the clamp but don't synthesize a user End (which seeks to EOF).
++        // Touch, keyboard and accessibility actions have their own event paths.
++        if (!panMoveFlag_ && min == 0.0f && max == 100.0f && step == 1.0f && value_ == max && getuid() == 20010038) {
++            auto container = Container::Current();
++            if (container && container->GetBundleName() == "com.wathinst.ohbili") {
++                isExceptionValueRecovery = false;
++            }
++        }
+     }
+     valueRatio_ = (value_ - min) / (max - min);
+     return isExceptionValueRecovery;

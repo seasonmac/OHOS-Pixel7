@@ -1,0 +1,70 @@
+--- a/display_composer_vdi_impl.h
++++ b/display_composer_vdi_impl.h
+@@ -76,6 +76,11 @@
+     virtual int32_t SetLayerColor(uint32_t devId, uint32_t layerId, const LayerColor& layerColor) override;
+ private:
+     std::mutex mMutex;
++    // Diagnostic state only. Sample at most 16 mask calls per VDI instance.
++    uint32_t traceCount_ = 0;
++    uint32_t traceDevice_ = 0;
++    uint32_t traceLayer_ = 0;
++    bool tracePending_ = false;
+ };
+ 
+ extern "C" int32_t GetDumpInfo(std::string& result);
+--- a/display_composer_vdi_impl.cpp
++++ b/display_composer_vdi_impl.cpp
+@@ -91,6 +91,11 @@
+ {
+     std::lock_guard<std::mutex> lock(mMutex);
+     int32_t ec = HdiSession::GetInstance().CallDisplayFunction(devId, &HdiDisplay::SetDisplayPowerStatus, status);
++    if (tracePending_ && traceDevice_ == devId) {
++        tracePending_ = false;
++        DISPLAY_LOGI("FP_MASK_NEXT seq=%{public}u dev=%{public}u op=SetDisplayPowerStatus ec=%{public}d",
++            traceCount_, devId, ec);
++    }
+     DISPLAY_CHK_RETURN(ec != DISPLAY_SUCCESS, HDF_FAILURE, DISPLAY_LOGE("failed, ec=%{public}d", ec));
+     return HDF_SUCCESS;
+ }
+@@ -220,6 +225,11 @@
+ {
+     std::lock_guard<std::mutex> lock(mMutex);
+     int32_t ec = HdiSession::GetInstance().CallDisplayFunction(devId, &HdiDisplay::Commit, &fence);
++    if (tracePending_ && traceDevice_ == devId) {
++        tracePending_ = false;
++        DISPLAY_LOGI("FP_MASK_NEXT seq=%{public}u dev=%{public}u op=Commit ec=%{public}d",
++            traceCount_, devId, ec);
++    }
+     DISPLAY_CHK_RETURN(ec != DISPLAY_SUCCESS, HDF_FAILURE, DISPLAY_LOGE("failed, ec=%{public}d", ec));
+     return HDF_SUCCESS;
+ }
+@@ -236,6 +246,11 @@
+ {
+     std::lock_guard<std::mutex> lock(mMutex);
+     int32_t ec = HdiSession::GetInstance().CallDisplayFunction(devId, &HdiDisplay::DestroyLayer, layerId);
++    if (tracePending_ && traceDevice_ == devId && layerId == traceLayer_) {
++        tracePending_ = false;
++        DISPLAY_LOGI("FP_MASK_NEXT seq=%{public}u dev=%{public}u op=DestroyLayer ec=%{public}d",
++            traceCount_, devId, ec);
++    }
+     DISPLAY_CHK_RETURN(ec != DISPLAY_SUCCESS, HDF_FAILURE, DISPLAY_LOGE("failed, ec=%{public}d", ec));
+     return HDF_SUCCESS;
+ }
+@@ -342,6 +357,17 @@
+ 
+ int32_t DisplayComposerVdiImpl::SetLayerMaskInfo(uint32_t devId, uint32_t layerId, const MaskInfo maskInfo)
+ {
++    std::lock_guard<std::mutex> lock(mMutex);
++    if (traceCount_ < 16) {
++        ++traceCount_;
++        traceDevice_ = devId;
++        traceLayer_ = layerId;
++        tracePending_ = true;
++        DISPLAY_LOGI("FP_MASK seq=%{public}u dev=%{public}u layer=%{public}u mask=%{public}u",
++            traceCount_, devId, layerId, static_cast<uint32_t>(maskInfo));
++    } else {
++        tracePending_ = false;
++    }
+     DISPLAY_LOGE("%s is not supported", __func__);
+     return HDF_ERR_NOT_SUPPORT;
+ }

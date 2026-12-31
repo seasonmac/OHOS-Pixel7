@@ -1,0 +1,11 @@
+diff --git a/wmserver/src/input_window_monitor.cpp b/wmserver/src/input_window_monitor.cpp
+--- a/wmserver/src/input_window_monitor.cpp
++++ b/wmserver/src/input_window_monitor.cpp
+@@ -230,6 +230,7 @@
+             .agentWindowId = static_cast<int32_t>(windowNode->GetWindowId()),
+             .agentPid = windowNode->GetInputEventCallingPid(),
+         };
++        windowInfo.displayId = static_cast<int32_t>(windowNode->GetDisplayId());
+ 
+         auto iter = (windowNode->GetParentId() == INVALID_WINDOW_ID) ?
+             dialogWindowMap.find(windowNode->GetWindowId()) : dialogWindowMap.find(windowNode->GetParentId());

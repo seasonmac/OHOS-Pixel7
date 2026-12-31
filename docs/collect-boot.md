@@ -4,13 +4,12 @@
 必需命令到齐才判成功。任何采证命令失败、内容不符、重复 boot 均返回非 0。
 
 **兼容性声称（第三轮收窄，M-a，分开写明）**：
-- **采集脚本 `collect-boot.sh`**：纯 bash **≥3.2** + 标准 coreutils，无 python 依赖。
+- **采集脚本 `collect-boot.sh`**：需要 Bash 3.2 及以上、标准命令行工具和 flock。缺少 flock 时使用 Python 3 的 fcntl 保护并发加锁。
   无 mapfile 等 bash4 专有构造；空数组展开用 `${candidates[@]+"${candidates[@]}"}`
   守卫（bash <4.4 在 `set -u` 下把空数组 `"${arr[@]}"` 视为未绑定会崩，守卫后安全）；
   所有 `mktemp` 均带显式模板（BSD mktemp 拒绝裸 `mktemp`）。
 - **测试 harness `tests/collect-boot/run-mock-tests.sh`**：需 bash **≥4**（关联数组
-  `declare -A`）+ **python3**（仅用于派生 4 个变体 mock shim）。这是 harness 专属依赖，
-  **不是**采集脚本的依赖。
+  `declare -A`）+ **python3**（用于派生 4 个变体 mock shim）。
 
 ## 用法
 

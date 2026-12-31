@@ -1,0 +1,2 @@
+/system/bin/sa30d                     u:object_r:sa30d_exec:s0
+/data/service/el1/public/sa30(/.*)?   u:object_r:sa30_secret:s0

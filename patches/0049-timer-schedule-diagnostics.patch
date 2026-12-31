@@ -1,0 +1,41 @@
+--- a/services/timer/src/timer_handler.cpp
++++ b/services/timer/src/timer_handler.cpp
+@@ -142,10 +142,10 @@
+     auto milliSecond = std::chrono::duration_cast<std::chrono::milliseconds>(when);
+     auto bootTimeMs = std::chrono::duration_cast<std::chrono::milliseconds>(bootTime.time_since_epoch());
+     if (type == static_cast<uint32_t>(ITimerManager::TimerType::ELAPSED_REALTIME_WAKEUP)) {
+-        TIME_SIMPLIFY_HILOGW(TIME_MODULE_SERVICE, "t%{public}d %{public}lld bt:%{public}lld", type,
++        TIME_HILOGD(TIME_MODULE_SERVICE, "t%{public}d %{public}lld bt:%{public}lld", type,
+             (milliSecond - bootTimeMs).count(), bootTimeMs.count());
+     } else {
+-        TIME_SIMPLIFY_HILOGW(TIME_MODULE_SERVICE, "t%{public}d %{public}lld", type, (milliSecond - bootTimeMs).count());
++        TIME_HILOGD(TIME_MODULE_SERVICE, "t%{public}d %{public}lld", type, (milliSecond - bootTimeMs).count());
+     }
+     timespec ts {second.count(), (when - second).count()};
+     itimerspec spec {timespec {}, ts};
+--- a/services/timer/src/timer_manager.cpp
++++ b/services/timer/src/timer_manager.cpp
+@@ -1024,19 +1024,19 @@
+             alarm->maxWhenElapsed.time_since_epoch()).count();
+         if (whenElapsedMs != maxWhenElapsedMs) {
+             if (whichBatch == -1) {
+-                TIME_SIMPLIFY_HILOGW(TIME_MODULE_SERVICE, "we:%{public}" PRIu64 " %{public}lld %{public}lld",
++                TIME_HILOGD(TIME_MODULE_SERVICE, "we:%{public}" PRIu64 " %{public}lld %{public}lld",
+                     TruncateTimerId(alarm->id), whenElapsedMs, maxWhenElapsedMs);
+             } else {
+-                TIME_SIMPLIFY_HILOGW(TIME_MODULE_SERVICE, "bat:%{public}" PRId64 " %{public}" PRIu64 " "
++                TIME_HILOGD(TIME_MODULE_SERVICE, "bat:%{public}" PRId64 " %{public}" PRIu64 " "
+                     "%{public}lld %{public}lld",
+                     whichBatch, TruncateTimerId(alarm->id), whenElapsedMs, maxWhenElapsedMs);
+             }
+         } else {
+             if (whichBatch == -1) {
+-                TIME_SIMPLIFY_HILOGW(TIME_MODULE_SERVICE, "we:%{public}" PRIu64 " %{public}lld",
++                TIME_HILOGD(TIME_MODULE_SERVICE, "we:%{public}" PRIu64 " %{public}lld",
+                     TruncateTimerId(alarm->id), whenElapsedMs);
+             } else {
+-                TIME_SIMPLIFY_HILOGW(TIME_MODULE_SERVICE, "bat:%{public}" PRId64 " %{public}" PRIu64 " "
++                TIME_HILOGD(TIME_MODULE_SERVICE, "bat:%{public}" PRId64 " %{public}" PRIu64 " "
+                     "%{public}lld", whichBatch, TruncateTimerId(alarm->id), whenElapsedMs);
+             }
+         }

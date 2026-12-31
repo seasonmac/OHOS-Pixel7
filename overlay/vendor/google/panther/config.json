@@ -1,5 +1,6 @@
 {
   "product_name": "panther",
+  "device_stack_size": 1048576,
   "device_company": "google",
   "device_build_path": "device/board/google/panther",
   "target_cpu": "arm64",

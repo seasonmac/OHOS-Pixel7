@@ -1,0 +1,37 @@
+--- a/battery/interfaces/hdi_service/src/power_supply_provider.cpp
++++ b/battery/interfaces/hdi_service/src/power_supply_provider.cpp
+@@ -608,10 +608,13 @@
+     }
+     nodeNamePathMap_.clear();
+     TraversalNode();
+-    // Only the fuel gauge reports pack voltage, current and state of charge.
++    // Prefer the managed pack (including its charging-positive current convention).
+     for (const auto* key : {"capacity", "voltage_now", "temp", "present", "current_now",
+         "current_avg", "charge_full", "charge_counter", "technology", "status"}) {
+-        nodeNamePathMap_[key] = "maxfg";
++        nodeNamePathMap_[key] = access((path_ + "/battery/" + key).c_str(), F_OK) == 0 ? "battery" : "maxfg";
++    }
++    if (access((path_ + "/battery/health").c_str(), F_OK) == 0) {
++        nodeNamePathMap_["health"] = "battery";
+     }
+     FormatSysfsPaths();
+     if (nodeNamePathMap_["charge_now"].empty()) {
+@@ -871,7 +874,17 @@
+ 
+ int32_t PowerSupplyProvider::ParseChargeState(int32_t* chargeState)
+ {
+-    // maxfg measures pack current and can report Discharging even on USB.
++    char pack[MAX_BUFF_SIZE] = {0};
++    if (access((path_ + "/battery/status").c_str(), F_OK) == 0 &&
++        ReadBatterySysfsToBuff((path_ + "/battery/status").c_str(), pack, sizeof(pack)) == HDF_SUCCESS) {
++        Trim(pack);
++        int32_t value = ChargeStateEnumConverter(pack);
++        if (value != CHARGE_STATE_RESERVED) {
++            *chargeState = value;
++            return HDF_SUCCESS;
++        }
++    }
++    // Fall back to the charger while the pack is initializing.
+     // Only an online charger can assert ENABLE, DISABLE or FULL.
+     char online[MAX_BUFF_SIZE] = {0};
+     const auto charger = path_ + "/main-charger/";

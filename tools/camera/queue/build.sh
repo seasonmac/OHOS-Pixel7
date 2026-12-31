@@ -1,0 +1,30 @@
+#!/bin/bash
+set -euo pipefail
+export LC_ALL=C
+src=$(cd "$(dirname "$0")" && pwd)
+ref=${1:?OHOS camera header tree}
+out=${2:?output directory}
+sdk=${OHOS_NATIVE_HOME:-"$HOME/Library/OpenHarmony/Sdk/23/native"}
+img=${SYSTEM_IMG:-out/p2-meta/images/system.img}
+debugfs=${DEBUGFS:-/usr/local/opt/e2fsprogs/sbin/debugfs}
+mkdir -p "$out"
+tmp=$(mktemp -d)
+trap 'rm -f "$tmp"/*; rmdir "$tmp"' EXIT
+ninja="$ref/out/panther/obj/drivers/peripheral/camera/hdi_service/v1_0/camera_host_service_1.0.ninja"
+flags=()
+while read -r flag; do
+    dir="$ref/out/panther/${flag#-I}"
+    if [[ -d $dir ]]; then flags+=(-isystem "$dir"); fi
+done < <(sed -n 's/^include_dirs = //p' "$ninja" | tr ' ' '\n')
+libs=()
+for lib in chipset-sdk/libbuffer_producer_sequenceable_1.0.z.so chipset-sdk-sp/libsurface.z.so chipset-sdk-sp/libc++.so chipset-sdk-sp/libutils.z.so; do
+    path="$tmp/${lib##*/}"
+    "$debugfs" -R "dump /system/lib64/$lib $path" "$img"
+    libs+=("$path")
+done
+shasum -a256 "${libs[@]}"
+"$sdk/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$sdk/sysroot" \
+    -std=c++17 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -nostdlib++ \
+    -DOHOS_PLATFORM -D__OHOS_USER__ -D__OHOS_STANDARD_SYS__ -D__MUSL__ -DHITRACE_LOG_ENABLED \
+    "${flags[@]}" "$src/probe.cpp" "${libs[@]}" -Wl,-z,defs,-rpath,/system/lib64/chipset-sdk-sp:/system/lib64/chipset-sdk:/system/lib64/platformsdk \
+    -o "$out/queue-probe"

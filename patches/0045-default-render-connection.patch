@@ -1,0 +1,27 @@
+--- a/rosen/modules/render_service_base/src/platform/ohos/rs_render_service_connect_hub.cpp
++++ b/rosen/modules/render_service_base/src/platform/ohos/rs_render_service_connect_hub.cpp
+@@ -192,8 +192,7 @@
+     std::unique_lock<std::mutex> lock(renderPipelineClientMutex_);
+     auto iter = connRenderProcesses_.find(tokenMaskId);
+     if (iter == connRenderProcesses_.end()) {
+-        ROSEN_LOGW("RSRenderServiceConnectHub::SetOnRenderProcessDiedCallback "
+-            "tokenMaskId is not find ClientToRenderConnection");
++        ROSEN_LOGW("RSRenderServiceConnectHub::FindClientToRenderConnection missing render process token");
+         return nullptr;
+     }
+     auto renderProcessInfo = iter->second;
+@@ -208,8 +207,13 @@
+         ROSEN_LOGE("RSRenderServiceConnectHub::GetClientToRenderConnection connHub is nullptr");
+         return nullptr;
+     }
++    // The default connection has no process token. Use the synchronized service
++    // connection directly, including its normal reconnect path after service death.
++    if (!isUniRender || tokenMaskId == INVALID_TOKEN_MASK_ID) {
++        return connHub->GetRenderServiceConnection().second;
++    }
+     auto conn = connHub->FindClientToRenderConnection(tokenMaskId);
+-    if (isUniRender && conn) {
++    if (conn) {
+         return conn;
+     }
+     ROSEN_LOGI("RSRenderServiceConnectHub::GetClientToRenderConnection Trigger Guarantee mechanism");

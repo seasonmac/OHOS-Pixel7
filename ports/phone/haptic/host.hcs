@@ -1,0 +1,19 @@
+        vibrator {
+            hostName = "vibrator_host";
+            priority = 0x32;
+            uid = "vibrator_host";
+            gid = ["vibrator_host", "input"];
+            caps = [];
+            vibrator_device {
+                device0 {
+                    policy = 0x2;
+                    priority = 0x64;
+                    moduleName = "libvibrator_driver.z.so";
+                    serviceName = "vibrator_interface_service";
+                    preload = 0x0;
+                    permission = 0x1B4;
+                    deviceMatchAttr = "";
+                }
+            }
+            critical = [];
+        }

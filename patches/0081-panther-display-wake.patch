@@ -1,0 +1,42 @@
+--- a/dmserver/src/display_power_controller.cpp
++++ b/dmserver/src/display_power_controller.cpp
+@@ -18,4 +18,5 @@
+ #include "display_manager_agent_controller.h"
+ #include "window_manager_hilog.h"
++#include "parameters.h"
+ 
+ namespace OHOS {
+@@ -33,10 +34,16 @@
+ {
+     TLOGI(WmsLogTag::DMS, "state:%{public}u", state);
++    bool repeated;
+     {
+         std::lock_guard<std::recursive_mutex> lock(mutex_);
+-        if (displayState_ == state) {
+-            TLOGE(WmsLogTag::DMS, "state is already set");
+-            return false;
+-        }
++        repeated = displayState_ == state;
++    }
++    // A stale ON cache can block every subsequent wake. Query RS outside
++    // the DMS lock and replay the normal notification only for confirmed OFF.
++    if (repeated && (state != DisplayState::ON ||
++        OHOS::system::GetParameter("ohos.boot.hardware", "") != "panther" ||
++        DisplayManagerService::GetInstance().GetScreenPower(0) != ScreenPowerState::POWER_OFF)) {
++        TLOGE(WmsLogTag::DMS, "state is already set");
++        return false;
+     }
+     switch (state) {
+@@ -44,5 +51,12 @@
+             {
+                 std::lock_guard<std::recursive_mutex> lock(mutex_);
++                if (repeated && displayState_ != DisplayState::ON) {
++                    // A newer OFF request won while RS was queried.
++                    return false;
++                }
+                 displayState_ = state;
++            }
++            if (repeated) {
++                TLOGW(WmsLogTag::DMS, "panther: replay ON for powered-off primary screen");
+             }
+             DisplayManagerAgentController::GetInstance().NotifyDisplayPowerEvent(DisplayPowerEvent::DISPLAY_ON,

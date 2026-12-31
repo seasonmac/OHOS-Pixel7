@@ -1,0 +1,19 @@
+        fingerprint_auth {
+            hostName = "fingerprint_auth_host";
+            priority = 0x32;
+            uid = "fingerprint_auth_host";
+            gid = ["fingerprint_auth_host"];
+            caps = [];
+            fingerprint_device {
+                device0 {
+                    policy = 0x2;
+                    priority = 0xC8;
+                    moduleName = "libfingerprint_auth_driver.z.so";
+                    serviceName = "fingerprint_auth_interface_service";
+                    preload = 0x0;
+                    permission = 0x1B4;
+                    deviceMatchAttr = "";
+                }
+            }
+            critical = [];
+        }

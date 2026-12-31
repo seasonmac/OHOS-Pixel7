@@ -1,0 +1,83 @@
+--- a/rosen/modules/render_service/core/pipeline/render_thread/rs_uni_render_util.cpp
++++ b/rosen/modules/render_service/core/pipeline/render_thread/rs_uni_render_util.cpp
+@@ -122,7 +122,10 @@
+     // renderThreadParams/dirtyManager not null in caller
+     auto dirtyManager = screenDrawable.GetSyncDirtyManager();
+     auto& curAllSurfaceDrawables = params.GetAllMainAndLeashSurfaceDrawables();
+-    RSUniRenderUtil::MergeDirtyHistoryForDrawable(screenDrawable, bufferAge, params, false);
++    // Raster reports -1 for unavailable age. Resolve this once for the whole frame.
++    // Age zero requests a full redraw; never claim that the previous frame is reusable.
++    const bool unknownAge = bufferAge == -1;
++    RSUniRenderUtil::MergeDirtyHistoryForDrawable(screenDrawable, unknownAge ? 0 : bufferAge, params, false);
+     Occlusion::Region dirtyRegion = RSUniRenderUtil::MergeVisibleAdvancedDirtyRegion(
+         curAllSurfaceDrawables, RSUniRenderThread::Instance().GetDrawStatusVec());
+ 
+@@ -136,22 +139,30 @@
+     rsDirtyRectsDfx.SetDirtyRegion(dirtyRegion);
+     Occlusion::Region damageRegion;
+     RS_TRACE_NAME_FMT("AdvancedDirtyRegionType is [%d]", static_cast<int>(uniParam->GetAdvancedDirtyType()));
+-    switch (uniParam->GetAdvancedDirtyType()) {
+-        case AdvancedDirtyRegionType::DISABLED:
+-            damageRegion = dirtyRegion.Or(globalDirtyRegion);
+-            break;
+-        case AdvancedDirtyRegionType::SET_ADVANCED_SURFACE_AND_DISPLAY:
+-            damageRegion = RSUniRenderUtil::MergeDirtyRects(dirtyRegion.Or(globalDirtyRegion));
+-            break;
+-        case AdvancedDirtyRegionType::SET_ADVANCED_DISPLAY:
+-            damageRegion = RSUniRenderUtil::MergeDirtyRects(globalDirtyRegion);
+-            damageRegion.OrSelf(dirtyRegion);
+-            break;
+-        default:
+-            damageRegion = dirtyRegion.Or(globalDirtyRegion);
+-            RS_LOGI("RSUniRenderUtil::MergeDirtyHistory unsupported advanced dirty region type");
+-            RS_TRACE_NAME_FMT("RSUniRenderUtil::MergeDirtyHistory unsupported advanced dirty region type");
+-            break;
++    // Keep visibility bookkeeping, filters, sampling and quick-reject updates intact.
++    // A full screen already covers every visible rect inside it.
++    if (unknownAge && !screenInfo.isSamplingOn && !screenRectI.IsEmpty() &&
++        dirtyManager->GetSurfaceRect() == screenRectI &&
++        (dirtyRegion.IsEmpty() || screenRectI.JoinRect(dirtyRegion.GetBound().ToRectI()) == screenRectI)) {
++        damageRegion = globalDirtyRegion;
++    } else {
++        switch (uniParam->GetAdvancedDirtyType()) {
++            case AdvancedDirtyRegionType::DISABLED:
++                damageRegion = dirtyRegion.Or(globalDirtyRegion);
++                break;
++            case AdvancedDirtyRegionType::SET_ADVANCED_SURFACE_AND_DISPLAY:
++                damageRegion = RSUniRenderUtil::MergeDirtyRects(dirtyRegion.Or(globalDirtyRegion));
++                break;
++            case AdvancedDirtyRegionType::SET_ADVANCED_DISPLAY:
++                damageRegion = RSUniRenderUtil::MergeDirtyRects(globalDirtyRegion);
++                damageRegion.OrSelf(dirtyRegion);
++                break;
++            default:
++                damageRegion = dirtyRegion.Or(globalDirtyRegion);
++                RS_LOGI("RSUniRenderUtil::MergeDirtyHistory unsupported advanced dirty region type");
++                RS_TRACE_NAME_FMT("RSUniRenderUtil::MergeDirtyHistory unsupported advanced dirty region type");
++                break;
++        }
+     }
+     bool isDirtyAlignEnabled = uniParam->IsDirtyAlignEnabled() && RSUniDirtyComputeUtil::IsDamageRegionGpuTileValid();
+     if (!isDirtyAlignEnabled) {
+--- a/rosen/modules/render_service_base/src/pipeline/rs_dirty_region_manager.cpp
++++ b/rosen/modules/render_service_base/src/pipeline/rs_dirty_region_manager.cpp
+@@ -443,7 +443,18 @@
+ {
+     if (age == 0 || age > historySize_) {
+         rect = rect.JoinRect(surfaceRect_);
+-        age = historySize_;
++        // A full redraw still needs old bounds after a move or resize. All live
++        // slots are contiguous, and their order does not affect the bounding box.
++        // Avoid circular indexing and repeated joins for already covered regions.
++        for (unsigned int i = 0; i < historySize_; ++i) {
++            const auto& old = dirtyHistory_[i];
++            if (old.IsEmpty() || (!rect.IsEmpty() && old.left_ >= rect.left_ && old.top_ >= rect.top_ &&
++                old.GetRight() <= rect.GetRight() && old.GetBottom() <= rect.GetBottom())) {
++                continue;
++            }
++            rect = rect.IsEmpty() ? old : rect.JoinRect(old);
++        }
++        return rect;
+     }
+     // GetHistory(historySize_) is equal to dirtyHistory_[historyHead_] (latest his rect)
+     // therefore, this loop merges rect with age frames' dirtyRect

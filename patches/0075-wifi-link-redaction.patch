@@ -1,0 +1,123 @@
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_permission_helper.cpp
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_permission_helper.cpp
+@@ -25,8 +25,8 @@
+ namespace OHOS {
+ namespace Wifi {
+ 
+-int WifiPermissionHelper::VerifyPermission(const std::string &permissionName, const int &pid,
+-    const int &uid, const int &tokenId)
++static int CheckPermission(const std::string &permissionName, const int &pid,
++    const int &uid, const int &tokenId, bool required)
+ {
+ #ifdef OHOS_ARCH_LITE
+     return PERMISSION_GRANTED;
+@@ -46,9 +46,23 @@
+         return PERMISSION_GRANTED;
+     }
+  
+-    LOGE("has no permission_name=%{public}s, pid=%{public}d, uid=%{public}d", permissionName.c_str(), pid, uid);
++    if (required) {
++        LOGE("has no permission_name=%{public}s, pid=%{public}d, uid=%{public}d", permissionName.c_str(), pid, uid);
++    }
+     return PERMISSION_DENIED;
+ #endif
++}
++
++int WifiPermissionHelper::VerifyPermission(const std::string &permissionName, const int &pid,
++    const int &uid, const int &tokenId)
++{
++    return CheckPermission(permissionName, pid, uid, tokenId, true);
++}
++
++int WifiPermissionHelper::CheckLinkBssidAccess(const int &pid, const int &uid)
++{
++    // GetLinkedInfo can return a redacted BSSID when this optional permission is absent.
++    return CheckPermission("ohos.permission.GET_WIFI_PEERS_MAC", pid, uid, 0, false);
+ }
+ 
+ int WifiPermissionHelper::VerifySameProcessPermission(const int &pid, const int &uid)
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_permission_helper.h
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_permission_helper.h
+@@ -143,6 +143,7 @@
+      * @return int
+      */
+     static int VerifyGetWifiPeersMacPermission(const int &pid, const int &uid);
++    static int CheckLinkBssidAccess(const int &pid, const int &uid);
+ 
+     /**
+      * @Description : Verify get wifi peers mac Permission.
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_auth_center.h
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_auth_center.h
+@@ -153,6 +153,7 @@
+      * @return int - PERMISSION_DENIED or PERMISSION_GRANTED
+      */
+     int VerifyGetWifiPeersMacPermission(const int &pid, const int &uid);
++    int CheckLinkBssidAccess(const int &pid, const int &uid);
+ 
+     /**
+      * @Description : Get wifi peers mac Permission.
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_auth_center.cpp
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_auth_center.cpp
+@@ -171,6 +171,14 @@
+     return WifiPermissionHelper::VerifyGetWifiPeersMacPermission(pid, uid);
+ }
+ 
++int WifiAuthCenter::CheckLinkBssidAccess(const int &pid, const int &uid)
++{
++    if (g_permissinAlwaysGrant) {
++        return PERMISSION_GRANTED;
++    }
++    return WifiPermissionHelper::CheckLinkBssidAccess(pid, uid);
++}
++
+ int WifiAuthCenter::VerifyGetWifiPeersMacPermissionEx(const int &pid, const int &uid, const int &tokenId)
+ {
+     if (g_permissinAlwaysGrant) {
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_permission_utils.h
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_permission_utils.h
+@@ -33,6 +33,7 @@
+     static int VerifyGetWifiDirectDevicePermission();
+     static int VerifyManageWifiHotspotPermission();
+     static int VerifyGetWifiPeersMacPermission();
++    static int CheckLinkBssidAccess();
+     static int VerifyGetWifiInfoInternalPermission();
+     static int VerifyGetWifiPeersMacPermissionEx(const int &pid, const int &uid, const int &tokenId);
+     static int VerifyManageWifiHotspotExtPermission();
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_permission_utils.cpp
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_common/wifi_permission_utils.cpp
+@@ -81,6 +81,11 @@
+     return PERMISSION_GRANTED;
+ }
+ 
++int WifiPermissionUtils::CheckLinkBssidAccess()
++{
++    return VerifyGetWifiPeersMacPermission();
++}
++
+ int WifiPermissionUtils::VerifyGetWifiInfoInternalPermission()
+ {
+     return PERMISSION_GRANTED;
+@@ -171,6 +176,12 @@
+ int WifiPermissionUtils::VerifyGetWifiPeersMacPermission()
+ {
+     return WifiAuthCenter::GetInstance().VerifyGetWifiPeersMacPermission(
++        IPCSkeleton::GetCallingPid(), IPCSkeleton::GetCallingUid());
++}
++
++int WifiPermissionUtils::CheckLinkBssidAccess()
++{
++    return WifiAuthCenter::GetInstance().CheckLinkBssidAccess(
+         IPCSkeleton::GetCallingPid(), IPCSkeleton::GetCallingUid());
+ }
+ 
+--- a/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_sta_sa/wifi_device_service_impl.cpp
++++ b/wifi/services/wifi_standard/wifi_framework/wifi_manage/wifi_sta_sa/wifi_device_service_impl.cpp
+@@ -1528,7 +1528,7 @@
+     appId = GetBundleAppIdByBundleName(GetCallingUid(), packageName);
+ #endif
+     if (ProcessPermissionVerify(appId, packageName) == PERMISSION_DENIED) {
+-        if (WifiPermissionUtils::VerifyGetWifiPeersMacPermission() == PERMISSION_DENIED) {
++        if (WifiPermissionUtils::CheckLinkBssidAccess() == PERMISSION_DENIED) {
+             WIFI_LOGD("GetLinkedInfo:VerifyGetWifiPeersMacPermission() PERMISSION_DENIED!");
+ #ifdef SUPPORT_RANDOM_MAC_ADDR
+         info.bssid = WifiConfigCenter::GetInstance().GetRandomMacAddr(WifiMacAddrInfoType::WIFI_SCANINFO_MACADDR_INFO,

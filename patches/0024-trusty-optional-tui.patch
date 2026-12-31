@@ -1,0 +1,26 @@
+--- a/services/cadaemon/src/ca_daemon/cadaemon_service.cpp
++++ b/services/cadaemon/src/ca_daemon/cadaemon_service.cpp
+@@ -16,6 +16,8 @@
+ #include <memory>
+ #include <thread>
+ #include <pthread.h>
++#include <unistd.h>
++#include <cerrno>
+ #include <securec.h>
+ #include <sys/syscall.h>
+ #include <dlfcn.h>
+@@ -57,6 +59,14 @@
+         return;
+     }
+     state_ = ServiceRunningState::STATE_RUNNING;
++    // Trusty does not implement the TC client ABI. Keep the SA published,
++    // without advertising a successful session or spawning a dead TUI worker.
++    if (access("/dev/tc_ns_client", F_OK) != 0 && errno == ENOENT &&
++        access("/sys/bus/platform/drivers/trusty/trusty", F_OK) == 0) {
++        mTeeVersion = 0;
++        tlogi("Trusty platform without TC client or trusted UI");
++        return;
++    }
+     if (GetTEEVersion()) {
+         tloge("get the tee version failed\n");
+         mTeeVersion = 0;

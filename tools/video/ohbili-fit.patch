@@ -1,0 +1,35 @@
+--- a/entry/src/main/ets/view/video/Player.ets
++++ b/entry/src/main/ets/view/video/Player.ets
+@@ -66,4 +66,5 @@
+   @State slideEnable: boolean = false;
+   @State aspRatio: number = 16 / 9;
++  @State private availableRatio: number = 0;
+   @State mFirst: boolean = true;
+   @State mState: IPlayStatus = IPlayStatus.INIT;
+@@ -165,5 +166,6 @@
+           }
+         })
+-        .width('100%')
++        .width(this.availableRatio > this.aspRatio ?
++          (100 * this.aspRatio / this.availableRatio) + '%' : '100%')
+         .aspectRatio(this.aspRatio)
+ 
+@@ -235,4 +237,9 @@
+     }.width('100%')
+     .aspectRatio(this.isPortrait ? 16 / 9 : this.fullScreenRatio)
++    .onAreaChange((oldArea, area) => {
++      if (Number(area.height) > 0) {
++        this.availableRatio = Number(area.width) / Number(area.height);
++      }
++    })
+     .backgroundColor(Color.Black)
+   }
+@@ -310,5 +317,7 @@
+     class SizeChangeCallbackImpl implements OnSizeChangeCallback {
+       OnSizeChange(width: number, height: number): void {
+-        thisClass.aspRatio = width / height;
++        if (width > 0 && height > 0) {
++          thisClass.aspRatio = width / height;
++        }
+       }
+     }

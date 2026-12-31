@@ -1,0 +1,25 @@
+pool build_toolchain_link_pool
+  depth = 1
+builddir = @WORK@
+rule cxx
+  command = /usr/bin/ccache ../../prebuilts/clang/ohos/linux-x86_64/llvm/bin/clang++ -MMD -MF ${out}.d ${defines} ${include_dirs} ${cflags} ${cflags_cc} -c ${in} -o ${out}
+  description = CXX ${out}
+  depfile = ${out}.d
+  deps = gcc
+rule solink
+  command = /usr/bin/env "../../build/toolchain/gcc_solink_wrapper.py" --readelf="../../prebuilts/clang/ohos/linux-x86_64/llvm/bin/llvm-readobj" --nm="../../prebuilts/clang/ohos/linux-x86_64/llvm/bin/llvm-nm" --strip=../../prebuilts/clang/ohos/linux-x86_64/llvm/bin/llvm-strip   --sofile="${root_out_dir}/lib.unstripped/${output_dir}/${target_output_name}${output_extension}"  --output="${output_dir}/${target_output_name}${output_extension}" --clang-base-dir="../../prebuilts/clang/ohos" --mini-debug -- ../../prebuilts/clang/ohos/linux-x86_64/llvm/bin/clang++ -shared ${ldflags} -o "${root_out_dir}/lib.unstripped/${output_dir}/${target_output_name}${output_extension}" @"${output_dir}/${target_output_name}${output_extension}.rsp" -Wl,-soname="${target_output_name}${output_extension}"
+  description = SOLINK ${output_dir}/${target_output_name}${output_extension}
+  rspfile = ${output_dir}/${target_output_name}${output_extension}.rsp
+  rspfile_content = -Wl,--whole-archive ${in} ${solibs} -Wl,--no-whole-archive obj/third_party/musl/usr/lib/aarch64-linux-ohos/crti.o ../../prebuilts/clang/ohos/linux-x86_64/llvm/lib/clang/15.0.4/lib/aarch64-linux-ohos/clang_rt.crtbegin.o ${libs} obj/third_party/musl/usr/lib/aarch64-linux-ohos/crtn.o ../../prebuilts/clang/ohos/linux-x86_64/llvm/lib/clang/15.0.4/lib/aarch64-linux-ohos/clang_rt.crtend.o
+  pool = build_toolchain_link_pool
+  restat = 1
+subninja @WORK@/one.ninja
+root_out_dir = @WORK@
+target_output_name = libdisplay_buffer_vendor
+build @WORK@/libdisplay_buffer_vendor.z.so @WORK@/lib.unstripped/@WORK@/libdisplay_buffer_vendor.z.so: solink @WORK@/alloc.o @WORK@/gbm.o thirdparty/libdrm/libdrm.so hiviewdfx/hilog/libhilog.so hiviewdfx/hitrace/libhitrace_meter.so thirdparty/bounds_checking_function/libsec_shared.z.so
+  ldflags =  -Wl,--pack-dyn-relocs=android+relr -Wl,--fatal-warnings -Wl,--build-id=md5 -fPIC -Wl,-z,noexecstack -Wl,-z,now -Wl,-z,relro -Wl,-z,defs -Wl,--as-needed -fuse-ld=lld -Wl,-z,max-page-size=4096 -Wl,--icf=all -Wl,--color-diagnostics -flto=thin -Wl,--thinlto-jobs=16 -Wl,--thinlto-cache-dir=@WORK@/thin-cache -Wl,--thinlto-cache-policy=cache_size_bytes=100g -Wl,--lto-O0 -Wl,--no-undefined -Wl,--exclude-libs=libunwind_llvm.a -Wl,--exclude-libs=libc++_static.a -Wl,--exclude-libs=libvpx_assembly_arm.a --target=aarch64-linux-ohos -Wl,--hash-style=gnu -march=armv8-a -Werror -Wl,--warn-shared-textrel -Wl,-O2 -Wl,--gc-sections -Wl,--gdb-index --sysroot=obj/third_party/musl -nostdlib -Lobj/third_party/musl/usr/lib/aarch64-linux-ohos -L../../prebuilts/clang/ohos/linux-x86_64/llvm/lib/clang/15.0.4/lib/aarch64-linux-ohos -Wl,--warn-shared-textrel
+  libs = -lunwind -lc++ ../../prebuilts/clang/ohos/linux-x86_64/llvm/lib/clang/15.0.4/lib/aarch64-linux-ohos/libclang_rt.builtins.a -lc ../../prebuilts/clang/ohos/linux-x86_64/llvm/lib/aarch64-linux-ohos/libc++abi.a ../../prebuilts/clang/ohos/linux-x86_64/llvm/lib/clang/15.0.4/lib/aarch64-linux-ohos/libclang_rt.gwp_asan.a -ldl -lm
+  frameworks =
+  swiftmodules =
+  output_extension = .z.so
+  output_dir = @WORK@

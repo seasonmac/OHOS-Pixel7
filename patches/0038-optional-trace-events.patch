@@ -1,0 +1,22 @@
+--- a/interfaces/native/innerkits/src/hitrace_dump.cpp
++++ b/interfaces/native/innerkits/src/hitrace_dump.cpp
+@@ -231,12 +231,19 @@
+ // close all trace node
+ void TraceInit(const std::map<std::string, TraceTag>& allTags)
+ {
++    const auto root = GetTraceRootPath();
++    const bool haveEvents = !root.empty() && access((root + "events").c_str(), F_OK) == 0;
+     // close all ftrace events
+     for (const auto& allTag : allTags) {
+         if (allTag.second.type != 1) {
+             continue;
+         }
+         for (const auto& nodePath : allTag.second.enablePath) {
++            // A kernel without this tracepoint cannot have it enabled.
++            // Keep reporting absent tracefs, permission errors and write failures.
++            if (haveEvents && access((root + nodePath).c_str(), F_OK) != 0 && errno == ENOENT) {
++                continue;
++            }
+             if (!SetTraceNodeStatus(nodePath, false)) {
+                 HILOG_ERROR(LOG_CORE, "TraceInit: SetTraceNodeStatus fail");
+             }

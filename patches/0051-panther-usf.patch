@@ -1,0 +1,550 @@
+--- a/services/hdi_connection/hardware/src/hdi_service_impl.cpp
++++ b/services/hdi_connection/hardware/src/hdi_service_impl.cpp
+@@ -13,330 +13,217 @@
+  * limitations under the License.
+  */
+ #include "hdi_service_impl.h"
+-
+-#include <random>
+-#include <sys/prctl.h>
+-
++#include <algorithm>
++#include <cerrno>
++#include <chrono>
++#include <condition_variable>
++#include <mutex>
++#include <spawn.h>
++#include <sys/socket.h>
++#include <sys/wait.h>
++#include <unistd.h>
+ #include "sensor_errors.h"
+ 
+ #undef LOG_TAG
+-#define LOG_TAG "HdiServiceImpl"
+-
++#define LOG_TAG "PantherUSF"
+ namespace OHOS {
+ namespace Sensors {
+-using namespace OHOS::HiviewDFX;
+-
+ namespace {
+-constexpr int64_t SAMPLING_INTERVAL_NS = 200000000;
+-constexpr float TARGET_SUM = 9.8F * 9.8F;
+-constexpr float MAX_RANGE = 9999.0F;
+-constexpr int32_t DEFAULT_DEVICE_ID = -1;
+-constexpr int32_t DEFAULT_SENSOR_ID = 0;
+-constexpr int32_t IS_LOCAL_DEVICE = 1;
+-const std::string SENSOR_PRODUCE_THREAD_NAME = "OS_SenMock";
+-std::vector<SensorInfo> g_sensorInfos = {
+-    {"sensor_test", "default", "1.0.0", "1.0.0", 1, 1, 9999.0, 0.000001, 23.0, 100000000, 1000000000, -1, 1, 0},
+-};
+-std::vector<int32_t> g_supportSensors = {
+-    SENSOR_TYPE_ID_ACCELEROMETER,
+-    SENSOR_TYPE_ID_COLOR,
+-    SENSOR_TYPE_ID_SAR,
+-    SENSOR_TYPE_ID_HEADPOSTURE,
+-    SENSOR_TYPE_ID_PROXIMITY1
+-};
+-float g_accData[3];
+-float g_colorData[2];
+-float g_sarData[1];
+-float g_headPostureData[5];
+-float g_proximityData[1];
+-SensorEvent g_accEvent = {
+-    .sensorTypeId = SENSOR_TYPE_ID_ACCELEROMETER,
+-    .option = 3,
+-    .dataLen = 12,
+-    .deviceId = DEFAULT_DEVICE_ID,
+-    .sensorId = DEFAULT_SENSOR_ID,
+-    .location = IS_LOCAL_DEVICE
+-};
+-SensorEvent g_colorEvent = {
+-    .sensorTypeId = SENSOR_TYPE_ID_COLOR,
+-    .option = 3,
+-    .dataLen = 8,
+-    .deviceId = DEFAULT_DEVICE_ID,
+-    .sensorId = DEFAULT_SENSOR_ID,
+-    .location = IS_LOCAL_DEVICE
+-};
+-SensorEvent g_sarEvent = {
+-    .sensorTypeId = SENSOR_TYPE_ID_SAR,
+-    .option = 3,
+-    .dataLen = 4,
+-    .deviceId = DEFAULT_DEVICE_ID,
+-    .sensorId = DEFAULT_SENSOR_ID,
+-    .location = IS_LOCAL_DEVICE
+-};
+-SensorEvent g_headPostureEvent = {
+-    .sensorTypeId = SENSOR_TYPE_ID_HEADPOSTURE,
+-    .option = 3,
+-    .dataLen = 20,
+-    .deviceId = DEFAULT_DEVICE_ID,
+-    .sensorId = DEFAULT_SENSOR_ID,
+-    .location = IS_LOCAL_DEVICE
+-};
+-SensorEvent g_proximityEvent = {
+-    .sensorTypeId = SENSOR_TYPE_ID_PROXIMITY1,
+-    .option = 3,
+-    .dataLen = 4,
+-    .deviceId = DEFAULT_DEVICE_ID,
+-    .sensorId = DEFAULT_SENSOR_ID,
+-    .location = IS_LOCAL_DEVICE
+-};
++struct Packet {
++    int32_t type;
++    int32_t status;
++    int64_t timestamp;
++    float data[3];
++    uint32_t reserved;
++};
++static_assert(sizeof(Packet) == 32);
++struct Channel {
++    int usf;
++    int type;
++    int64_t period = 20000000;
++    bool enabled = false;
++};
++Channel channels[] = {
++    {1, SENSOR_TYPE_ID_ACCELEROMETER},
++    {2, SENSOR_TYPE_ID_GYROSCOPE},
++    {22, SENSOR_TYPE_ID_GRAVITY},
++    {6, SENSOR_TYPE_ID_MAGNETIC_FIELD},
++};
++const std::vector<SensorInfo> inventory = {
++    {"LSM6DSV Accelerometer", "ST", "", "", 1, 1, 156.91F, 0.004786F, 0, 33000000, 1000000000, -1, 1, 0},
++    {"LSM6DSV Gyroscope", "ST", "", "", 2, 2, 34.91F, 0.001222F, 0, 20000000, 1000000000, -1, 1, 0},
++    {"Gravity", "Google USF", "", "", 257, 257, 19.62F, 0.0001F, 0, 33000000, 1000000000, -1, 1, 0},
++    {"MMC56X3X Magnetic Field", "MEMSIC", "", "", 6, 6, 3000.0F, 0.00625F, 0, 50000000, 1000000000, -1, 1, 0},
++};
++std::mutex commandLock;
++std::mutex stateLock;
++std::condition_variable changed;
++RecordSensorCallback callback = nullptr;
++int connection = -1;
++int pending = 0;
++int result = -1;
++
++void Receive(int fd, pid_t pid)
++{
++    Packet packet{};
++    while (recv(fd, &packet, sizeof(packet), 0) == sizeof(packet)) {
++        std::unique_lock<std::mutex> lock(stateLock);
++        if (connection != fd) break;
++        if (packet.type < 0) {
++            if (packet.type == -pending) {
++                result = packet.status;
++                pending = 0;
++                changed.notify_one();
++            }
++            continue;
++        }
++        for (const auto &channel : channels) {
++            if (channel.usf != packet.type || !callback || !channel.enabled) continue;
++            SensorEvent event{};
++            event.sensorTypeId = channel.type;
++            event.timestamp = packet.timestamp;
++            event.option = 3;
++            event.dataLen = sizeof(packet.data);
++            event.data = reinterpret_cast<uint8_t *>(packet.data);
++            event.deviceId = -1;
++            event.sensorId = 0;
++            event.location = 1;
++            auto sendEvent = callback;
++            lock.unlock();
++            sendEvent(&event);
++            break;
++        }
++    }
++    {
++        std::lock_guard<std::mutex> lock(stateLock);
++        if (connection == fd) {
++            connection = -1;
++            pending = 0;
++            result = -1;
++            for (auto &c : channels) c.enabled = false;
++            changed.notify_one();
++        }
++    }
++    close(fd);
++    int status = 0;
++    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
++    if (status) SEN_HILOGE("USF worker exited, status=%{public}d", status);
++}
++
++bool Connect()
++{
++    if (connection >= 0) return true;
++    int pair[2];
++    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair)) return false;
++    char loader[] = "/vendor/bin/panther_usf/linker64";
++    char exe[] = "/vendor/bin/panther_usf/bridge";
++    char lib[] = "LD_LIBRARY_PATH=/vendor/panther_usf";
++    char *args[] = {loader, exe, nullptr};
++    char *env[] = {lib, nullptr};
++    posix_spawn_file_actions_t actions;
++    pid_t pid = -1;
++    int rc = posix_spawn_file_actions_init(&actions);
++    if (!rc) {
++        rc = posix_spawn_file_actions_adddup2(&actions, pair[1], STDIN_FILENO);
++        if (!rc) rc = posix_spawn(&pid, loader, &actions, nullptr, args, env);
++        posix_spawn_file_actions_destroy(&actions);
++    }
++    close(pair[1]);
++    if (rc) {
++        close(pair[0]);
++        SEN_HILOGE("Cannot start USF worker: %{public}d", rc);
++        return false;
++    }
++    connection = pair[0];
++    std::thread(Receive, connection, pid).detach();
++    return true;
++}
++
++enum class Command { ENABLE, DISABLE, BATCH };
++int32_t Update(int type, Command op, int64_t interval = 0)
++{
++    std::lock_guard<std::mutex> serial(commandLock);
++    std::unique_lock<std::mutex> lock(stateLock);
++    for (auto &c : channels) {
++        if (type != c.type) continue;
++        if (op == Command::BATCH) {
++            c.period = std::clamp<int64_t>(interval, 20000000, 1000000000);
++            if (!c.enabled) return ERR_OK;
++        } else if (c.enabled == (op == Command::ENABLE)) {
++            return ERR_OK;
++        }
++        if (!Connect()) return ERR_NO_INIT;
++        Packet packet{};
++        packet.type = c.usf;
++        packet.timestamp = op == Command::DISABLE ? 0 : c.period;
++        pending = c.usf;
++        result = -1;
++        if (send(connection, &packet, sizeof(packet), MSG_NOSIGNAL) != sizeof(packet) ||
++            !changed.wait_for(lock, std::chrono::seconds(8), [] { return pending == 0; })) {
++            shutdown(connection, SHUT_RDWR);
++            return ERR_NO_INIT;
++        }
++        if (result) return ERR_NO_INIT;
++        c.enabled = op != Command::DISABLE;
++        return ERR_OK;
++    }
++    return ERR_NO_INIT;
++}
+ } // namespace
+-std::vector<int32_t> HdiServiceImpl::enableSensors_;
+-std::vector<RecordSensorCallback> HdiServiceImpl::callbacks_;
+-int64_t HdiServiceImpl::samplingInterval_ = -1;
+-int64_t HdiServiceImpl::reportInterval_ = -1;
+-std::atomic_bool HdiServiceImpl::isStop_ = false;
+-
+-void HdiServiceImpl::GenerateEvent()
+-{
+-    for (const auto &sensorType : enableSensors_) {
+-        switch (sensorType) {
+-            case SENSOR_TYPE_ID_ACCELEROMETER:
+-                GenerateAccelerometerEvent();
+-                break;
+-            case SENSOR_TYPE_ID_COLOR:
+-                GenerateColorEvent();
+-                break;
+-            case SENSOR_TYPE_ID_SAR:
+-                GenerateSarEvent();
+-                break;
+-            case SENSOR_TYPE_ID_HEADPOSTURE:
+-                GenerateHeadPostureEvent();
+-                break;
+-            case SENSOR_TYPE_ID_PROXIMITY1:
+-                GenerateProximityEvent();
+-                break;
+-            default:
+-                SEN_HILOGW("Unknown sensorType:%{public}d", sensorType);
+-                break;
+-        }
+-    }
+-}
+-
+-void HdiServiceImpl::GenerateAccelerometerEvent()
+-{
+-    std::random_device rd;
+-    std::default_random_engine eng(rd());
+-    std::uniform_real_distribution<float> distr(0.0, TARGET_SUM);
+-    float num1 = 0.0;
+-    float num2 = 0.0;
+-    while (true) {
+-        num1 = distr(eng);
+-        num2 = distr(eng);
+-        if ((num1 > num2) && (std::fabs(num1 - num2) > std::numeric_limits<float>::epsilon())) {
+-            float temp = num1;
+-            num1 = num2;
+-            num2 = temp;
+-            break;
+-        }
+-    }
+-    g_accData[0] = static_cast<float>(sqrt(num1));
+-    g_accData[1] = static_cast<float>(sqrt(num2 - num1));
+-    g_accData[2] = static_cast<float>(sqrt(TARGET_SUM - num2));
+-    g_accEvent.data = reinterpret_cast<uint8_t *>(g_accData);
+-}
+-
+-void HdiServiceImpl::GenerateColorEvent()
+-{
+-    std::random_device rd;
+-    std::default_random_engine eng(rd());
+-    std::uniform_real_distribution<float> distr(0.0, MAX_RANGE);
+-    g_colorData[0] = distr(eng);
+-    g_colorData[1] = distr(eng);
+-    g_colorEvent.data = reinterpret_cast<uint8_t *>(g_colorData);
+-}
+-
+-void HdiServiceImpl::GenerateSarEvent()
+-{
+-    std::random_device rd;
+-    std::default_random_engine eng(rd());
+-    std::uniform_real_distribution<float> distr(0.0, MAX_RANGE);
+-    g_sarData[0] = distr(eng);
+-    g_sarEvent.data = reinterpret_cast<uint8_t *>(g_sarData);
+-}
+-
+-void HdiServiceImpl::GenerateHeadPostureEvent()
+-{
+-    std::random_device rd;
+-    std::default_random_engine eng(rd());
+-    std::uniform_real_distribution<float> distr(0.0, 1.0);
+-    std::vector<float> nums(4);
+-    while (true) {
+-        nums[0] = distr(eng);
+-        nums[1] = distr(eng);
+-        nums[2] = distr(eng);
+-        nums[3] = distr(eng);
+-        sort(nums.begin(), nums.end());
+-        if ((std::fabs(nums[1] - nums[0]) > std::numeric_limits<float>::epsilon()) &&
+-            (std::fabs(nums[2] - nums[1]) > std::numeric_limits<float>::epsilon()) &&
+-            (std::fabs(nums[3] - nums[2]) > std::numeric_limits<float>::epsilon())) {
+-            break;
+-        }
+-    }
+-    g_headPostureData[0] = static_cast<float>(sqrt(nums[0]));
+-    g_headPostureData[1] = static_cast<float>(sqrt(nums[1] - nums[0]));
+-    g_headPostureData[2] = static_cast<float>(sqrt(nums[2] - nums[1]));
+-    g_headPostureData[3] = static_cast<float>(sqrt(nums[3] - nums[2]));
+-    g_headPostureData[4] = static_cast<float>(sqrt(1.0 - nums[3]));
+-    g_headPostureEvent.data = reinterpret_cast<uint8_t *>(g_headPostureData);
+-}
+-
+-void HdiServiceImpl::GenerateProximityEvent()
+-{
+-    std::random_device rd;
+-    std::default_random_engine eng(rd());
+-    std::uniform_real_distribution<float> distr(0.0, MAX_RANGE);
+-    g_proximityData[0] = distr(eng);
+-    g_proximityEvent.data = reinterpret_cast<uint8_t *>(g_proximityData);
+-}
+-
+-int32_t HdiServiceImpl::GetSensorList(std::vector<SensorInfo> &sensorList)
+-{
+-    CALL_LOG_ENTER;
+-    sensorList.assign(g_sensorInfos.begin(), g_sensorInfos.end());
+-    return ERR_OK;
+-}
+-
+-int32_t HdiServiceImpl::GetSensorListByDevice(int32_t deviceId, std::vector<SensorInfo> &singleDevSensors)
+-{
+-    CALL_LOG_ENTER;
+-    singleDevSensors.assign(g_sensorInfos.begin(), g_sensorInfos.end());
+-    for (auto& sensor : singleDevSensors) {
+-        sensor.deviceId = deviceId;
+-    }
+-    return ERR_OK;
+-}
+-
+-void HdiServiceImpl::DataReportThread()
+-{
+-    CALL_LOG_ENTER;
+-    prctl(PR_SET_NAME, SENSOR_PRODUCE_THREAD_NAME.c_str());
+-    while (true) {
+-        GenerateEvent();
+-        std::this_thread::sleep_for(std::chrono::nanoseconds(samplingInterval_));
+-        for (const auto &it : callbacks_) {
+-            if (it == nullptr) {
+-                SEN_HILOGW("RecordSensorCallback is null");
+-                continue;
+-            }
+-            for (const auto &sensorType : enableSensors_) {
+-                switch (sensorType) {
+-                    case SENSOR_TYPE_ID_ACCELEROMETER:
+-                        it(&g_accEvent);
+-                        break;
+-                    case SENSOR_TYPE_ID_COLOR:
+-                        it(&g_colorEvent);
+-                        break;
+-                    case SENSOR_TYPE_ID_SAR:
+-                        it(&g_sarEvent);
+-                        break;
+-                    case SENSOR_TYPE_ID_HEADPOSTURE:
+-                        it(&g_headPostureEvent);
+-                        break;
+-                    case SENSOR_TYPE_ID_PROXIMITY1:
+-                        it(&g_proximityEvent);
+-                        break;
+-                    default:
+-                        SEN_HILOGW("Unknown sensorType:%{public}d", sensorType);
+-                        break;
+-                }
+-            }
+-        }
+-        if (isStop_) {
+-            break;
+-        }
+-    }
+-    SEN_HILOGI("Thread stop");
+-    return;
+-}
+-
+-int32_t HdiServiceImpl::EnableSensor(const SensorDescription &sensorDesc)
+-{
+-    CALL_LOG_ENTER;
+-    if (std::find(g_supportSensors.begin(), g_supportSensors.end(), sensorDesc.sensorType) == g_supportSensors.end()) {
+-        SEN_HILOGE("Not support enable sensorType:%{public}d", sensorDesc.sensorType);
++
++int32_t HdiServiceImpl::GetSensorList(std::vector<SensorInfo> &list)
++{
++    if (access("/vendor/bin/panther_usf/bridge", R_OK) || access("/dev/acd-com.google.usf", R_OK | W_OK)) {
++        SEN_HILOGE("Panther sensor transport unavailable");
++        list.clear();
+         return ERR_NO_INIT;
+     }
+-    if (std::find(enableSensors_.begin(), enableSensors_.end(), sensorDesc.sensorType) != enableSensors_.end()) {
+-        SEN_HILOGI("sensorType:%{public}d has been enabled", sensorDesc.sensorType);
+-        return ERR_OK;
+-    }
+-    enableSensors_.push_back(sensorDesc.sensorType);
+-    if (!dataReportThread_.joinable() || isStop_) {
+-        if (dataReportThread_.joinable()) {
+-            dataReportThread_.join();
+-        }
+-        std::thread senocdDataThread(HdiServiceImpl::DataReportThread);
+-        dataReportThread_ = std::move(senocdDataThread);
+-        isStop_ = false;
+-    }
+-    return ERR_OK;
+-};
+-
+-int32_t HdiServiceImpl::DisableSensor(const SensorDescription &sensorDesc)
+-{
+-    CALL_LOG_ENTER;
+-    if (std::find(g_supportSensors.begin(), g_supportSensors.end(), sensorDesc.sensorType) == g_supportSensors.end()) {
+-        SEN_HILOGE("Not support disable deviceIndex:%{public}d, sensortypeId:%{public}d, sensorId:%{public}d",
+-            sensorDesc.deviceId, sensorDesc.sensorType, sensorDesc.sensorId);
+-        return ERR_NO_INIT;
+-    }
+-    if (std::find(enableSensors_.begin(), enableSensors_.end(), sensorDesc.sensorType) == enableSensors_.end()) {
+-        SEN_HILOGE("sensorType:%{public}d should be enable first", sensorDesc.sensorType);
+-        return ERR_NO_INIT;
+-    }
+-    std::vector<int32_t>::iterator iter;
+-    for (iter = enableSensors_.begin(); iter != enableSensors_.end();) {
+-        if (*iter == sensorDesc.sensorType) {
+-            iter = enableSensors_.erase(iter);
+-            break;
+-        } else {
+-            ++iter;
+-        }
+-    }
+-    if (enableSensors_.empty()) {
+-        isStop_ = true;
+-    }
+-    return ERR_OK;
+-}
+-
+-int32_t HdiServiceImpl::SetBatch(const SensorDescription &sensorDesc, int64_t samplingInterval, int64_t reportInterval)
+-{
+-    CALL_LOG_ENTER;
+-    if (samplingInterval < 0 || reportInterval < 0) {
+-        samplingInterval = SAMPLING_INTERVAL_NS;
+-        reportInterval = 0;
+-    }
+-    samplingInterval_ = samplingInterval;
+-    reportInterval_ = reportInterval;
+-    return ERR_OK;
+-}
+-
+-int32_t HdiServiceImpl::SetMode(const SensorDescription &sensorDesc, int32_t mode)
++    list = inventory;
++    return ERR_OK;
++}
++
++int32_t HdiServiceImpl::GetSensorListByDevice(int32_t device, std::vector<SensorInfo> &list)
++{
++    int32_t ret = GetSensorList(list);
++    for (auto &sensor : list) sensor.deviceId = device;
++    return ret;
++}
++
++int32_t HdiServiceImpl::EnableSensor(const SensorDescription &d)
++{
++    return Update(d.sensorType, Command::ENABLE);
++}
++
++int32_t HdiServiceImpl::DisableSensor(const SensorDescription &d)
++{
++    return Update(d.sensorType, Command::DISABLE);
++}
++
++int32_t HdiServiceImpl::SetBatch(const SensorDescription &d, int64_t interval, int64_t)
++{
++    return Update(d.sensorType, Command::BATCH, interval);
++}
++
++int32_t HdiServiceImpl::SetMode(const SensorDescription &, int32_t)
+ {
+     return ERR_OK;
+ }
+ 
+ int32_t HdiServiceImpl::Register(RecordSensorCallback cb)
+ {
+-    CHKPR(cb, ERROR);
+-    callbacks_.push_back(cb);
++    std::lock_guard<std::mutex> lock(stateLock);
++    if (!cb) return ERR_NO_INIT;
++    callback = cb;
+     return ERR_OK;
+ }
+ 
+ int32_t HdiServiceImpl::Unregister()
+ {
+-    isStop_ = true;
++    std::lock_guard<std::mutex> serial(commandLock);
++    std::lock_guard<std::mutex> lock(stateLock);
++    callback = nullptr;
++    if (connection >= 0) shutdown(connection, SHUT_RDWR);
+     return ERR_OK;
+ }
+ } // namespace Sensors
+-} // namespace OHOS
+\ No newline at end of file
++} // namespace OHOS
+--- a/services/hdi_connection/interface/src/sensor_hdi_connection.cpp
++++ b/services/hdi_connection/interface/src/sensor_hdi_connection.cpp
+@@ -18,6 +18,7 @@
+ #include "compatible_connection.h"
+ #endif // BUILD_VARIANT_ENG
+ 
++#include <unistd.h>
+ #include "hdi_connection.h"
+ #ifdef HIVIEWDFX_HITRACE_ENABLE
+ #include "hitrace_meter.h"
+@@ -59,6 +60,14 @@
+ 
+ int32_t SensorHdiConnection::ConnectHdi()
+ {
++#ifdef BUILD_VARIANT_ENG
++    // Panther exposes AoC channels instead of an HDF kernel sensor manager.
++    if (access("/vendor/bin/panther_usf/bridge", R_OK) == 0) {
++        iSensorHdiConnection_ = std::make_unique<CompatibleConnection>();
++        hdiConnectionStatus_ = false;
++        return ConnectHdiService();
++    }
++#endif
+     iSensorHdiConnection_ = std::make_unique<HdiConnection>();
+     int32_t ret = ConnectHdiService();
+     if (ret != ERR_OK) {

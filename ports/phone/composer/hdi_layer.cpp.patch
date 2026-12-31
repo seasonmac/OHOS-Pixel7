@@ -1,0 +1,13 @@
+--- a/device/qemu/common/virt_full/hardware/display/src/display_device/hdi_layer.cpp
++++ b/device/qemu/common/virt_full/hardware/display/src/display_device/hdi_layer.cpp
+@@ -214,7 +214,9 @@
+     DISPLAY_CHK_RETURN((buffer == nullptr), DISPLAY_NULL_PTR, DISPLAY_LOGE("buffer is nullptr"));
+     std::unique_ptr<HdiLayerBuffer> layerbuffer = std::make_unique<HdiLayerBuffer>(*buffer);
+     mHdiBuffer = std::move(layerbuffer);
+-    mAcquireFence = dup(fence);
++    // On panther the HDI responder moves this fd on successful handoff.
++    // HdiFd closes the previous fence on replacement and the last on teardown.
++    mAcquireFence = fence;
+     if (access("/data/hdi_dump_layer", F_OK) != -1) {
+         if (DumpLayerBuffer(const_cast<BufferHandle *>(buffer)) != DISPLAY_SUCCESS) {
+             DISPLAY_LOGE("dump layer buffer failed");

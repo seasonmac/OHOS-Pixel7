@@ -1,0 +1,178 @@
+--- a/egl/impl.c
++++ b/egl/impl.c
+@@ -31,8 +31,14 @@
+  if(!b || b->fd<0 || b->width<=0 || b->height<=0 || b->stride<=0 ||
+     b->size<=0 || (b->usage & (1ULL<<11)) ||
+     b->stride<4LL*b->width || (int64_t)b->stride*b->height>b->size)return NULL;
+- EGLint fourcc=windowLayout(b->format).drm;
+- if(!fourcc)return NULL;
++ EGLint fourcc;
++ switch(b->format){
++ case NATIVEBUFFER_PIXEL_FMT_RGBA_8888:fourcc=0x34324241;break;
++ case NATIVEBUFFER_PIXEL_FMT_RGBX_8888:fourcc=0x34324258;break;
++ case NATIVEBUFFER_PIXEL_FMT_BGRA_8888:fourcc=0x34325241;break;
++ case NATIVEBUFFER_PIXEL_FMT_BGRX_8888:fourcc=0x34325258;break;
++ default:return NULL;
++ }
+  EGLint attr[]={EGL_WIDTH,b->width,EGL_HEIGHT,b->height,EGL_LINUX_DRM_FOURCC_EXT,fourcc,
+   EGL_DMA_BUF_PLANE0_FD_EXT,b->fd,EGL_DMA_BUF_PLANE0_OFFSET_EXT,0,EGL_DMA_BUF_PLANE0_PITCH_EXT,b->stride,EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT,0,EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT,0,EGL_NONE};
+  PFNEGLCREATEIMAGEKHRPROC create=(PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
+@@ -57,11 +63,11 @@
+  if(OH_NativeWindow_NativeObjectReference(w)){free(l);return NULL;}
+  int format=0;
+  EGLSurface s=EGL_NO_SURFACE;
+- if(!OH_NativeWindow_NativeWindowHandleOpt(w,GET_FORMAT,&format)&&windowLayout(format).drm){
++ if(!OH_NativeWindow_NativeWindowHandleOpt(w,GET_FORMAT,&format)&&format==NATIVEBUFFER_PIXEL_FMT_RGBA_8888){
+   PFNEGLCREATEWINDOWSURFACEPROC create=(void*)eglGetProcAddress("eglCreateWindowSurface");
+   PantherWindow *direct=calloc(1,sizeof(*direct));
+   if(!direct||!create){free(direct);free(l);OH_NativeWindow_NativeObjectUnreference(w);return NULL;}
+-  direct->layout=windowLayout(format);direct->window=w;direct->refs=1;direct->extent=windowExtent(width,h);
++  direct->window=w;direct->refs=1;direct->extent=windowExtent(width,h);
+   s=create(d,config,(EGLNativeWindowType)direct,original);
+   if(!s){dropWindow(direct);free(l);return NULL;}
+   l->direct=direct;
+--- a/egl/window_abi.h
++++ b/egl/window_abi.h
+@@ -5,7 +5,7 @@
+ #include <native_buffer/native_buffer.h>
+ #include "window_bridge.h"
+ // Adapter for the pinned arm64 Mali driver. A handle carries only the
+-// OHOS allocation fd plus its linear 32-bit layout, never a vendor allocation.
++// OHOS allocation fd plus its linear RGBA layout, never a vendor allocation.
+ typedef PantherWindow W;
+ static atomic_ulong queued, fenced;
+ void pantherWindowQueues(uint64_t counts[2]) {
+@@ -17,8 +17,8 @@
+ void ANativeWindow_release(W *w) { dropWindow(w); }
+ int ANativeWindow_getWidth(W *w) { return w->extent >> 32; }
+ int ANativeWindow_getHeight(W *w) { return (uint32_t)w->extent; }
+-int ANativeWindow_getFormat(W *w) { return w->layout.hardware; }
+-int ANativeWindow_setBuffersFormat(W *w, int f) { return f == w->layout.hardware ? 0 : -EINVAL; }
++int ANativeWindow_getFormat(W *w) { return 1; }
++int ANativeWindow_setBuffersFormat(W *w, int f) { return f == 1 ? 0 : -EINVAL; }
+ int ANativeWindow_setUsage(W *w, uint64_t u) {
+     uint64_t usage = 0;
+     if ((u & 0x4000) || OH_NativeWindow_NativeWindowHandleOpt(w->window, GET_USAGE, &usage))
+@@ -38,8 +38,6 @@
+         *v = ANativeWindow_getHeight(w);
+         break;
+     case 2:
+-        *v=w->layout.hardware;
+-        break;
+     case 3:
+     case 4:
+         *v = 1;
+@@ -169,7 +167,7 @@
+         // Use the OHOS allocator from ordinary app processes, which do not
+         // have access to the system DMA heap device.
+         OH_NativeBuffer_Config config = {.width = extent >> 32, .height = (uint32_t)extent,
+-            .format = w->layout.ohos,
++            .format = NATIVEBUFFER_PIXEL_FMT_RGBA_8888,
+             .usage = NATIVEBUFFER_USAGE_HW_RENDER | NATIVEBUFFER_USAGE_HW_TEXTURE | NATIVEBUFFER_USAGE_MEM_DMA};
+         if (config.width <= 0 || config.width > 16384 || config.height <= 0 || config.height > 16384)
+             return -EINVAL;
+@@ -186,7 +184,7 @@
+     BufferHandle *h = OH_NativeWindow_GetBufferHandleFromNative(buf ? buf : temporary);
+     struct stat st;
+     if (!h || windowExtent(h->width, h->height) != extent || h->fd < 0 ||
+-        h->format != w->layout.ohos || (h->usage & (1ULL << 11)) || h->width <= 0 ||
++        h->format != NATIVEBUFFER_PIXEL_FMT_RGBA_8888 || (h->usage & (1ULL << 11)) || h->width <= 0 ||
+         h->height <= 0 || h->stride < 4LL * h->width || h->stride % 4 ||
+         h->size < (int64_t)h->stride * h->height || fstat(h->fd, &st))
+         goto fail;
+@@ -223,11 +221,11 @@
+     b->width = h->width;
+     b->height = h->height;
+     b->pitch = h->stride / 4;
+-    b->format = w->layout.hardware;
++    b->format = 1;
+     b->usage = b->usage32 = 0x300;
+     b->layerCount = 1;
+     b->native = b->handle;
+-    b->desc = (Desc){h->width, h->height, 1, b->format, 0x300, h->stride / 4, 0, 0};
++    b->desc = (Desc){h->width, h->height, 1, 1, 0x300, h->stride / 4, 0, 0};
+     b->id = st.st_ino;
+     b->buf = buf;
+     b->refs = 1;
+@@ -247,8 +245,8 @@
+     v[8] = b->id;
+     v[9] = b->id >> 32;
+     v[10] = 0x300;
+-    v[11] = b->format;
+-    v[12] = w->layout.drm;
++    v[11] = 1;
++    v[12] = 0x34324241;
+     if (temporary)
+         OH_NativeWindow_DestroyNativeWindowBuffer(temporary);
+     *out = b;
+@@ -311,10 +309,10 @@
+         U(1);
+         break;
+     case 6:
+-        I(v[11]);
++        I(1);
+         break;
+     case 7:
+-        I(v[12]);
++        I(0x34324241);
+         break;
+     case 8:
+     case 11:
+@@ -338,15 +336,13 @@
+         STR(STD "ChromaSiting");
+         U(0);
+         break;
+-    case 15: {
+-        const bool blueFirst = v[12] == 0x34325241 || v[12] == 0x34325258;
+-        const unsigned channels = (v[12] & 255) == 'X' ? 3 : 4;
+-        U(1);
+-        U(channels);
+-        for (unsigned j = 0; j < channels; j++) {
++    case 15:
++        U(1);
++        U(4);
++        for (unsigned j = 0; j < 4; j++) {
+             STR(STD "PlaneLayoutComponentType");
+             U(j == 3 ? 1U << 30 : 1024U << j);
+-            U((blueFirst && j < 3 ? 2 - j : j) * 8);
++            U(j * 8);
+             U(8);
+         }
+         U(0);
+@@ -358,7 +354,6 @@
+         U(1);
+         U(1);
+         break;
+-    }
+     case 16:
+         U(1);
+         I(0);
+--- a/egl/window_bridge.h
++++ b/egl/window_bridge.h
+@@ -3,26 +3,10 @@
+ #include <stdlib.h>
+ #include <stdatomic.h>
+ #include <native_window/external_window.h>
+-#include <native_buffer/native_buffer.h>
+-
+-// Little-endian DRM fourcc describes the actual OHOS byte order.
+-typedef struct { int ohos, hardware; uint32_t drm; } PantherLayout;
+-static inline PantherLayout windowLayout(int fmt) {
+-    switch (fmt) {
+-    case NATIVEBUFFER_PIXEL_FMT_RGBA_8888: return (PantherLayout){fmt,1,0x34324241};
+-    case NATIVEBUFFER_PIXEL_FMT_RGBX_8888: return (PantherLayout){fmt,2,0x34324258};
+-    case NATIVEBUFFER_PIXEL_FMT_BGRA_8888: return (PantherLayout){fmt,5,0x34325241};
+-    // BGRX uses the BGRA storage class. Its XRGB fourcc and three
+-    // plane components describe the ignored high byte to the driver.
+-    case NATIVEBUFFER_PIXEL_FMT_BGRX_8888: return (PantherLayout){fmt,5,0x34325258};
+-    default: return (PantherLayout){0};
+-    }
+-}
+ // Keep a per-surface logical extent until presentation. The producer can
+ // change the requested geometry while a frame is already being drawn.
+ typedef struct {
+     OHNativeWindow *window;
+-    PantherLayout layout;
+     atomic_uint refs;
+     _Atomic uint64_t extent;
+     atomic_bool replacing;

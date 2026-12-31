@@ -1,0 +1,15 @@
+--- a/foundation/graphic/graphic_2d/rosen/modules/render_service/main/render_server/dfx/rs_service_dumper.cpp
++++ b/foundation/graphic/graphic_2d/rosen/modules/render_service/main/render_server/dfx/rs_service_dumper.cpp
+@@ -1,3 +1,4 @@
++#include "metrics.h"
+ /*
+  * Copyright (c) 2025 Huawei Device Co., Ltd.
+  * Licensed under the Apache License, Version 2.0 (the "License");
+@@ -358,6 +359,7 @@
+     InitGLES(); // This is necessary because you cannot query GPU information without initialization.
+     dumpString.append("\n");
+     dumpString.append("-- DumpGpuInfo: \n");
++    dumpString.append(OHOS::Rosen::pantherMetrics.Dump());
+     auto glVendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
+     auto glRenderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+     auto glesVersion = reinterpret_cast<const char*>(glGetString(GL_VERSION));

@@ -1,0 +1,32 @@
+--- a/arkcompiler/toolchain/tooling/dynamic/debugger_service.cpp
++++ b/arkcompiler/toolchain/tooling/dynamic/debugger_service.cpp
+@@ -20,3 +20,10 @@
+ #include "ecmascript/debugger/js_debugger_manager.h"
+-
++
++#if defined(OHOS_PLATFORM)
++#include <unistd.h>
++#if defined(ENABLE_FFRT_INTERFACES)
++#include "ffrt.h"
++#endif
++#endif
++
+ namespace panda::ecmascript::tooling {
+@@ -79,3 +86,17 @@
+         handler->DispatchCommand(std::move(message));
++#if defined(OHOS_PLATFORM)
++        // Inspector::OnMessage posts queued commands to the VM owner. Never
++        // drain them on the socket thread: CpuProfiler samples pthread_self().
++        uint64_t caller = 0;
++#if defined(ENABLE_FFRT_INTERFACES)
++        caller = ffrt_this_task_get_id();
++#endif
++        if (caller == 0) {
++            caller = static_cast<uint64_t>(getproctid());
++        }
++        if (caller != vm->GetJSThreadNoCheck()->GetThreadId()) {
++            return;
++        }
++#endif
+         if (handler->GetDispatchStatus() != ProtocolHandler::DispatchStatus::DISPATCHING) {
+             // In attach mode, there is no async thread to consume the message queue.

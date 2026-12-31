@@ -1,0 +1,66 @@
+--- a/core/authentication/src/auth_deviceprofile.cpp
++++ b/core/authentication/src/auth_deviceprofile.cpp
+@@ -1447,6 +1447,12 @@
+         SOFTBUS_INVALID_PARAM, LNN_LEDGER, "invalid param");
+     std::vector<OHOS::DistributedDeviceProfile::AccessControlProfile> aclProfiles;
+     int32_t ret = DpClient::GetInstance().GetAllAccessControlProfile(aclProfiles);
++    // A fresh profile database has no ACL rows. Keep the DP listener registered.
++    if (ret == OHOS::DistributedDeviceProfile::DP_NOT_FIND_DATA) {
++        *trustedInfoArray = nullptr;
++        *num = 0;
++        return SOFTBUS_OK;
++    }
+     LNN_CHECK_AND_RETURN_RET_LOGE(ret == OHOS::DistributedDeviceProfile::DP_SUCCESS,
+         SOFTBUS_AUTH_ACL_NOT_FOUND, LNN_LEDGER, "GetAllAccessControlProfile ret=%{public}d", ret);
+     if (aclProfiles.empty()) {
+--- a/core/bus_center/lnn/net_ledger/decision_db/src/lnn_decision_db.c
++++ b/core/bus_center/lnn/net_ledger/decision_db/src/lnn_decision_db.c
+@@ -373,7 +373,7 @@
+     }
+     LNN_LOGI(LNN_LEDGER, "get trusted relation num=%{public}u", num);
+     if (trustedInfoArray == NULL || num == 0) {
+-        LNN_LOGE(LNN_LEDGER, "get none trusted dev info");
++        LNN_LOGI(LNN_LEDGER, "trusted device list is empty");
+         return SOFTBUS_OK;
+     }
+     for (uint32_t i = 0; i < num; i++) {
+--- a/adapter/common/bus_center/boot_event/lnn_boot_event_monitor.cpp
++++ b/adapter/common/bus_center/boot_event/lnn_boot_event_monitor.cpp
+@@ -48,8 +48,8 @@
+         LNN_LOGW(LNN_EVENT, "set userIdChecksum to local failed");
+     }
+     if (LnnIsDefaultOhosAccount() && !IsAuthHasTrustedRelation()) {
+-        LNN_LOGE(LNN_EVENT, "not trusted releation, heartbeat(HB) process start later");
+-        return SOFTBUS_EVENT_MONITER_INIT_FAILED;
++        LNN_LOGI(LNN_EVENT, "account ready, heartbeat deferred until login or trust change");
++        return SOFTBUS_OK;
+     }
+     if (!LnnIsDefaultOhosAccount()) {
+         LnnNotifyAccountStateChangeEvent(SOFTBUS_ACCOUNT_LOG_IN);
+--- a/core/adapter/bus_center/src/lnn_ohos_account.cpp
++++ b/core/adapter/bus_center/src/lnn_ohos_account.cpp
+@@ -154,6 +154,9 @@
+         if (accountId != 0) {
+             LnnInitDeviceInfoStatusSet(LEDGER_INFO_ACCOUNTID, DEPS_STATUS_SUCCESS);
+             g_accountIdInited = true;
++        } else if (!IsSameAccountGroupDevice()) {
++            // No distributed account yet. Login updates the ledger through the existing listener.
++            LnnInitDeviceInfoStatusSet(LEDGER_INFO_ACCOUNTID, DEPS_STATUS_INIT_PROGRESS);
+         } else {
+             LnnInitDeviceInfoStatusSet(LEDGER_INFO_ACCOUNTID, DEPS_STATUS_FAILED);
+         }
+--- a/core/bus_center/monitor/src/lnn_init_monitor.c
++++ b/core/bus_center/monitor/src/lnn_init_monitor.c
+@@ -351,7 +351,11 @@
+                 break;
+             }
+             offset += (size_t)ret;
+-            reCheck = true;
++            // An immutable boot property cannot recover by polling. Keep FAILED
++            // and report it once. Other ledger failures retain periodic checks.
++            if (depLeger != LEDGER_INFO_DEVICE_SECURITY_LEVEL) {
++                reCheck = true;
++            }
+         } else if (status == DEPS_STATUS_NOT_INIT) {
+             reCheck = true;
+         }

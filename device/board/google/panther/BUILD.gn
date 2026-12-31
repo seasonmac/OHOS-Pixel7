@@ -284,6 +284,42 @@ group("panther_ufs_modules") {
   ]
 }
 
+foreach(name, [ "panther-diag", "panther-probe", "panther-usb-bind", "panther-usb", "panther-usb2" ]) {
+  ohos_prebuilt_etc(name) {
+    source = "cfg/" + name + ".sh"
+    part_name = "device_panther"
+    subsystem_name = "device_panther"
+    install_images = [ chipset_base_dir ]
+  }
+}
+
+# Local USF inputs are staged from verified factory files and the matching kernel dist.
+usf_targets = []
+foreach(item, read_file("usf/manifest.json", "json")) {
+  usf_targets += [ ":" + item.target ]
+  ohos_prebuilt_etc(item.target) {
+    source = "usf/" + item.path
+    part_name = "device_panther"
+    subsystem_name = "device_panther"
+    # Keep Bionic private and distinct from the platform musl LLNDK.
+    if (item.path == "panther_usf/libc.so") {
+      output = "usf/panther_usf/libpanther_bionic.so"
+      symlink_target_name = [ "libc.so" ]
+    }
+    # The vendor image DAC rule grants execute only to direct children of bin.
+    if (item.dir == "bin/panther_usf") {
+      binary = get_path_info(item.path, "file")
+      output = "usf/bin/panther_usf_" + binary
+      module_install_dir = "bin"
+      symlink_target_name = [ "panther_usf/" + binary ]
+    } else {
+      module_install_dir = item.dir
+    }
+    install_images = [ chipset_base_dir ]
+  }
+}
+
 group("panther") {
-  deps = [ ":usb_config", ":fstab_panther", ":init_panther_cfg", ":panther_ufs_modules" ]
+  deps = [ ":panther-diag", ":panther-probe", ":panther-usb-bind", ":panther-usb", ":panther-usb2", ":usb_config", ":fstab_panther", ":init_panther_cfg", ":panther_ufs_modules" ]
+  deps += usf_targets
 }

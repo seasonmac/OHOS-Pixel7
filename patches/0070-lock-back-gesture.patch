@@ -1,0 +1,14 @@
+diff --git a/service/window_manager/src/input_windows_manager.cpp b/service/window_manager/src/input_windows_manager.cpp
+--- a/service/window_manager/src/input_windows_manager.cpp
++++ b/service/window_manager/src/input_windows_manager.cpp
+@@ -8158,7 +8158,9 @@
+ {
+     CALL_DEBUG_ENTER;
+     auto& lastTouchEventOnBackGesture = TouchLastTouchEventOnBackGesture();
+-    CHKPV(lastTouchEventOnBackGesture);
++    if (!lastTouchEventOnBackGesture) {
++        return; // No back gesture to cancel on lock.
++    }
+     int32_t deviceId = lastTouchEventOnBackGesture->GetDeviceId();
+     if (lastTouchEventOnBackGesture->GetPointerAction() != PointerEvent::POINTER_ACTION_MOVE &&
+         lastTouchEventOnBackGesture->GetPointerAction() != PointerEvent::POINTER_ACTION_DOWN) {

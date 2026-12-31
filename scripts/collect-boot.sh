@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # collect-boot.sh — collect per-boot evidence from an OpenHarmony device via hdc.
 # Requires bash >=3.2 (with the empty-array guard below; no mapfile / bash4-only
-# constructs) + standard coreutils. mktemp uses an explicit template (BSD-safe).
+# constructs) + standard coreutils and either flock or Python 3. mktemp uses an explicit template (BSD-safe).
 # NOTE: the test harness (tests/collect-boot/run-mock-tests.sh) needs bash >=4
-# (associative arrays) + python3; that is a harness-only dependency, not this script's.
+# (associative arrays) + python3.
 #
 # Hardening (T5-collect-fix round 1 + round 2 / fix2 + round 3 / fix3):
 #   C1/N1 remote exit codes: hdc shell does NOT propagate the remote command's rc
@@ -366,7 +366,18 @@ acquire_global() {
   done
   fail "Cannot acquire global boot-id lock after $tries attempts: $global_lock"
 }
-acquire_global
+# Serialize the read -> stale rename -> new owner publication interval.
+# Otherwise a second reaper can move the first winner's NEW directory
+# between mkdir and publishing info. Keep the guard inode across runs.
+{
+  if command -v flock >/dev/null 2>&1; then
+    flock -n 8 || fail "Global boot-id lock is being acquired; retry later."
+  else
+    python3 -c 'import fcntl; fcntl.flock(0, fcntl.LOCK_EX | fcntl.LOCK_NB)' <&8 ||
+      fail "Cannot guard global lock acquisition. Check Python 3 or install flock."
+  fi
+  acquire_global
+} 8>>"$out_base/.collect-global-guard"
 
 # --- I3/M-e: cross-build boot-id dedup (field-exact index + filesystem scan) ---
 # R2: extract the UUID as an independent line (tolerate a PTY echo preamble in the

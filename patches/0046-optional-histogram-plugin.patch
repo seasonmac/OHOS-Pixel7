@@ -1,0 +1,46 @@
+--- a/manager/innerkits/src/plugin_interface.cpp
++++ b/manager/innerkits/src/plugin_interface.cpp
+@@ -16,6 +16,8 @@
+ 
+ #include "plugin_interface.h"
+ 
++#include <cerrno>
++#include <unistd.h>
+ #include <thread>
+ #include <atomic>
+ #include <limits>
+@@ -66,6 +68,7 @@
+  * pointer to avoid repeated manager lookup on hot paths.
+  */
+ static std::atomic<IHistogramPlugin *> g_plugin { nullptr };
++static std::atomic<bool> g_defaultPluginMissing { false };
+ static std::atomic<bool> g_pluginLoading { false };
+ 
+ /*
+@@ -160,6 +163,12 @@
+     if (plugin != nullptr) {
+         g_plugin.store(plugin, std::memory_order_release);
+         return plugin;
++    }
++    // The optional system plugin cannot be installed during normal playback.
++    // Probe in the worker, keeping filesystem I/O off the caller thread.
++    if (access(HISTOGRAM_PLUGIN_SO_PATH.c_str(), F_OK) != 0 && errno == ENOENT) {
++        g_defaultPluginMissing.store(true, std::memory_order_release);
++        return nullptr;
+     }
+     if (HISTOGRAM_UNLIKELY(!manager.LazyLoadPlugin())) {
+         return nullptr;
+@@ -188,6 +197,13 @@
+         return false;
+     }
+ 
++    // Check after acquiring the loading flag so a completed probe is visible.
++    if (g_defaultPluginMissing.load(std::memory_order_acquire) &&
++        PluginManager::GetInstance().GetPlugin() == nullptr) {
++        g_pluginLoading.store(false, std::memory_order_release);
++        return false;
++    }
++
+     std::thread([asyncTask = std::forward<Task>(loadTask)]() mutable {
+         struct LoadingGuard {
+             ~LoadingGuard()

@@ -1,0 +1,115 @@
+--- a/battery/interfaces/hdi_service/src/power_supply_provider.cpp
++++ b/battery/interfaces/hdi_service/src/power_supply_provider.cpp
+@@ -337,7 +337,7 @@
+ 
+ void PowerSupplyProvider::GetPluggedTypeName(char* buf, size_t size)
+ {
+-    std::string onlineNode = "USB";
++    std::string onlineNode = "usb";
+     int32_t ret;
+     int32_t online;
+     std::string onlinePath = path_ + "/" + onlineNode + "/" + "online";
+@@ -345,7 +345,7 @@
+     online = ParseInt(buf);
+     auto iter = nodeNames_.begin();
+     while (!online && iter != nodeNames_.end()) {
+-        if (*iter == "USB") {
++        if (*iter == "usb") {
+             iter++;
+             continue;
+         }
+@@ -571,20 +571,7 @@
+ 
+ void PowerSupplyProvider::InitBatteryPath()
+ {
+-    std::string sysLowercaseBatteryPath = "/sys/class/power_supply/battery";
+-
+-    if (access(sysLowercaseBatteryPath.c_str(), F_OK) == 0) {
+-        BATTERY_HILOGI(FEATURE_BATT_INFO, "system battery path is exist");
+-        return;
+-    } else {
+-        std::string sysCapitalBatteryPath = "/sys/class/power_supply/Battery";
+-        if (access(sysCapitalBatteryPath.c_str(), F_OK) == 0) {
+-            BATTERY_HILOGI(FEATURE_BATT_INFO, "system Battery path is exist");
+-            return;
+-        }
+-        InitDefaultSysfs();
+-    }
+-    InitChargerSysfs();
++    path_ = POWER_SUPPLY_BASE_PATH;
+ }
+ 
+ int32_t PowerSupplyProvider::InitPowerSupplySysfs()
+@@ -592,6 +579,7 @@
+     DIR* dir = nullptr;
+     struct dirent* entry = nullptr;
+     index_ = 0;
++    nodeNames_.clear();
+ 
+     dir = opendir(path_.c_str());
+     if (dir == nullptr) {
+@@ -620,7 +608,18 @@
+     }
+     nodeNamePathMap_.clear();
+     TraversalNode();
++    // Only the fuel gauge reports pack voltage, current and state of charge.
++    for (const auto* key : {"capacity", "voltage_now", "temp", "present", "current_now",
++        "current_avg", "charge_full", "charge_counter", "technology", "status"}) {
++        nodeNamePathMap_[key] = "maxfg";
++    }
+     FormatSysfsPaths();
++    if (nodeNamePathMap_["charge_now"].empty()) {
++        batterySysfsInfo_.remainEnergyPath = batterySysfsInfo_.chargeCounterPath;
++    }
++    if (nodeNamePathMap_["health"].empty()) {
++        batterySysfsInfo_.healthStatePath.clear();
++    }
+     BATTERY_HILOGD(FEATURE_BATT_INFO, "init power supply sysfs nodes, total count %{public}d", index_);
+     closedir(dir);
+ 
+@@ -670,7 +669,7 @@
+ 
+     auto iter = nodeNames_.begin();
+     while (iter != nodeNames_.end()) {
+-        if (*iter == "battery") {
++        if (*iter == "maxfg") {
+             CheckSubfolderNode(*iter);
+             iter = nodeNames_.erase(iter);
+         } else {
+@@ -841,6 +840,10 @@
+ 
+ int32_t PowerSupplyProvider::ParseHealthState(int32_t* healthState)
+ {
++    if (batterySysfsInfo_.healthStatePath.empty()) {
++        *healthState = BATTERY_HEALTH_UNKNOWN;
++        return HDF_SUCCESS;
++    }
+     char buf[MAX_BUFF_SIZE] = {0};
+     int32_t ret = ReadBatterySysfsToBuff(batterySysfsInfo_.healthStatePath.c_str(), buf, sizeof(buf));
+     if (ret != HDF_SUCCESS) {
+@@ -868,6 +871,25 @@
+ 
+ int32_t PowerSupplyProvider::ParseChargeState(int32_t* chargeState)
+ {
++    // maxfg measures pack current and can report Discharging even on USB.
++    // Only an online charger can assert ENABLE, DISABLE or FULL.
++    char online[MAX_BUFF_SIZE] = {0};
++    const auto charger = path_ + "/main-charger/";
++    if (ReadBatterySysfsToBuff((charger + "online").c_str(), online, sizeof(online)) == HDF_SUCCESS) {
++        if (ParseInt(online) == 0) {
++            *chargeState = CHARGE_STATE_NONE;
++            return HDF_SUCCESS;
++        }
++        char state[MAX_BUFF_SIZE] = {0};
++        if (ReadBatterySysfsToBuff((charger + "status").c_str(), state, sizeof(state)) == HDF_SUCCESS) {
++            Trim(state);
++            int32_t value = ChargeStateEnumConverter(state);
++            if (value != CHARGE_STATE_RESERVED) {
++                *chargeState = value;
++                return HDF_SUCCESS;
++            }
++        }
++    }
+     char buf[MAX_BUFF_SIZE] = {0};
+     int32_t ret = ReadBatterySysfsToBuff(batterySysfsInfo_.chargeStatePath.c_str(), buf, sizeof(buf));
+     if (ret != HDF_SUCCESS) {

@@ -1,0 +1,11 @@
+--- a/foundation/graphic/graphic_2d/rosen/modules/render_service/core/feature/uifirst/rs_uifirst_manager.cpp
++++ b/foundation/graphic/graphic_2d/rosen/modules/render_service/core/feature/uifirst/rs_uifirst_manager.cpp
+@@ -2353,7 +2353,7 @@
+ 
+ void RSUifirstManager::ReadUIFirstCcmParam()
+ {
+-#ifdef ROSEN_EMULATOR
++#if defined(ROSEN_EMULATOR) || defined(PANTHER_RASTER)
+     // close uifirst on emulator
+     isUiFirstOn_ = false;
+     isCardUiFirstOn_ = false;

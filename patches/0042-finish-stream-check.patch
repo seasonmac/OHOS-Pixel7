@@ -1,0 +1,26 @@
+--- a/services/audio_service/server/src/renderer_in_server.cpp
++++ b/services/audio_service/server/src/renderer_in_server.cpp
+@@ -165,7 +165,9 @@
+ 
+ void RendererInServer::UpdateStreamInfo()
+ {
+-    CHECK_AND_RETURN_LOG(checkCount_ <= audioCheckFreq_, "the stream had been already checked");
++    if (checkCount_ > audioCheckFreq_) {
++        return;
++    }
+ 
+     if ((audioCheckFreq_ == checkCount_) || (checkCount_ == 0)) {
+         AudioStreamConcurrencyDetector::GetInstance().UpdateWriteTime(processConfig_, streamIndex_);
+--- a/services/audio_service/server/src/audio_process_in_server.cpp
++++ b/services/audio_service/server/src/audio_process_in_server.cpp
+@@ -82,7 +82,9 @@
+ 
+ void AudioProcessInServer::UpdateStreamInfo()
+ {
+-    CHECK_AND_RETURN_LOG(checkCount_ <= audioCheckFreq_, "the stream had been already checked");
++    if (checkCount_ > audioCheckFreq_) {
++        return;
++    }
+ 
+     if ((audioCheckFreq_ == checkCount_) || (checkCount_ == 0)) {
+         AudioStreamConcurrencyDetector::GetInstance().UpdateWriteTime(processConfig_, sessionId_);

@@ -1,0 +1,20 @@
+--- a/device/qemu/common/virt_full/hardware/display/src/display_device/hdi_drm_layer.h
++++ b/device/qemu/common/virt_full/hardware/display/src/display_device/hdi_drm_layer.h
+@@ -52,8 +52,15 @@
+     DrmGemBuffer *GetGemBuffer();
+ 
+ private:
+-    std::unique_ptr<DrmGemBuffer> mCurrentBuffer;
+-    std::unique_ptr<DrmGemBuffer> mLastBuffer;
++    struct Scanout127 {
++        std::unique_ptr<DrmGemBuffer> gem;
++        int pin = -1;
++        int drm = -1;
++        uint64_t dev = 0;
++        uint64_t ino = 0;
++        ~Scanout127();
++    };
++    std::unique_ptr<Scanout127> recent127_[4];
+ };
+ } // namespace OHOS
+ } // namespace HDI

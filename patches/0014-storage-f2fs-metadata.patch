@@ -1,0 +1,130 @@
+diff --git a/services/storage_manager/include/storage/metadata_paths.h b/services/storage_manager/include/storage/metadata_paths.h
+new file mode 100644
+--- /dev/null
++++ b/services/storage_manager/include/storage/metadata_paths.h
+@@ -0,0 +1,38 @@
++#ifndef STORAGE_MANAGER_METADATA_PATHS_H
++#define STORAGE_MANAGER_METADATA_PATHS_H
++
++#include <limits.h>
++#include <string>
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
++#include <unistd.h>
++
++namespace OHOS::StorageManager {
++struct MetadataPaths {
++    std::string directory;
++    std::string overprovision;
++};
++
++inline MetadataPaths GetMetadataPaths()
++{
++    // Follow the block device actually mounted on /data, not the first F2FS mount.
++    struct stat data {};
++    if (stat("/data", &data) == 0) {
++        const auto link = "/sys/dev/block/" + std::to_string(major(data.st_dev)) +
++            ":" + std::to_string(minor(data.st_dev));
++        char target[PATH_MAX];
++        const ssize_t len = readlink(link.c_str(), target, sizeof(target));
++        if (len > 0 && static_cast<size_t>(len) < sizeof(target)) {
++            const std::string path(target, static_cast<size_t>(len));
++            const auto device = path.substr(path.find_last_of('/') + 1);
++            const auto directory = "/sys/fs/f2fs/" + device;
++            if (!device.empty() && access(directory.c_str(), F_OK) == 0) {
++                // Panther F2FS uses 512 4-KiB blocks per overprovisioned segment.
++                return {directory, "ovp_segments"};
++            }
++        }
++    }
++    return {"/sys/fs/hmfs/userdata", "ovp_chunks"};
++}
++} // namespace OHOS::StorageManager
++#endif
+diff --git a/services/storage_manager/storage/src/storage_status_manager.cpp b/services/storage_manager/storage/src/storage_status_manager.cpp
+--- a/services/storage_manager/storage/src/storage_status_manager.cpp
++++ b/services/storage_manager/storage/src/storage_status_manager.cpp
+@@ -22,6 +22,7 @@
+ #include "os_account_manager.h"
+ #include "scan/storage_manager_scan.h"
+ #include "storage/bundle_manager_connector.h"
++#include "storage/metadata_paths.h"
+ #include "storage/storage_total_status_service.h"
+ #include "storage_daemon_communication/storage_daemon_communication.h"
+ #include "storage_service_constant.h"
+@@ -47,9 +48,7 @@
+ const string MEDIA_TYPE = "media";
+ const string FILE_TYPE = "file";
+ const string MEDIALIBRARY_DATA_URI = "datashare:///media";
+-constexpr const char *HMFS_PATH = "/sys/fs/hmfs/userdata";
+ constexpr const char *MAIN_BLKADDR = "/main_blkaddr";
+-constexpr const char *OVP_CHUNKS = "/ovp_chunks";
+ constexpr int64_t FOUR_K = 4096;
+ constexpr int64_t BLOCK_BYTE = 512;
+ const string MEDIA_QUERYOPRN_QUERYVOLUME = "query_media_volume";
+@@ -618,7 +617,8 @@
+ {
+     metaDataSize = 0;
+     auto& sdCommunication = StorageDaemonCommunication::GetInstance();
+-    std::string blkPath = std::string(HMFS_PATH) + std::string(MAIN_BLKADDR);
++    const auto paths = GetMetadataPaths();
++    std::string blkPath = paths.directory + MAIN_BLKADDR;
+     int64_t blkSize = -1;
+     int32_t ret = sdCommunication.GetDataSizeByPath(blkPath, blkSize);
+     if (ret != E_OK || blkSize < 0) {
+@@ -626,7 +626,7 @@
+         return ret;
+     }
+ 
+-    std::string chunkPath = std::string(HMFS_PATH) + std::string(OVP_CHUNKS);
++    std::string chunkPath = paths.directory + "/" + paths.overprovision;
+     int64_t chunkSize = -1;
+     ret = sdCommunication.GetDataSizeByPath(chunkPath, chunkSize);
+     if (ret != E_OK || chunkSize < 0) {
+diff --git a/services/storage_manager/dfx_report/storage_dfx_reporter.cpp b/services/storage_manager/dfx_report/storage_dfx_reporter.cpp
+--- a/services/storage_manager/dfx_report/storage_dfx_reporter.cpp
++++ b/services/storage_manager/dfx_report/storage_dfx_reporter.cpp
+@@ -24,6 +24,7 @@
+ #include "storage_daemon_communication/storage_daemon_communication.h"
+ #include "storage_radar.h"
+ #include "storage_service_constant.h"
++#include "storage/metadata_paths.h"
+ #include "storage/storage_total_status_service.h"
+ #include "storage/storage_status_manager.h"
+ #include "storage_stats.h"
+@@ -42,10 +43,7 @@
+ constexpr int64_t TIME_INTERVAL_HOURS = 24;
+ constexpr int32_t EVENT_REPORT_TIMES_MAX = 2;
+ 
+-// HMFS metadata constants
+-constexpr const char *HMFS_PATH = "/sys/fs/hmfs/userdata";
+ constexpr const char *MAIN_BLKADDR = "/main_blkaddr";
+-constexpr const char *OVP_CHUNKS = "/ovp_chunks";
+ constexpr const char *OHOS_FUSION_MANAGER = "ohos_fusion_manager";
+ constexpr size_t BOUNDARY = 3000;
+ constexpr uint64_t FOUR_K = 4096;
+@@ -357,8 +355,9 @@
+ {
+     LOGI("begin get MetaData info.");
+ 
+-    std::string blkPath = std::string(HMFS_PATH) + std::string(MAIN_BLKADDR);
+-    std::string chunkPath = std::string(HMFS_PATH) + std::string(OVP_CHUNKS);
++    const auto paths = GetMetadataPaths();
++    std::string blkPath = paths.directory + MAIN_BLKADDR;
++    std::string chunkPath = paths.directory + "/" + paths.overprovision;
+ 
+     int64_t blkSize = -1;
+     auto& sdCommunication = StorageDaemonCommunication::GetInstance();
+@@ -374,10 +373,10 @@
+     int64_t chunkSize = -1;
+     ret = sdCommunication.GetDataSizeByPath(chunkPath, chunkSize);
+     if (ret == E_OK && chunkSize != -1) {
+-        extraData << "{ovp_chunks data is:" << ConvertBytesToMB(chunkSize * FOUR_K * BLOCK_COUNT, ACCURACY_NUM)
++        extraData << "{" << paths.overprovision << " data is:" << ConvertBytesToMB(chunkSize * FOUR_K * BLOCK_COUNT, ACCURACY_NUM)
+         << "MB}" << std::endl;
+     } else {
+-        extraData << "{get ovp_chunks wrong, ret:" << ret << ",chunkSize is:" << chunkSize << "}" << std::endl;
++        extraData << "{get " << paths.overprovision << " wrong, ret:" << ret << ",chunkSize is:" << chunkSize << "}" << std::endl;
+     }
+ 
+     if (blkSize != -1 && chunkSize != -1) {
